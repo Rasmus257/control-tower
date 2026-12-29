@@ -291,7 +291,7 @@ test('Astra builds in a worktree that lies between settings, but never in the se
   copyFileSync(join(fix, '.git'), join(fake, '.git'))
   const never = [join(pc.root, trees), join(pc.root, '.config'), fake, repo('.dotfiles'), tree(join(pc.root, '.dotfiles'), '.config/other'), tree(app, 'tower/reports/fix-2'),
     // Claude Code would load what is written here by itself.
-    tree(app, '.claude/skills/mine'), tree(app, 'Library/LaunchAgents/mine'), tree(app, '.ssh2')]
+    ...['.claude/skills/mine', '.claude/skills/worktrees/mine', '.claude/skills/my-worktrees/mine', '.my-worktrees/mine', 'Library/LaunchAgents/mine', '.ssh2'].map(path => tree(app, path))]
   const refused = await Promise.all([fix, src, codex, ...never].map(async dir => REFUSED.test((await pc.tower(['astra', dir, 'build'], 'x')).err)))
   assert.deepEqual(refused, [false, false, false, ...never.map(() => true)])
   assert.equal(astraCalls(pc).length, 3)

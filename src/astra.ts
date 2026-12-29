@@ -34,8 +34,8 @@ const mayBuildIn = async (dir: string) => {
   const isFine = (path: string) => path !== '' && !holdsMore(path) && !isSettings(path)
   const holds = (project: string) => isFine(project) && isInside(real(dir), real(project))
   const top = await topOf(dir)
-  // Many keep worktrees in a hidden folder at home, like ~/.config/superpowers/worktrees. Anywhere else in there, what Astra writes could be a program's settings.
-  const isPlaced = !isSettings(top) || /worktrees[\\/]/i.test(relative(real(homedir()), real(top)))
+  // Only where programs keep worktrees: ~/.codex/worktrees or ~/.config/superpowers/worktrees. Anywhere else in there, what Astra writes could be loaded as settings.
+  const isPlaced = !isSettings(top) || /^\.(\w[^\\/]*|config[\\/][^\\/]+)[\\/]worktrees[\\/]/i.test(relative(real(homedir()), real(top)))
   const isWorktree = top !== '' && isPlaced && !holdsMore(top) && isInside(real(dir), real(top)) && isFine(await originalOf(top))
   return isWorktree || isFine(dir) && (holds(top) || (await workerFolders()).some(holds))
 }
