@@ -18,7 +18,7 @@ export const status = async (folder: string, isJson: boolean) => {
   const text = readHome('board.md'), scope = await scopeOf(folder)
   const { board, own, unread } = readBoard(text, scope)
   // When one of them fails, the rest is still worth showing.
-  const [jobs, prs] = await Promise.allSettled([openJobs(scope), openPrs(scope)])
+  const [jobs, prs] = await Promise.allSettled([openJobs(scope), openPrs(scope, folder)])
   const all: Overview = {
     scope: scope.name, repo: scope.repo, board,
     ...(jobs.status === 'fulfilled' ? { jobs: jobs.value } : { jobs: [], jobError: why(jobs.reason) }),

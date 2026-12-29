@@ -1,6 +1,7 @@
 // Which project a folder belongs to. The folder a chat is opened in decides what its Tower may see.
-import { existsSync, readdirSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 
 import { HOME, slash } from './home.ts'
 import { findGit, run } from './programs.ts'
@@ -52,15 +53,30 @@ export const worktreeOf = async (dir: string, log: string) => {
   return most && most.times - (next?.times ?? 0) >= LOOKED ? most.name : ''
 }
 
-const holdsProjects = (dir: string) => readdirSync(dir, { withFileTypes: true }).some(one => one.isDirectory() && existsSync(join(dir, one.name, '.git')))
+const projectsIn = (dir: string) => readdirSync(dir, { withFileTypes: true }).filter(one => !one.isFile() && existsSync(join(dir, one.name, '.git'))).map(one => join(dir, one.name))
 
 /** All projects in Tower's own folder, above it, and in any folder that projects lie in. Anywhere else that project only. */
 export const scopeOf = async (folder: string): Promise<Scope> => {
   if (isInside(HOME, folder) || isInside(folder, HOME)) return ALL
   const top = await topOf(folder)
-  if (!top && holdsProjects(folder)) return ALL
+  if (!top && projectsIn(folder).length > 0) return ALL
   const dir = top || slash(folder)
   return { name: basename(dir), dir, repo: await repoOf(dir) }
+}
+
+// All of them, because a PR from a fork goes to the original. Read from the file: asking git takes half a second for 60 projects.
+const remotesOf = async (dir: string) => {
+  const file = join(dir, '.git/config')
+  if (!existsSync(file)) return [await repoOf(dir)] // A worktree has its settings in the project it is from.
+  return [...readFileSync(file, 'utf8').matchAll(/^\s*url\s*=\s*(\S+)/gim)].map(([, remote]) => githubName(remote!))
+}
+
+/** The GitHub accounts that the projects on this computer come from. Empty when it is not clear where those projects are. */
+export const ownersNear = async (folder: string) => {
+  // Projects can lie next to Tower's folder too, but a home folder with one repo in it says nothing about the rest.
+  const dir = [folder, dirname(HOME)].find(one => closed(one) !== closed(homedir()) && projectsIn(one).length > 0)
+  const remotes = dir ? await Promise.all(projectsIn(dir).map(remotesOf)) : []
+  return [...new Set(remotes.flat().map(name => name.split('/')[0]!.toLowerCase()))].filter(Boolean).sort()
 }
 
 /** In the project's folder, or in another checkout of the same repo. */

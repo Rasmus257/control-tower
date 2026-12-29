@@ -79,7 +79,7 @@ Then type `/tower`.
 | "let GPT do it", "use Fable", "both, I want to pick" | decide more yourself |
 | `/tower-panel` | open the panel again |
 
-Open the chat **in a project** and it only handles that one. Open it **in the folder your projects are in** and it handles all of them.
+Open the chat **in a project** and it only handles that one. Open it **in the folder your projects are in** and it handles all of them, with your PRs from the GitHub accounts those projects come from.
 
 The first job in a new folder may be told that the folder is not trusted. Start a Claude chat there once and accept.
 

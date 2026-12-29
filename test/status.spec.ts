@@ -47,6 +47,31 @@ test('a project shows its own jobs, also from another checkout, and nothing of t
   assert.equal((await look(pc, relative(process.cwd(), pc.root))).scope, '')
 })
 
+test('all projects means PRs from the accounts the projects here come from, and not from everywhere', async () => {
+  const pc = computer(), code = join(pc.root, 'code'), tower = { TOWER_HOME: join(code, 'tower') }
+  const asked = async (folder: string, more = {}) => {
+    await look(pc, folder, more)
+    return pc.calls().filter(call => call.me === 'gh').at(-1)!.args.filter(arg => /^(open|merged)=/.test(arg)).map(arg => arg.match(/ user:\S+/g)?.join('') ?? '')
+  }
+  mkdirSync(join(code, 'tower/reports'), { recursive: true })
+  repo(join(pc.root, 'dotfiles'), 'https://github.com/dots/files')
+  assert.deepEqual(await asked(code, tower), ['', ''], 'no projects there, so nothing to go by')
+  repo(join(code, 'web'), 'https://github.com/Me/web.git')
+  repo(join(code, 'mod'), 'git@github-work:me/mod.git')
+  repo(join(code, 'other'), 'https://gitlab.com/someone/other')
+  repo(join(code, 'fork'), 'https://github.com/me/fork')
+  git(join(code, 'fork'), 'remote', 'add', 'upstream', 'https://github.com/original/fork')
+  mkdirSync(join(code, 'local/.git'), { recursive: true })
+  const both = ' user:me user:original'
+  for (const folder of [code, join(code, 'tower'), join(code, 'tower/reports')]) assert.deepEqual(await asked(folder, tower), [both, both], folder)
+  assert.deepEqual(await asked(code), [both, both], 'also with the Tower folder somewhere else')
+  assert.deepEqual(await asked(pc.home), ['', ''], 'the home folder says nothing about where projects lie')
+  git(join(code, 'web'), '-c', 'user.name=x', '-c', 'user.email=x@x', 'commit', '--allow-empty', '-m', 'x')
+  mkdirSync(join(pc.root, 'trees'))
+  git(join(code, 'web'), 'worktree', 'add', join(pc.root, 'trees/fix'))
+  assert.deepEqual(await asked(join(pc.root, 'trees')), [' user:me', ' user:me'], 'a worktree has its settings somewhere else')
+})
+
 test('two projects can have a job with the same name, a copy of one worker is shown once', async () => {
   const pc = computer(), other = join(pc.root, 'other')
   mkdirSync(other)
