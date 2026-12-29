@@ -5,6 +5,7 @@ import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 import type { Overview, Plan, Seen, Tokens } from '../types'
 import { big, briefly, linkName, planRows, sections, type Item } from './content'
 import { ICON, ORANGE } from './icons'
+import { terminalPane } from './terminal'
 
 const PANE = 'tower'
 const EVERY = 30_000
@@ -142,17 +143,22 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const table = $.ui.resolve(e), { Box, Text, Link, Button } = table
-    const { at, data, error } = await read($, seen)
+    const { Box, Text, Link, Button } = $.ui.resolve(e), { at, data, error } = await read($, seen)
     if (!data) return <Text dimColor>{error || 'Looking...'}</Text>
 
     const { today, sessions } = await read($, tokens), open = await read($, long)
     const list = sections(data, at, sessions), bars = planRows(await read($, plans), at)
     const stats = [today > 0 && `${big(today)} tokens today`, data.merged > 0 && `${data.merged} PRs merged this week`].filter(Boolean).join(' · ')
 
-    const icon = (source: string, alt = '', size = 16) => ('Svg' in table ? <table.Svg source={source} alt={alt} width={size} height={size} /> : <Text>•</Text>)
     const openChat = (session: string) => tower($, ['open', session]).catch(error => $.ui.toast(`Could not open the chat: ${why(error)}`))
     const turn = (name: string) => update($, long, old => old.includes(name) ? old.filter(one => one !== name) : [...old, name])
+    if (e.surface === 'terminal') {
+      const { bodyColumns: columns, placement } = e.props
+      return terminalPane($.ui.resolve(e), { name: data.scope || 'All projects', stats, error, columns, isInline: placement === 'inline', bars, list, open, onChat: openChat, onMore: turn })
+    }
+
+    const { Svg } = $.ui.resolve(e)
+    const icon = (source: string, alt = '', size = 16) => <Svg source={source} alt={alt} width={size} height={size} />
     const card = (color: 'warning' | 'userMessageBackground', rows: RenderChildren) => (
       <Box flexDirection="column" rowGap={0.4} paddingX={1.5} paddingY={0.5} borderStyle="round" borderColor={color} backgroundColor="userMessageBackground">{rows}</Box>
     )

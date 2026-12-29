@@ -93,6 +93,30 @@ test('the rest of a long list opens and closes again', async ($, on) => {
   await ui.unmount()
 })
 
+test('in a terminal it is rows of text, with the same buttons', async ($, on) => {
+  const prs = ['One', 'Two', 'Three', 'Four'].map((title, i) => ({ project: 'mod', title, url: `https://github.com/me/mod/pull/${i}`, state: 'fail' as const, updated: '' }))
+  const job = { kind: 'worker' as const, name: 'mod-fix', state: 'working', waitingFor: '', project: 'mod', started: Date.now(), session: 'aaa', isOpen: true, worktree: 'mod-fix', now: 'Reading the code', builder: 'astra' }
+  const seen = around(on, (command, about) => command === 'status' ? JSON.stringify({ ...overview, prs, jobs: [job] }) : command === 'plans' && about === 'claude' ? JSON.stringify([{ name: 'Claude', left: 36, resets: '', others: [] }])
+    : command === 'tokens' ? JSON.stringify({ today: 0, sessions: { aaa: { model: 'Luna', tokens: 5000 } } }) : 'opened')
+  await $.session.start(start)
+  await $.command.run(typed('tower-panel'))
+  await settle()
+  const pane = (bodyColumns: number, placement: 'inline' | 'dock') => ({ ...PANE, surface: 'terminal', props: { ...PANE.props, bodyColumns, placement } }) as const
+  const ui = await $.ui.mount(pane(120, 'inline')), texts = async () => (await ui.findAll({ type: 'Text' })).map(text => text.text)
+  expect(await texts()).toContain('Claude ' + '━'.repeat(7) + '─'.repeat(13) + ' 36% left')
+  expect(await texts()).toContain('mod-fix  Luna · just started · mod-fix')
+  expect((await ui.find({ type: 'Button', key: 'more Open PRs' }))?.text).toBe('and 1 more')
+  await ui.press({ key: 'chat aaa' })
+  await settle()
+  expect(seen.ran.filter(argv => argv[2] === 'open').map(argv => argv[3])).toEqual(['aaa'])
+  // Beside the chat there is less width and more height, so each gets a second line.
+  await ui.redraw(pane(50, 'dock').props)
+  expect(await texts()).toContain('mod-fix')
+  expect(await texts()).toContain('Luna · just started · mod-fix')
+  expect(await ui.find({ type: 'Button', key: 'more Open PRs' })).toBe(undefined)
+  await ui.unmount()
+})
+
 const NOTICE = '<task-notification>\n<task-id>b1</task-id>\n<output-file>/tmp/b1.output</output-file>\n<status>completed</status>\n</task-notification>'
 const says = (text: string, kind: 'composer' | 'task-notification' = 'composer') => ({ text, wait: false, origin: { kind } }) as const
 
