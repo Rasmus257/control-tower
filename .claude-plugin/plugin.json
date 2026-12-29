@@ -1,6 +1,7 @@
 {
   "name": "control-tower",
-  "description": "One chat that hands your work to Claude and GPT workers in every project, with a panel that shows what needs you",
+  "description": "Run all your Claude Code and Codex sessions from one chat: it hands jobs to Claude and GPT agents in every project, with a panel that shows what needs you",
+  "keywords": ["claude-code", "codex", "agent-orchestration", "multi-agent", "parallel-agents", "sessions", "git-worktree", "vscode"],
   "author": { "name": "Rasmus257" },
   "repository": "https://github.com/Rasmus257/control-tower",
   "license": "MIT",

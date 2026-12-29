@@ -5,6 +5,8 @@
 </picture>
 </p>
 
+# Run all your Claude Code and Codex sessions from one chat
+
 **Control Tower is a plugin for Claude Code.** You tell one chat what you want done. It starts a worker for each job, built by Claude or by GPT, keeps track of them all, and tells you when one needs you.
 
 ```
@@ -188,7 +190,7 @@ In `~/.claude/settings.json`, under `"env"`:
 
 Tower reads Claude Code's list of sessions, your open PRs through `gh`, what is left of your plans, and the token counts in the logs Claude Code and Codex keep on your computer. The overview goes into your Tower chat and nowhere else. Workers are Claude Code and Codex, and treat your code like your own chats do.
 
-GPT reviews are read-only. When GPT builds, it can change files in the project it works in and use the internet, without asking at every step. It only builds in a git project, a worktree of one, or a folder where you had Tower start a job, and never where programs keep their settings, like `~/.ssh`.
+GPT reviews are read-only. When GPT builds, it can change files in the project it works in and use the internet, without asking at every step. It only builds in a git project, a worktree of one, or a folder where you had Tower start a job. Never where programs keep their settings, like `~/.ssh`, except in a `worktrees` folder there.
 
 `OPENAI_API_KEY` and `CODEX_API_KEY` are taken away before Codex starts, so a key on your computer is never billed. It uses what you signed in to Codex with.
 
@@ -197,6 +199,42 @@ GPT reviews are read-only. When GPT builds, it can change files in the project i
 ## Good to know
 
 Made and used every day on Windows, in VS Code. The tests pass on Mac and Linux too, but it is newer there, so [tell me](https://github.com/Rasmus257/control-tower/issues) how it goes.
+
+<details>
+<summary><b>Does a job stop when I close its terminal, or VS Code?</b></summary>
+
+<br>
+
+No. Jobs are background sessions of Claude Code and run without a window. Shutting the computer down stops them, and Tower can pick them up again.
+
+</details>
+
+<details>
+<summary><b>Can Claude Code and Codex work on the same job?</b></summary>
+
+<br>
+
+Yes, that is the normal way: one builds, the other one reviews. Which one builds depends on what is left of each plan, or on what you say.
+
+</details>
+
+<details>
+<summary><b>Do jobs that run at the same time get in each other's way?</b></summary>
+
+<br>
+
+No. Each one works in its own git worktree, on its own branch. Two jobs that would change the same files go to the same worker, or run one after the other.
+
+</details>
+
+<details>
+<summary><b>What does it cost?</b></summary>
+
+<br>
+
+Tower is free and open source. The workers use the Claude and ChatGPT plans you already have, like your own chats do. The panel uses no tokens.
+
+</details>
 
 <details>
 <summary><b>Working on the code</b></summary>
