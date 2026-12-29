@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 
 import { isJobName, tooOld } from './board.ts'
-import { findWorker } from './chats.ts'
+import { findWorker, keepBuilder } from './chats.ts'
 import { HOME, makeHome, readHome, REPORTS, slash } from './home.ts'
 import { modelsFor, type Size } from './models.ts'
 import { CMD, findClaude, findCodex, run, Stop } from './programs.ts'
@@ -140,6 +140,7 @@ export const start = async (dir: string, name: string, builder: string | undefin
   } catch {
     // Cleaning up must never stop a job.
   }
+  keepBuilder(name, builder)
   const started = withNewReport(name, () =>
     launch(dir, flagsFor(name, size), instructions(name, hasAstra ? builder : 'alone', size) + fitting(name, prompt)))
   return `${started}\nClaude: ${inWords(claude)}.${hasAstra ? ` Astra: ${inWords(astra)}.` : ' No Astra on this computer.'}`

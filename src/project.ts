@@ -31,8 +31,15 @@ export const topOf = async (dir: string) => slash((await git(dir, 'rev-parse', '
 /** Two checkouts of one repo count as one project. */
 export const repoOf = async (dir: string) => githubName((await git(dir, 'remote', 'get-url', 'origin')).out)
 
-const worktreesOf = async (dir: string) => (await git(dir, 'worktree', 'list', '--porcelain')).out.split('\n')
-  .filter(line => line.startsWith('worktree ')).map(line => slash(line.slice('worktree '.length).trim())).slice(1) // The first one is the project itself.
+/** The first one is the project itself, the rest are its worktrees. */
+const checkoutsOf = async (dir: string) => (await git(dir, 'worktree', 'list', '--porcelain')).out.split('\n')
+  .filter(line => line.startsWith('worktree ')).map(line => slash(line.slice('worktree '.length).trim()))
+
+/** The project that a worktree is from. Empty when git does not list this folder as one, whatever the folder itself says. */
+export const originalOf = async (top: string) => {
+  const [project = '', ...trees] = top ? await checkoutsOf(top) : []
+  return trees.some(tree => closed(tree) === closed(top)) ? project : ''
+}
 
 const timesIn = (text: string, path: string) => {
   let times = 0
@@ -48,7 +55,7 @@ const LOOKED = 4
 export const worktreeOf = async (dir: string, log: string) => {
   // A log has C:\\wt\\fix, C:/wt/fix and /c/wt/fix for the same folder, so the drive is left out.
   const text = log.replace(/\\+/g, '/').toLowerCase()
-  const [most, next] = (await worktreesOf(dir))
+  const [most, next] = (await checkoutsOf(dir)).slice(1)
     .map(path => ({ name: basename(path), times: timesIn(text, path.toLowerCase().replace(/^[a-z]:/, '')) })).sort((a, b) => b.times - a.times)
   return most && most.times - (next?.times ?? 0) >= LOOKED ? most.name : ''
 }

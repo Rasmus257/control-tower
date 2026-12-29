@@ -23,6 +23,7 @@ type Line = {
 
 const CACHE = 'tokens.json'
 const PART = 1 << 25
+const WEEK = 7 * 864e5
 
 export const modelName = (id = '') => {
   const name = /^claude-([a-z]+)/.exec(id)?.[1]
@@ -91,8 +92,11 @@ export const tokens = async (folder: string): Promise<Tokens> => {
   const { files: before, repos, today } = readKept(midnight), files: Kept['files'] = {}, sessions: Tokens['sessions'] = {}
   for (const file of [...logsIn(CHAT_LOGS), ...logsIn(join(homedir(), '.codex/sessions'))]) {
     try {
-      if (statSync(file).mtimeMs < midnight) continue
-      files[file] = readMore(file, before[file], today, midnight)
+      const changed = statSync(file).mtimeMs, known = before[file]
+      // A chat that waits since yesterday is not read again, but its model is still shown.
+      if (changed >= midnight) files[file] = readMore(file, known, today, midnight)
+      else if (known && changed >= midnight - WEEK) files[file] = known
+      else continue
     } catch {
       continue // It is gone or locked, the next look gets it.
     }

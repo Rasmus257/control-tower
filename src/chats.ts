@@ -2,7 +2,7 @@
 import { basename } from 'node:path'
 
 import type { Job } from '../types/index.d.ts'
-import { slash } from './home.ts'
+import { readCache, saveCache, slash } from './home.ts'
 import { endOfLog } from './logs.ts'
 import { findClaude, parse, run, Stop } from './programs.ts'
 import { belongs, type Scope, worktreeOf } from './project.ts'
@@ -47,13 +47,19 @@ const worktreeIn = async (worker: Chat) => {
   }
 }
 
+// Claude Code only sees a Claude, also when that one hands the work to Astra. The board says who builds it, but a bit later.
+const BUILDERS = 'builders.json'
+const builders = () => readCache<Record<string, string>>(BUILDERS) ?? {}
+export const keepBuilder = (job: string, builder: string) => saveCache(BUILDERS, { ...builders(), [job]: builder })
+
 /** All workers, and the chats that are doing something. */
 export const openJobs = async (scope: Scope): Promise<Job[]> => {
   const chats = withoutCopies(await allChats()).filter(chat => isWorker(chat) || chat.status !== 'idle')
+  const builtBy = builders()
   const mine = await Promise.all(chats.map(chat => belongs(chat.cwd, scope)))
   return Promise.all(chats.filter((_, index) => mine[index]).map(async chat => ({
     kind: isWorker(chat) ? 'worker' : 'chat', name: chat.name ?? 'Chat', state: chat.state ?? chat.status ?? '', waitingFor: chat.waitingFor ?? '',
     project: basename(slash(chat.cwd)), started: chat.startedAt, session: chat.sessionId ?? '', isOpen: chat.pid !== undefined,
-    worktree: isWorker(chat) ? await worktreeIn(chat) : '',
+    ...(isWorker(chat) ? { worktree: await worktreeIn(chat), builder: builtBy[chat.name ?? ''] ?? '' } : { worktree: '', builder: '' }),
   })))
 }

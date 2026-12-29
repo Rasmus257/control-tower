@@ -13,18 +13,18 @@ const overview: Overview = {
 }
 
 /** Claude Code around the panel, with an answer for every command it runs. */
-const around = (on: On, answer: (command: string) => string | Error) => {
-  const seen = { opened: [] as string[], commands: [] as string[], ran: [] as string[][] }
+const around = (on: On, answer: (command: string, about: string) => string | Error | Promise<string>) => {
+  const seen = { opened: [] as string[], commands: [] as string[], ran: [] as string[][], kept: [] as string[][] }
   on('command.register', (_, e) => { seen.commands.push(e.name); return { value: { command: e.name } } })
   on('ui.open', (_, e) => { seen.opened.push(e.id); return { value: { isPlaced: true } } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('clock.every', () => ({ value: undefined }))
   on('store.get', () => ({ value: undefined }))
-  on('store.set', () => ({ value: undefined }))
+  on('store.set', (_, e) => { seen.kept.push((e.value as { name: string }[]).map(plan => plan.name)); return { value: undefined } })
   on('session.cwd', () => ({ value: '/code/mod' }))
-  on('process.run', (_, e) => {
+  on('process.run', async (_, e) => {
     seen.ran.push([...e.argv])
-    const said = answer(e.argv[2]!)
+    const said = await answer(e.argv[2]!, e.argv[3] ?? '')
     if (said instanceof Error) throw said
     return { value: { exitCode: said ? 0 : 1, stdout: said, stderr: said ? '' : 'tower: Claude Code not found\nmore', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -54,4 +54,41 @@ test('/tower opens the panel, and it asks about the folder the chat is in', asyn
   expect(seen.opened).toEqual(['tower'])
   const status = seen.ran.find(argv => argv[2] === 'status')!
   expect([status[0], status[1]!.endsWith('/tower.mjs'), ...status.slice(3)]).toEqual(['node', true, '/code/mod', '--json'])
+})
+
+const PANE = {
+  plugin: 'control-tower', component: 'Pane', requestId: 'tower', surface: 'vscode',
+  props: { title: 'Tower', isFocused: false, bodyColumns: 40, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} },
+} as const
+
+test('what is left of one plan is shown before the other one has answered', async ($, on) => {
+  const plan = (name: string, left: number) => JSON.stringify([{ name, left, resets: '', others: [] }])
+  const seen = around(on, async (command, about) => {
+    if (command !== 'plans') return command === 'status' ? JSON.stringify(overview) : ''
+    if (about === 'codex') return plan('Codex', 98)
+    await new Promise(done => setTimeout(done, 200))
+    return plan('Claude', 41)
+  })
+  await $.session.start(start)
+  await $.command.run(typed('tower-panel'))
+  await new Promise(done => setTimeout(done, 400))
+  expect(seen.kept).toEqual([['Codex'], ['Claude', 'Codex']])
+  const ui = await $.ui.mount(PANE)
+  expect((await ui.findAll({ type: 'Text', text: /left$/ })).map(text => text.text)).toEqual(['41% left', '98% left'])
+  await ui.unmount()
+})
+
+test('the rest of a long list opens and closes again', async ($, on) => {
+  const prs = ['One', 'Two', 'Three', 'Four', 'Five', 'Six'].map((title, i) => ({ project: 'mod', title, url: `https://github.com/me/mod/pull/${i}`, state: 'pass' as const, updated: '' }))
+  around(on, command => command === 'status' ? JSON.stringify({ ...overview, prs }) : '')
+  await $.session.start(start)
+  await $.command.run(typed('tower-panel'))
+  await settle()
+  const ui = await $.ui.mount(PANE), sixth = () => ui.find({ type: 'Text', text: /^Six$/ }), button = async () => (await ui.find({ type: 'Button', key: 'more Open PRs' }))?.text
+  expect([await sixth(), await button()]).toEqual([undefined, 'and 2 more'])
+  await ui.press({ key: 'more Open PRs' })
+  expect([(await sixth())?.text, await button()]).toEqual(['Six', 'Show less'])
+  await ui.press({ key: 'more Open PRs' })
+  expect(await sixth()).toBe(undefined)
+  await ui.unmount()
 })

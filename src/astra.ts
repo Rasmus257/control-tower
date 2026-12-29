@@ -8,30 +8,40 @@ import { workerFolders } from './chats.ts'
 import { HOME } from './home.ts'
 import { modelsFor, type Size } from './models.ts'
 import { findCodex, Stop } from './programs.ts'
-import { isInside, topOf } from './project.ts'
+import { isInside, originalOf, topOf } from './project.ts'
 
 const SANDBOX = { review: 'read-only', build: 'workspace-write' }
 
 const real = (path: string) => existsSync(path) ? realpathSync.native(path) : path
 
-/** Your whole home, and where Tower and other programs keep their settings. */
-const offLimits = (dir: string) => {
-  const path = real(dir), home = real(homedir()), { CLAUDE_CONFIG_DIR, CODEX_HOME } = process.env
+const programs = () => [process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME].filter(own => !!own).map(own => real(own!))
+
+/** Your whole home, Tower's folder, and all that has a folder with settings in it. */
+const holdsMore = (dir: string) => {
+  const path = real(dir)
   // \\localhost\C$ is the same disk under another name, so no network paths.
-  return path === parse(path).root || path.startsWith('\\\\') || isInside(home, path)
-    || isInside(path, home) && /^(\.|(AppData|Library)([\\/]|$))/i.test(relative(home, path))
-    || [HOME, CLAUDE_CONFIG_DIR, CODEX_HOME].some(own => own && (isInside(real(own), path) || isInside(path, real(own))))
+  return path === parse(path).root || path.startsWith('\\\\') || isInside(path, real(HOME)) || [real(homedir()), real(HOME), ...programs()].some(own => isInside(own, path))
+}
+
+/** Where programs keep their settings. */
+const isSettings = (dir: string) => {
+  const path = real(dir), home = real(homedir())
+  return isInside(path, home) && /^(\.|(AppData|Library)([\\/]|$))/i.test(relative(home, path)) || programs().some(own => isInside(path, own))
 }
 
 /** A build writes without asking and has internet, so it stays inside a git project or a folder Tower has a worker in. */
 const mayBuildIn = async (dir: string) => {
-  const holds = (project: string) => project !== '' && !offLimits(project) && isInside(real(dir), real(project))
-  return !offLimits(dir) && (holds(await topOf(dir)) || (await workerFolders()).some(holds))
+  const isFine = (path: string) => path !== '' && !holdsMore(path) && !isSettings(path)
+  const holds = (project: string) => isFine(project) && isInside(real(dir), real(project))
+  const top = await topOf(dir)
+  // Many keep their worktrees in a hidden folder at home. Git only makes one in an empty folder, so no settings are in it.
+  const isWorktree = top !== '' && !holdsMore(top) && isFine(await originalOf(top))
+  return isWorktree || isFine(dir) && (holds(top) || (await workerFolders()).some(holds))
 }
 
 export const astra = async (dir: string, mode: string | undefined, size: Size, images: string[], prompt: string) => {
   if (mode !== 'review' && mode !== 'build') throw new Stop('mode must be review or build')
-  if (mode === 'build' && !await mayBuildIn(dir)) throw new Stop(`Astra only builds inside one project: a git repo, or a folder Tower started a worker in. Not in ${dir}`)
+  if (mode === 'build' && !await mayBuildIn(dir)) throw new Stop(`Astra only builds inside one project: a git repo, a worktree of one, or a folder Tower started a worker in, and never between the settings of programs. Not in ${dir}`)
   const missing = images.find(image => !existsSync(image))
   if (missing) throw new Stop(`no such image: ${missing}`)
   const codex = findCodex()
@@ -49,7 +59,7 @@ export const astra = async (dir: string, mode: string | undefined, size: Size, i
     const text = existsSync(answer) ? readFileSync(answer, 'utf8').trim() : ''
     if (status === 0 && text) return text
     const last = readFileSync(log, 'utf8').trim().split('\n').slice(-40).join('\n')
-    throw new Stop(`Astra failed\n${error?.message ?? last}`)
+    throw new Stop(`${status === 0 ? 'Astra finished without an answer, so look at what it changed' : 'Astra failed'}\n${error?.message ?? last}`)
   } finally {
     closeSync(out)
     rmSync(own, { recursive: true, force: true })

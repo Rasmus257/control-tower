@@ -74,26 +74,28 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
   const workers = jobs.filter(job => job.kind === 'worker'), waits = jobs.filter(isWaiting)
   const rows = [...board.working, ...board.needs], onBoard = new Set(rows.map(row => row.job)), links = new Set(rows.map(row => row.link))
   const dates = board.dates.map(row => ({ row, ...day(row.date, now) })).sort((a, b) => a.days - b.days)
+  /** The model when it is known. An Astra job has a Claude chat too, the one that checks it, but that is not who builds. */
+  const maker = (builder: string, job?: Job) => (who(builder) === 'Claude' && job && sessions[job.session]?.model) || who(builder)
   const needsYou = { icon: ICON.bell, alt: 'Needs you' }
 
   const dueItem = ({ row, words }: (typeof dates)[number]): Item => ({ ...needsYou, title: row.what, sub: sub(row.project, words), link: row.link })
-  const waitItem = (job: Job): Item => ({
-    ...needsYou, title: board.working.find(row => row.job === job.name)?.what ?? job.name, ...about(job.project, job, waitWords(job)), chat: job.kind === 'worker' ? job.session : '',
-  })
+  const waitItem = (job: Job): Item => {
+    const row = board.working.find(row => row.job === job.name), from = job.kind === 'worker' ? maker(row?.builder || job.builder, job) : sessions[job.session]?.model ?? ''
+    return { ...needsYou, title: row?.what ?? job.name, ...about(job.project, job, from, waitWords(job)), chat: job.kind === 'worker' ? job.session : '' }
+  }
   const needItem = (row: Row): Item => {
-    const job = waits.find(job => job.name === row.job)
-    return { ...needsYou, title: row.what, ...about(row.project, job ?? workers.find(job => job.name === row.job), job ? waitWords(job) : row.builder && `${who(row.builder)} is done`), link: row.link, chat: job?.session }
+    const job = waits.find(job => job.name === row.job), worker = job ?? workers.find(job => job.name === row.job), from = maker(row.builder || (worker?.builder ?? ''), worker)
+    return { ...needsYou, title: row.what, ...about(row.project, worker, ...job ? [from, waitWords(job)] : [row.builder && `${from} is done`]), link: row.link, chat: job?.session }
   }
   const workItem = (row: Row): Item => {
     const job = workers.find(job => job.name === row.job), runs = job?.state === 'working'
-    // The chat of an Astra job is the Claude that checks it, so its tokens are not Astra's.
     const used = job && who(row.builder) === 'Claude' ? sessions[job.session] : undefined
     return {
       icon: builderLogo(row.builder, runs), alt: runs ? 'Working' : 'Stopped', title: row.what, link: row.link, chat: job?.session,
-      ...about(row.project, job, used?.model || who(row.builder), runs ? ago(now - job.started) : 'Tower is checking it', used ? `${big(used.tokens)} tokens` : ''),
+      ...about(row.project, job, maker(row.builder, job), runs ? ago(now - job.started) : 'Tower is checking it', used ? `${big(used.tokens)} tokens` : ''),
     }
   }
-  const looseItem = (job: Job): Item => ({ icon: builderLogo('claude', true), alt: 'Working', title: job.name, ...about(job.project, job, ago(now - job.started)), chat: job.session })
+  const looseItem = (job: Job): Item => ({ icon: builderLogo(job.builder, true), alt: 'Working', title: job.name, ...about(job.project, job, job.kind === 'worker' ? who(job.builder) : '', ago(now - job.started)), chat: job.session })
 
   const live = workers.filter(job => job.state === 'working' && !job.waitingFor)
   const needs = [

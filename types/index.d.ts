@@ -2,6 +2,8 @@ export type Job = {
   kind: 'worker' | 'chat'; name: string; state: string; waitingFor: string; project: string; started: number; session: string; isOpen: boolean
   /** The folder name of its git worktree, empty when it has none or it is not clear yet. */
   worktree: string
+  /** claude or astra, empty for a chat of your own. */
+  builder: string
 }
 export type PrState = 'pass' | 'fail' | 'running' | 'clash' | 'changes' | 'draft' | 'untested'
 export type Pr = { project: string; title: string; url: string; state: PrState; updated: string }
@@ -28,12 +30,12 @@ export type Seen = { at: number; data: Overview | null; error: string }
 /** What `plans` prints, one for each plan that answered: percent left, when it fills up again, and limits for single models. */
 export type Plan = { name: 'Claude' | 'Codex'; left: number; resets: string; others: { name: string; left: number }[] }
 
-/** What `tokens <folder>` prints: new tokens today in this scope, and model and tokens of each Claude chat that ran today. */
+/** What `tokens <folder>` prints: new tokens today in this scope, and model and tokens of each Claude chat it has seen running in the last week. */
 export type Sessions = Record<string, { model: string; tokens: number }>
 export type Tokens = { today: number; sessions: Sessions }
 
 declare module 'claude-code' {
   interface PluginState {
-    'control-tower': { seen: Shaped<Seen>; view: Shaped<'new' | 'open' | 'closed'>; plans: Shaped<Plan[]>; tokens: Shaped<Tokens> }
+    'control-tower': { seen: Shaped<Seen>; view: Shaped<'new' | 'open' | 'closed'>; plans: Shaped<Plan[]>; tokens: Shaped<Tokens>; long: Shaped<string[]> }
   }
 }

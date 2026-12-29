@@ -31,7 +31,7 @@ What it is doing, its PR and worktree, and if it needs you, live beside the chat
 
 ### Jump in with one tap
 
-In VS Code, the Chat button opens a terminal attached to that session.
+In VS Code, the Chat button opens a terminal attached to that session. Close it when you like, the job goes on.
 
 ### One chat, every project
 
@@ -188,7 +188,7 @@ In `~/.claude/settings.json`, under `"env"`:
 
 Tower reads Claude Code's list of sessions, your open PRs through `gh`, what is left of your plans, and the token counts in the logs Claude Code and Codex keep on your computer. The overview goes into your Tower chat and nowhere else. Workers are Claude Code and Codex, and treat your code like your own chats do.
 
-GPT reviews are read-only. When GPT builds, it can change files in the project it works in and use the internet, without asking at every step. It only builds in a git project or a folder where you had Tower start a job, and never where programs keep their settings, like `~/.ssh`.
+GPT reviews are read-only. When GPT builds, it can change files in the project it works in and use the internet, without asking at every step. It only builds in a git project, a worktree of one, or a folder where you had Tower start a job, and never where programs keep their settings, like `~/.ssh`.
 
 `OPENAI_API_KEY` and `CODEX_API_KEY` are taken away before Codex starts, so a key on your computer is never billed. It uses what you signed in to Codex with.
 

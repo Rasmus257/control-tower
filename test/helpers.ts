@@ -45,7 +45,7 @@ export const computer = () => {
     ...process.env, PATH: bin + delimiter + process.env.PATH, STAND_IN: root, TOWER_HOME: home, TOWER_CLAUDE: STAND_IN, TOWER_CODEX: STAND_IN,
     HOME: root, USERPROFILE: root, TMP: root, TEMP: root, TMPDIR: root, OPENAI_API_KEY: 'secret', CODEX_API_KEY: 'secret',
   }
-  const answer = (answers: Record<string, Answer>) => writeFileSync(join(root, 'answers.json'), JSON.stringify({
+  const answer = (answers: Record<string, Answer | object>) => writeFileSync(join(root, 'answers.json'), JSON.stringify({
     agents: { out: '[]' }, launch: { out: 'started abc123' }, gh: { out: prs() }, ...answers,
   }))
   answer({})

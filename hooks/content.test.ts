@@ -1,11 +1,11 @@
 import { expect, test } from 'claude-code/testing'
 
-import type { Overview } from '../types'
+import type { Overview, Row } from '../types'
 import { ago, big, day, linkName, plain, planRows, sections } from './content'
 
 const now = new Date('2026-12-28T12:00').getTime()
 const row = { project: 'mod', builder: '', date: '', link: '', job: '' }
-const job = { kind: 'worker' as const, waitingFor: '', project: 'mod', started: now - 12 * 60_000, session: '', worktree: '', isOpen: true }
+const job = { kind: 'worker' as const, waitingFor: '', project: 'mod', started: now - 12 * 60_000, session: '', worktree: '', builder: '', isOpen: true }
 const base: Overview = { scope: 'mod', repo: '', merged: 0, jobs: [], prs: [], board: { needs: [], working: [], dates: [], done: [] } }
 const names = (data: Overview) => sections(data, now).map(part => `${part.name}: ${part.items.map(item => `${item.title} (${[item.sub, item.where, item.right].filter(Boolean).join(' | ')})`).join(', ')}`)
 
@@ -25,13 +25,13 @@ test('nothing going on draws no section', () => {
 test('a worker that waits for an answer moves to Needs you and is shown once', () => {
   const working = [{ ...row, what: 'Fix the crash', builder: 'astra', job: 'mod-crash' }]
   expect(names({ ...base, jobs: [{ ...job, name: 'mod-crash', state: 'working' }], board: { ...base.board, working } })).toEqual(['Working: Fix the crash (Astra · 12 min)'])
-  expect(names({ ...base, jobs: [{ ...job, name: 'mod-crash', state: 'blocked', waitingFor: 'permission prompt' }], board: { ...base.board, working } })).toEqual(['Needs you: Fix the crash (Asks for permission in its chat)'])
+  expect(names({ ...base, jobs: [{ ...job, name: 'mod-crash', state: 'blocked', waitingFor: 'permission prompt' }], board: { ...base.board, working } })).toEqual(['Needs you: Fix the crash (Astra · Asks for permission in its chat)'])
 })
 
 test('a question is answered to Tower, and is shown once when Tower has put it on the board', () => {
   const jobs = [{ ...job, name: 'mod-crash', state: 'blocked' }]
-  expect(names({ ...base, jobs })).toEqual(['Needs you: mod-crash (Waits for your answer)'])
-  expect(names({ ...base, jobs, board: { ...base.board, needs: [{ ...row, what: 'Fix the crash: which fix?', builder: 'claude', job: 'mod-crash' }] } })).toEqual(['Needs you: Fix the crash: which fix? (Waits for your answer)'])
+  expect(names({ ...base, jobs })).toEqual(['Needs you: mod-crash (Claude · Waits for your answer)'])
+  expect(names({ ...base, jobs, board: { ...base.board, needs: [{ ...row, what: 'Fix the crash: which fix?', builder: 'claude', job: 'mod-crash' }] } })).toEqual(['Needs you: Fix the crash: which fix? (Claude · Waits for your answer)'])
   expect(names({ ...base, jobs: [{ ...job, kind: 'chat', name: 'My chat', state: 'waiting' }] })).toEqual(['Needs you: My chat (Waits for your answer in its chat)'])
 })
 
@@ -47,6 +47,13 @@ test('the logo says who builds, and only turns while the job runs', () => {
   expect(shape(icon('astra', 'done'))).toBe(shape(icon('astra', 'working')))
   expect(icon('astra', 'working')).toContain('fill="#fff"')
   expect([icon('astra', 'working').includes('animation'), icon('astra', 'done').includes('animation')]).toEqual([true, false])
+})
+
+test('a job has the right logo from the start, also before Tower has put it on the board', () => {
+  const icon = (jobBuilder: string, rows: Row[]) => sections({ ...base, jobs: [{ ...job, name: 'mod-crash', state: 'working', builder: jobBuilder }], board: { ...base.board, working: rows } }, now)[0]!.items[0]!.icon
+  const onBoard = (builder: string) => [{ ...row, what: 'Fix the crash', builder, job: 'mod-crash' }]
+  for (const builder of ['astra', 'claude']) expect(icon(builder, [])).toBe(icon(builder, onBoard(builder)))
+  expect(names({ ...base, jobs: [{ ...job, name: 'mod-crash', state: 'working', builder: 'astra' }] })).toEqual(['Working: mod-crash (Astra · 12 min)'])
 })
 
 test('a date moves to Needs you on its day and stays there until it is done', () => {
@@ -102,6 +109,15 @@ test('a job says which model works on it and what it has used, and opens its cha
   // The tokens of an Astra job are not Astra's but those of the Claude chat that checks it, so they are left out.
   expect(part!.items.map(item => item.sub)).toEqual(['Mythos · 12 min · 1.6M tokens', 'Astra · 12 min'])
   expect(part!.items.map(item => [item.link, item.chat])).toEqual([['', 'aaa'], ['https://github.com/a/mod/pull/2', 'bbb']])
+})
+
+test('what needs you says which model it comes from', () => {
+  const sessions = { aaa: { model: 'Mythos', tokens: 5 }, bbb: { model: 'Opus', tokens: 5 }, ccc: { model: 'Sonnet', tokens: 5 } }
+  const jobs = [{ ...job, name: 'mod-a', state: 'blocked', session: 'aaa' }, { ...job, name: 'mod-b', state: 'blocked', session: 'bbb', builder: 'astra' }, { ...job, name: 'mod-c', state: 'done', session: 'ccc' }, { ...job, kind: 'chat' as const, name: 'My chat', state: 'waiting', session: 'bbb' }]
+  const needs = [{ ...row, what: 'Merge it?', builder: 'claude', job: 'mod-a' }, { ...row, what: 'Look at it', builder: 'claude', job: 'mod-c' }, { ...row, what: 'Pay the bill' }]
+  expect(sections({ ...base, jobs, board: { ...base.board, needs } }, now, sessions)[0]!.items.map(item => `${item.title}: ${item.sub}`)).toEqual([
+    'mod-b: Astra · Waits for your answer', 'My chat: Opus · Waits for your answer in its chat', 'Merge it?: Mythos · Waits for your answer', 'Look at it: Sonnet is done', 'Pay the bill: ',
+  ])
 })
 
 test('a worker that waits for permission can be opened from Needs you, your own chat is open already', () => {

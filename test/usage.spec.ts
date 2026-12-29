@@ -1,6 +1,6 @@
 // What is left of the plans, and tokens used.
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -29,6 +29,35 @@ test('no answer is no plan, never a made up number, and a strange date does not 
   for (const none of [undefined, null, [], [fable]]) assert.equal(claudePlan(none), null)
   for (const none of [undefined, null, {}, { primary: null, secondary: null }]) assert.equal(codexPlan(none), null)
   assert.deepEqual([claudePlan([{ ...week, resets_at: 'soon' }])!.resets, claudePlan([{ ...week, resets_at: null }])!.resets, codexPlan({ primary: { usedPercent: 1 } })!.resets], ['', '', ''])
+})
+
+const used = (percent: number) => ({ out: JSON.stringify({ usage_report: { rate_limits: { limits: [{ ...week, percent }] } } }) })
+const asked = (pc: ReturnType<typeof computer>, who: string) => pc.calls().filter(call => call.me === who).length
+
+test('a plan that does not answer never holds back the other one', async () => {
+  const pc = computer()
+  pc.answer({ '-p': { code: 1 }, limits: { primary: { usedPercent: 2, resetsAt: 1799109867 } } })
+  const codex = await pc.tower(['plans', 'codex'])
+  assert.deepEqual([JSON.parse(codex.out)[0].left, asked(pc, 'claude')], [98, 0])
+  assert.deepEqual(JSON.parse((await pc.tower(['plans'])).out).map((plan: { name: string }) => plan.name), ['Codex'])
+  assert.equal((await pc.tower(['plans', 'gemini'])).code, 1)
+})
+
+test('no answer is asked again at once, a good one is kept for a while and used when the next one fails', async () => {
+  const pc = computer(), claudeLeft = async () => { const { code, out } = await pc.tower(['plans', 'claude']); return code === 0 ? JSON.parse(out)[0].left : 'failed' }
+  const age = (minutes: number) => {
+    const file = join(pc.root, '.cache/control-tower/plan-claude.json')
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), at: Date.now() - minutes * 60_000 }))
+  }
+  pc.answer({ '-p': { code: 1 } })
+  assert.equal(await claudeLeft(), 'failed')
+  pc.answer({ '-p': used(59) })
+  assert.deepEqual([await claudeLeft(), await claudeLeft(), asked(pc, 'claude')], [41, 41, 2])
+  pc.answer({ '-p': { code: 1 } })
+  age(20)
+  assert.equal(await claudeLeft(), 41)
+  age(61)
+  assert.equal(await claudeLeft(), 'failed')
 })
 
 const midnight = Date.parse('2026-12-29T00:00:00Z'), dir = mkdtempSync(join(tmpdir(), 'tower-tokens-'))
@@ -92,6 +121,14 @@ test('the whole count: helpers belong to their chat, and a broken memory of last
   const right = { today: 120, sessions: { 'chat-1': { model: 'Opus', tokens: 120 }, 'chat-2': { model: 'Opus', tokens: 5 } } }
   assert.deepEqual(await count(), right)
   assert.deepEqual(await count(), right)
-  writeFileSync(join(pc.root, '.cache/control-tower/tokens.json'), '{"half')
+  // A job that waits since yesterday still says which model it runs on.
+  const yesterday = new Date(Date.now() - 864e5), kept = join(pc.root, '.cache/control-tower/tokens.json')
+  utimesSync(join(logs, 'chat-2.jsonl'), yesterday, yesterday)
+  assert.deepEqual((await count()).sessions['chat-2'], { model: 'Opus', tokens: 5 })
+  const longAgo = new Date(Date.now() - 9 * 864e5)
+  utimesSync(join(logs, 'chat-2.jsonl'), longAgo, longAgo)
+  assert.equal((await count()).sessions['chat-2'], undefined)
+  writeFileSync(join(logs, 'chat-2.jsonl'), line('c', 5, join(pc.root, 'elsewhere')))
+  writeFileSync(kept, '{"half')
   assert.deepEqual(await count(), right)
 })

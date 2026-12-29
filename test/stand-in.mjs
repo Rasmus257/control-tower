@@ -2,12 +2,23 @@
 // Its folder holds answers.json, what it should say, and calls.jsonl, how it was called.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 
 const dir = process.env.STAND_IN, args = process.argv.slice(2)
 const me = args.includes('graphql') ? 'gh' : args[0] === 'exec' || args[0] === 'app-server' ? 'codex' : 'claude'
 const answers = existsSync(join(dir, 'answers.json')) ? JSON.parse(readFileSync(join(dir, 'answers.json'), 'utf8')) : {}
 const input = me === 'codex' && args[0] === 'exec' ? readFileSync(0, 'utf8') : ''
 appendFileSync(join(dir, 'calls.jsonl'), `${JSON.stringify({ me, args, input, cwd: process.cwd(), key: (process.env.OPENAI_API_KEY ?? '') + (process.env.CODEX_API_KEY ?? '') })}\n`)
+
+// Codex answers questions one line at a time, and stays open until it is stopped.
+if (args[0] === 'app-server') {
+  if (!answers.limits) process.exit(1)
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { id } = JSON.parse(line)
+    if (id) console.log(JSON.stringify({ id, result: { rateLimits: answers.limits } }))
+  }
+  process.exit(0)
+}
 
 const what = me === 'claude' ? (args.includes('--bg') ? 'launch' : args[0]) : me
 const { out = '', err = '', code = 0, trusts } = answers[what] ?? {}

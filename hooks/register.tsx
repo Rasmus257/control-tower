@@ -9,15 +9,18 @@ import { ICON, ORANGE } from './icons'
 const PANE = 'tower'
 const EVERY = 30_000
 // Reading the plans takes the computer some seconds, and they move slowly.
-const PLANS_EVERY = 10 * 60_000, PLANS_RETRY = 2 * 60_000
+const PLANS_EVERY = 10 * 60_000, PLANS_RETRY = 60_000
 
 const seen = atom({ plugin: 'control-tower', key: 'seen' } as const, { at: 0, data: null, error: '' } as Seen, { shape: 'seen-2' })
 const tokens = atom({ plugin: 'control-tower', key: 'tokens' } as const, { today: 0, sessions: {} } as Tokens, { shape: 'tokens-1' })
 const plans = atom({ plugin: 'control-tower', key: 'plans' } as const, [] as Plan[], { shape: 'plans-1' })
+// The sections that show all their rows.
+const long = atom({ plugin: 'control-tower', key: 'long' } as const, [] as string[], { shape: 'long-1' })
 // closed: the person closed it, so only a command opens it again.
 const view = atom({ plugin: 'control-tower', key: 'view' } as const, 'new' as 'new' | 'open' | 'closed', { shape: 'view-1' })
 
-let isReading = false, isCounting = false, nextPlans = 0
+const nextLook = { Claude: 0, Codex: 0 }
+let isReading = false, isCounting = false
 
 const tower = async ($: EngineInterface, args: string[], timeoutMs?: number) => {
   const { exitCode, stdout, stderr } = await $.process.run(['node', `${$.plugin.root}/tower.mjs`, ...args], { cwd: $.plugin.root, timeoutMs })
@@ -30,16 +33,22 @@ const why = (error: unknown) => {
 }
 
 // Plans and tokens are extra: when they fail they are left out, and nothing else changes.
+const refreshPlan = async ($: EngineInterface, name: Plan['name']) => {
+  if (Date.now() < nextLook[name]) return
+  nextLook[name] = Infinity // Until this look is over.
+  const got = await tower($, ['plans', name.toLowerCase()], 150_000).then(out => JSON.parse(out) as Plan[]).catch(() => null)
+  nextLook[name] = Date.now() + (got ? PLANS_EVERY : PLANS_RETRY)
+  await update($, plans, old => [...old.filter(plan => plan.name !== name), ...(got ?? [])].sort((a, b) => a.name.localeCompare(b.name)))
+  if (got) await $.store.set('plans', await read($, plans))
+}
+
+/** Each plan on its own, so one that answers slowly never holds back the other. */
 const refreshPlans = async ($: EngineInterface) => {
-  if (Date.now() < nextPlans) return
-  nextPlans = Date.now() + PLANS_EVERY
   // It takes a while, so a new chat starts with the last answer any chat got.
   const last = (await $.store.get('plans')) as Plan[] | undefined
   if (last && (await read($, plans)).length === 0) await update($, plans, () => last)
-  const got = await tower($, ['plans'], 90_000).then(out => JSON.parse(out) as Plan[]).catch(() => [])
-  if (got.length === 0) nextPlans = Date.now() + PLANS_RETRY
-  await update($, plans, () => got)
-  if (got.length > 0) await $.store.set('plans', got)
+  void refreshPlan($, 'Claude')
+  void refreshPlan($, 'Codex')
 }
 
 const refreshTokens = async ($: EngineInterface) => {
@@ -112,12 +121,13 @@ export const register: Register = on => {
     const { at, data, error } = await read($, seen)
     if (!data) return <Text dimColor>{error || 'Looking...'}</Text>
 
-    const { today, sessions } = await read($, tokens)
+    const { today, sessions } = await read($, tokens), open = await read($, long)
     const list = sections(data, at, sessions), bars = planRows(await read($, plans), at)
     const stats = [today > 0 && `${big(today)} tokens today`, data.merged > 0 && `${data.merged} PRs merged this week`].filter(Boolean).join(' · ')
 
     const icon = (source: string, alt = '', size = 16) => ('Svg' in table ? <table.Svg source={source} alt={alt} width={size} height={size} /> : <Text>•</Text>)
     const openChat = (session: string) => tower($, ['open', session]).catch(error => $.ui.toast(`Could not open the chat: ${why(error)}`))
+    const turn = (name: string) => update($, long, old => old.includes(name) ? old.filter(one => one !== name) : [...old, name])
     const card = (color: 'warning' | 'userMessageBackground', rows: RenderChildren) => (
       <Box flexDirection="column" rowGap={0.4} paddingX={1.5} paddingY={0.5} borderStyle="round" borderColor={color} backgroundColor="userMessageBackground">{rows}</Box>
     )
@@ -170,8 +180,8 @@ export const register: Register = on => {
               {count !== '' && <Text>{count}</Text>}
             </Box>
             {card(name === 'Needs you' ? 'warning' : 'userMessageBackground', [
-              ...items.slice(0, max).map(item => itemRow(item, name === 'Needs you' ? 2 : 1)),
-              items.length > max && <Text dimColor>and {items.length - max} more</Text>,
+              ...items.slice(0, open.includes(name) ? undefined : max).map(item => itemRow(item, name === 'Needs you' ? 2 : 1)),
+              items.length > max && <Box><Button key={`more ${name}`} label={open.includes(name) ? 'Show less' : `and ${items.length - max} more`} plain onPress={() => turn(name)} /></Box>,
             ])}
           </Box>
         ))}

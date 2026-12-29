@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, join, parse, resolve } from 'node:path'
 import { after, test } from 'node:test'
 
@@ -121,6 +121,14 @@ test('a wrong start says what is wrong and starts nothing', async () => {
   assert.equal(pc.launches().length, 0)
 })
 
+test('who builds a job is known from the start, before it is on the board', async () => {
+  const pc = computer()
+  for (const builder of ['astra', 'claude']) assert.equal((await pc.tower(['start', pc.project, `mod-${builder}`, builder], 'x')).code, 0)
+  pc.answer({ agents: { out: JSON.stringify(['mod-astra', 'mod-claude', 'mod-other'].map(name => worker(name, 'working', pc.project))) } })
+  const { jobs } = JSON.parse((await pc.tower(['status', pc.project, '--json'])).out)
+  assert.deepEqual(jobs.map((job: { builder: string }) => job.builder), ['astra', 'claude', ''])
+})
+
 test('without Codex Claude still builds, and is not told to call Astra', { skip: process.platform === 'win32' && 'the Codex app from the Store may be here' }, async () => {
   const pc = computer(), without = { TOWER_CODEX: '', PATH: join(pc.root, 'bin') }
   assert.equal((await pc.tower(['start', pc.project, 'my-job', 'claude'], 'x', without)).code, 0)
@@ -219,6 +227,8 @@ test('when Astra fails, its last words are shown', async () => {
   pc.answer({ codex: { err: 'You have hit your usage limit', code: 1 } })
   const { code, err } = await pc.tower(['astra', pc.project, 'review'], 'x')
   assert.deepEqual([code, err], [1, 'tower: Astra failed\nYou have hit your usage limit'])
+  pc.answer({ codex: { out: '' } })
+  assert.match((await pc.tower(['astra', pc.project, 'review'], 'x')).err, /Astra finished without an answer, so look at what it changed/)
   assert.match((await pc.tower(['astra', pc.project, 'review', 'nope.png'], 'x')).err, /no such image: nope\.png/)
   assert.match((await pc.tower(['astra', pc.project, 'delete'], 'x')).err, /mode must be/)
 })
@@ -266,6 +276,22 @@ test('Astra never builds where programs keep their settings, but does in a workt
   assert.deepEqual(tries.map(({ err }, i) => [dirs[i], REFUSED.test(err)]), dirs.map(dir => [dir, true]))
   assert.deepEqual(astraCalls(pc), [])
   for (const dir of fine) await pc.tower(['astra', dir, 'build'], 'x', elsewhere)
+  assert.equal(astraCalls(pc).length, 2)
+})
+
+test('Astra builds in a worktree that lies between settings, but never in the settings around it', async () => {
+  const pc = computer(), git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=x', '-c', 'user.email=x', ...args], { stdio: 'pipe' })
+  const repo = (path: string) => { const dir = join(pc.root, path); mkdirSync(dir, { recursive: true }); git(dir, 'init', '-q'); git(dir, 'commit', '-q', '--allow-empty', '-m', 'x'); return dir }
+  const tree = (from: string, path: string) => { const dir = join(pc.root, path); git(from, 'worktree', 'add', '-q', dir); return dir }
+  const app = repo('code/app'), trees = '.config/superpowers/worktrees/app', fix = tree(app, `${trees}/fix`), src = join(fix, 'src')
+  mkdirSync(src)
+  // A folder that only says it is that worktree, while git knows it lies somewhere else.
+  const fake = join(pc.root, '.ssh')
+  mkdirSync(fake)
+  copyFileSync(join(fix, '.git'), join(fake, '.git'))
+  const never = [join(pc.root, trees), join(pc.root, '.config'), fake, repo('.dotfiles'), tree(join(pc.root, '.dotfiles'), '.config/other'), tree(app, 'tower/reports/fix-2')]
+  const refused = await Promise.all([fix, src, ...never].map(async dir => REFUSED.test((await pc.tower(['astra', dir, 'build'], 'x')).err)))
+  assert.deepEqual(refused, [false, false, ...never.map(() => true)])
   assert.equal(astraCalls(pc).length, 2)
 })
 

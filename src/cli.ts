@@ -15,7 +15,7 @@ const HELP = `Prompts come in on stdin. A size (easy, normal, hard, security, fa
   wait <job-name>                                      return when that worker is finished, stuck or gone
   astra <dir> review|build [size] [image ...]          run Astra in <dir> and print its answer
   status [folder] [--json]                             workers, chats, open PRs and the board, for that folder's project
-  plans                                                how much is left of the Claude and the Codex plan
+  plans [claude|codex]                                 how much is left of the Claude and the Codex plan
   tokens [folder]                                      new tokens today in that project, and per open Claude chat
   open <session-id>                                    open that worker in a terminal window
   logs <job-name>                                      the last things that worker did
@@ -54,7 +54,7 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
     case 'status':
       return status(folder(args.find(arg => arg !== '--json')), args.includes('--json'))
     case 'plans':
-      return JSON.stringify(await plans())
+      return JSON.stringify(await plans(args[0]))
     case 'tokens':
       return JSON.stringify(await tokens(folder(args[0])))
     case 'open':
