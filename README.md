@@ -9,7 +9,7 @@ Eight sessions open. You switch to one and lose track of the rest. Which one had
 **Tower keeps track, so you do not have to.**
 
 - **See each session clearly.** What it is doing, its PR and worktree, and if it needs you, live beside the chat.
-- **Jump in with one tap.** The Chat button opens a terminal attached to that session.
+- **Jump in with one tap.** In VS Code, the Chat button opens a terminal attached to that session.
 - **One chat, every project.** You say what you want in one place, and answer questions there too.
 - **Two AIs, two plans.** One builds, the other one reviews, on the Claude and ChatGPT plans you already pay for.
 - **It adapts to your usage.** Lots of Claude left and little GPT? Then Claude builds more, and the other way around.
