@@ -1,6 +1,19 @@
-<img src="docs/hero.png" width="100%" alt="Control Tower: one Claude Code chat that runs all the others. Five jobs as strips on a board, built by Claude or GPT, and the one that needs you sticks out.">
+<p>
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/hero.png">
+  <img src="docs/hero.webp" width="100%" alt="Control Tower: one Claude Code chat that runs all the others. You type four jobs in one message, and each one shows up on a board with who builds it and how far it is. When one is ready it sticks out and asks if it can be merged. You answer yes, and it is merged.">
+</picture>
+</p>
 
-**Say what you want, and it hands each job to its own worker, built by Claude or by GPT.**
+**Control Tower is a plugin for Claude Code.** You tell one chat what you want done. It starts a worker for each job, built by Claude or by GPT, keeps track of them all, and tells you when one needs you.
+
+```
+/plugin install control-tower --marketplace Rasmus257/control-tower
+```
+
+Type that in Claude Code in a terminal, then `/tower`. See [what you need](#install) and [how it works](#how-it-works).
+
+## Why
 
 Eight sessions open. You switch to one and lose track of the rest. Which one had the login fix? Did it open a PR? Is one still waiting for an answer? So you go through them and ask again.
 
