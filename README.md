@@ -144,11 +144,10 @@ Your things are in `~/control-tower`, outside the plugin, so updates never touch
 | `models.json` | Your own choice of models. |
 | `reports/` | What each worker wrote, with screenshots. Pictures of finished jobs go after a week. |
 
-By default Tower asks you before it merges or sends anything. To change that, or anything else, just tell Tower and it writes it in `AGENTS.md`:
+By default Tower asks you before it merges or sends anything. To change that, or anything else, just tell Tower, and it writes it in `AGENTS.md`. For example:
 
-> Merge small fixes yourself when the tests pass.
->
-> Claude gets two of every three jobs.
+- "From now on, merge small fixes yourself when the tests pass."
+- "Always let Opus build in the webshop."
 
 <details>
 <summary><b>Change the models</b></summary>
