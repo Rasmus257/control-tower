@@ -10,30 +10,38 @@ Eight sessions open. You switch to one and lose track of the rest. Which one had
 
 ## Tower keeps track, so you do not have to
 
-<img src="docs/panel.png" align="right" width="340" alt="The panel: what is left of both plans, what needs you, running jobs, open PRs, dates and finished work">
+<img src="docs/panel.png" align="right" width="360" alt="The panel: what is left of both plans, what needs you, running jobs, open PRs, dates and finished work">
 
-**See each session clearly**<br>
+### See each session clearly
+
 What it is doing, its PR and worktree, and if it needs you, live beside the chat.
 
-**Jump in with one tap**<br>
+### Jump in with one tap
+
 In VS Code, the Chat button opens a terminal attached to that session.
 
-**One chat, every project**<br>
+### One chat, every project
+
 You say what you want in one place, and answer questions there too.
 
-**Two AIs, two plans**<br>
+### Two AIs, two plans
+
 One builds, the other one reviews, on the Claude and ChatGPT plans you already pay for.
 
-**It adapts to your usage**<br>
+### It adapts to your usage
+
 Lots of Claude left and little GPT? Then Claude builds more, and the other way around.
 
-**Made for Claude Code**<br>
+### Made for Claude Code
+
 Codex is a nice to have, for things like generating images that Claude can use too.
 
-**The right model for every job**<br>
-Picked for you, by how hard the job is. [See how](#the-right-model-for-every-job).
+### The right model for every job
 
-**You stay in charge**<br>
+Picked for you, by how hard the job is. [See how](#the-right-model-for-every-job-1).
+
+### You stay in charge
+
 Workers are told never to merge or message anyone. Want it looser, or stricter? [Make it yours](#make-it-yours).
 
 <br clear="right">
