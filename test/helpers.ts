@@ -37,13 +37,19 @@ export const computer = () => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'tower test åäö '))), home = join(root, 'tower'), project = join(root, 'my project'), bin = join(root, 'bin')
   after(async () => {
     const file = join(root, '.cache/control-tower/codex.json'), { pid } = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
-    // It is gone when killing it fails. Before that Windows keeps the folder.
     try {
-      for (; pid; await sleep(50)) process.kill(pid)
+      if (pid) process.kill(pid)
     } catch {
-      // Gone.
+      // Gone already.
     }
-    rmSync(root, { recursive: true, force: true, maxRetries: 8 })
+    // Windows keeps the folder until the service is really gone, and maxRetries gives up at once.
+    for (let left = 100; existsSync(root); await sleep(50)) {
+      try {
+        rmSync(root, { recursive: true, force: true })
+      } catch (error) {
+        if (--left === 0) throw error
+      }
+    }
   })
   for (const dir of [join(home, 'reports'), project, bin]) mkdirSync(dir, { recursive: true })
   // As npm installs a program: a .cmd file on Windows, a script everywhere else.

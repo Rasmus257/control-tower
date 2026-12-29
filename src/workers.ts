@@ -14,7 +14,7 @@ import { gptWith, startGpt, stopGpt, tellGpt, wakeGpt } from './gpt.ts'
 import { HOME, makeHome, readHome, REPORTS, slash } from './home.ts'
 import { endOfLog, stepsIn } from './logs.ts'
 import { modelsFor, type Size } from './models.ts'
-import { CMD, findClaude, findCodex, run, Stop } from './programs.ts'
+import { CMD, findClaude, findCodex, firstLine, run, Stop } from './programs.ts'
 import { changesIn, isInside, originalOf, topOf } from './project.ts'
 
 const TOWER = slash(fileURLToPath(new URL('../tower.mjs', import.meta.url)))
@@ -235,7 +235,7 @@ ${gpt.brief}
 THE CHANGE${changes.length > MUCH ? ', only the first part because it is very long, read the rest in the files' : ''}:
 ${changes.slice(0, MUCH)}`,
   })
-  if (!ok || !out) throw new Stop(`Claude did not finish its review: ${out || err || 'no answer'}`)
+  if (!ok || !out) throw new Stop(`Claude did not finish its review: ${firstLine(out) || err || 'no answer'}`)
   return out
 }
 
