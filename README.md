@@ -5,7 +5,7 @@
 </picture>
 </p>
 
-# Run all your Claude Code and Codex sessions from one chat
+# All your Claude Code and Codex sessions in one chat
 
 **Control Tower is a plugin for Claude Code.** You tell one chat what you want done. It starts a worker for each job, built by Claude or by GPT, keeps track of them all, and tells you when one needs you.
 
