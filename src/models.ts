@@ -2,6 +2,7 @@
 import { HOME, readHome } from './home.ts'
 import { parse, Stop } from './programs.ts'
 
+/** Claude can have more models, with commas: the next one takes over when the account does not have the first, or it is busy. */
 type Choice = [model: string, effort: string]
 type Models = { claude: Choice; astra: Choice }
 
@@ -9,7 +10,7 @@ const SIZES = {
   easy: { claude: ['sonnet', 'medium'], astra: ['gpt-6.2-sol', 'medium'] },
   normal: { claude: ['opus', 'high'], astra: ['gpt-6.3-astra', 'high'] },
   hard: { claude: ['opus', 'xhigh'], astra: ['gpt-6.3-astra', 'xhigh'] },
-  security: { claude: ['opus', 'xhigh'], astra: ['gpt-6.3-astra', 'xhigh'] },
+  security: { claude: ['claude-mythos-5-2,opus', 'xhigh'], astra: ['gpt-6.3-astra', 'xhigh'] },
   fable: { claude: ['fable', 'high'], astra: ['gpt-6.3-astra', 'xhigh'] },
 } satisfies Record<string, Models>
 

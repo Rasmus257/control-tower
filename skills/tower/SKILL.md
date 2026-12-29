@@ -75,8 +75,8 @@ More than that: the most important ones, then one line like "9 older PRs are als
    - `easy`: a text, a colour, a rename, a fix you can already point at. Say in the brief to skip the other AI's review.
    - `normal`: most jobs, and all UI where the look matters. Also when you are not sure.
    - `hard`: a bug nobody understands, or work where a mistake is expensive: money, big changes across the code.
-   - `security`: looking for holes, checking how safe something is, fixing a hole, and changing how logins, permissions, secrets or access to people's data work. In doubt between this and `hard`: this. A job that only sits near them, like a new colour on the login page, goes by its own size. Claude builds these, Astra only reviews.
-   - `fable`: only when the user asks for Fable. It has a limit of its own. If a worker stops on that limit, say so and offer to go on as `hard`.
+   - `security`: looking for holes, checking how safe something is, fixing a hole, and changing how logins, permissions, secrets or access to people's data work. In doubt between this and `hard`: this. A job that only sits near them, like a new colour on the login page, goes by its own size. Claude builds these, on Mythos if the account has it and otherwise on Opus. Astra only reviews.
+   - `fable`: only when the user asks for Fable. It has a limit of its own. If a Fable or Mythos worker stops on its limit, say so and offer to go on as `hard`.
 
    Big, or mostly a matter of taste, whatever the size: the brief says to stop after a short plan or a rough sketch and report. Show the user that before anything is built. Remaking one small page is normal, a new feature is big.
 2. Pick the builder. The user's choice wins. Otherwise both are equally able, so go by what is left: run `tower plans`, and for each plan divide the percent left by the days until it resets. The higher one builds next, the other one reviews. Images are always Astra. No Codex plan in the answer means there is no Astra here: Claude builds everything.

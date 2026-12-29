@@ -82,9 +82,16 @@ const launch = (dir: string, args: string[], prompt: string): string => {
   throw new Stop(problem)
 }
 
+const inOrder = (models: string) => models.split(/\s*,\s*/)
+
 const flagsFor = (name: string, size: Size) => {
-  const [model, effort] = modelsFor(size).claude
-  return [...NO_DIALOGS, '--model', model, '--effort', effort, '--name', name]
+  const [models, effort] = modelsFor(size).claude, [model, ...others] = inOrder(models)
+  return [...NO_DIALOGS, '--model', model!, ...others.length ? ['--fallback-model', others.join()] : [], '--effort', effort, '--name', name]
+}
+
+const inWords = ([models, effort]: [string, string]) => {
+  const [model, ...others] = inOrder(models)
+  return `${model}${others.length ? ` (or ${others.join(' or ')}, if this account does not have it)` : ''}, ${effort} effort`
 }
 
 type File = { name: string; changed: number }
@@ -131,7 +138,7 @@ export const start = async (dir: string, name: string, builder: string | undefin
   }
   const started = withNewReport(name, () =>
     launch(dir, flagsFor(name, size), instructions(name, hasAstra ? builder : 'alone', size) + fitting(name, prompt)))
-  return `${started}\nClaude: ${claude.join(', ')} effort.${hasAstra ? ` Astra: ${astra.join(', ')} effort.` : ' No Astra on this computer.'}`
+  return `${started}\nClaude: ${inWords(claude)}.${hasAstra ? ` Astra: ${inWords(astra)}.` : ' No Astra on this computer.'}`
 }
 
 const existing = async (name: string) => {

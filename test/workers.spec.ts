@@ -36,6 +36,18 @@ test('a size picks the models, and models.json can name others', async () => {
   assert.match((await pc.tower(['start', pc.project, 'three', 'claude', 'easy'], 'x')).err, /models\.json is not valid JSON/)
 })
 
+test('security goes to Mythos, and to Opus for people who do not have it', async () => {
+  const pc = computer(), models = () => { const call = pc.launches().at(-1)!; return [flag(call, '--model'), call.args.includes('--fallback-model') && flag(call, '--fallback-model')] }
+  const { out } = await pc.tower(['start', pc.project, 'one', 'claude', 'security'], 'x')
+  assert.deepEqual(models(), ['claude-mythos-5-2', 'opus'])
+  assert.match(out, /Claude: claude-mythos-5-2 \(or opus, if this account does not have it\), xhigh effort\./)
+  await pc.tower(['start', pc.project, 'two', 'claude', 'hard'], 'x')
+  assert.deepEqual(models(), ['opus', false])
+  pc.report('../models.json', '{ "hard": { "claude": ["fable, opus,sonnet", "high"] } }')
+  await pc.tower(['start', pc.project, 'three', 'claude', 'hard'], 'x')
+  assert.deepEqual(models(), ['fable', 'opus,sonnet'])
+})
+
 test('a very long brief goes into a file, a command has a limit', async () => {
   const pc = computer(), brief = '"long" '.repeat(20_000)
   assert.equal((await pc.tower(['start', pc.project, 'my-job', 'claude'], brief)).code, 0)

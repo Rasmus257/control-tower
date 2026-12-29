@@ -11,7 +11,8 @@
 
 - **One chat, every project.** Stop hunting through tabs for the session that needs you.
 - **Two AIs, two plans.** One builds, the other one reviews. Uses the Claude and ChatGPT plans you already pay for.
-- **The right model for the job.** A colour change gets a small model, a nasty bug gets a big one.
+- **Made for Claude Code, nicer with Codex.** Codex is an extra that both sides share. Image generation, for example: Claude asks, GPT makes the picture, and Claude builds with it.
+- **The right model for every job.** Picked for you, by how hard the job is. [See how](#the-right-model-for-every-job).
 - **You stay in charge.** Workers are told never to merge or message anyone. Their questions come to you in one place.
 - **Everything at a glance.** Jobs, PRs, dates and what is left of your plans, live beside the chat.
 
@@ -33,9 +34,23 @@ You can open any worker and read along, with the Chat button in the panel.
 
 <br clear="right">
 
+## The right model for every job
+
+You do not have to pick a model. Tower looks at how hard the job is and picks for you, so a new colour does not eat your plan and a nasty bug gets the brains it needs.
+
+| The job | Claude | GPT |
+|---|---|---|
+| A text, a colour, a small fix | Sonnet | Sol |
+| Most jobs | Opus | Astra |
+| Strange bugs, expensive mistakes | Opus, thinking harder | Astra, thinking harder |
+| **Security** | **Mythos**, or Opus if you do not have it | Astra, only to review |
+| When you ask for the big one | Fable | Astra, thinking harder |
+
+**A job that grows moves up.** The same worker gets a stronger model and keeps everything it knows.
+
 ## Install
 
-You need [Claude Code](https://code.claude.com/docs) 2.1.358 or newer, [Node.js](https://nodejs.org) 22.6 or newer, and [`gh`](https://cli.github.com) for your PRs. [Codex](https://openai.com/codex) is optional: without it, Claude does everything.
+You need [Claude Code](https://code.claude.com/docs) 2.1.358 or newer, [Node.js](https://nodejs.org) 22.6 or newer, and [`gh`](https://cli.github.com) for your PRs. [Codex](https://openai.com/codex) is a nice extra: without it Claude does everything, except make images.
 
 In Claude Code, in a terminal:
 
@@ -76,23 +91,25 @@ Your things are in `~/control-tower`, outside the plugin, so updates never touch
 | `reports/` | What each worker wrote, with screenshots. Pictures of finished jobs go after a week. |
 
 <details>
-<summary><b>Which models it uses, and how to change them</b></summary>
+<summary><b>Change the models</b></summary>
 
 <br>
 
-| Size | For | Claude | GPT |
-|---|---|---|---|
-| `easy` | a text, a colour, a small fix | Sonnet, medium | gpt-6.2-sol, medium |
-| `normal` | most jobs | Opus, high | gpt-6.3-astra, high |
-| `hard` | strange bugs, expensive mistakes | Opus, xhigh | gpt-6.3-astra, xhigh |
-| `security` | everything about safety | Opus, xhigh | gpt-6.3-astra, xhigh |
-| `fable` | only when you ask for it | Fable, high | gpt-6.3-astra, xhigh |
+| Size | Claude | GPT |
+|---|---|---|
+| `easy` | `sonnet`, medium | `gpt-6.2-sol`, medium |
+| `normal` | `opus`, high | `gpt-6.3-astra`, high |
+| `hard` | `opus`, xhigh | `gpt-6.3-astra`, xhigh |
+| `security` | `claude-mythos-5-2,opus`, xhigh | `gpt-6.3-astra`, xhigh |
+| `fable` | `fable`, high | `gpt-6.3-astra`, xhigh |
 
 In `models.json`, name only what you want to change:
 
 ```json
-{ "security": { "claude": ["fable", "xhigh"] } }
+{ "hard": { "claude": ["fable,opus", "high"] } }
 ```
+
+The second word is how hard it thinks. For Claude you can name more models with commas: the next one takes over when you do not have the first, or it is busy.
 
 Tower calls the GPT builder Astra, after its model.
 
