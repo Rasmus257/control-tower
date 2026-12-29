@@ -32,7 +32,7 @@ Eight sessions open. You switch to one and lose track of the rest. Which one had
 4. **The worker builds** in its own git worktree, tests it, has the other AI review it, and opens a PR.
 5. **Tower checks the result** and comes back with what is done and the one thing it needs from you.
 
-In a hurry? `/tower fix the login crash` starts the job right away.
+Or just `/tower fix the login crash` to start the job right away.
 
 <br clear="right">
 
