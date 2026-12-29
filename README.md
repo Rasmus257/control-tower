@@ -6,16 +6,33 @@
 
 Eight sessions open. You switch to one and lose track of the rest. Which one had the login fix? Did it open a PR? Is one still waiting for an answer? So you go through them and ask again.
 
-**Tower keeps track, so you do not have to.**
+### Tower keeps track, so you do not have to
 
-- **See each session clearly.** What it is doing, its PR and worktree, and if it needs you, live beside the chat.
-- **Jump in with one tap.** In VS Code, the Chat button opens a terminal attached to that session.
-- **One chat, every project.** You say what you want in one place, and answer questions there too.
-- **Two AIs, two plans.** One builds, the other one reviews, on the Claude and ChatGPT plans you already pay for.
-- **It adapts to your usage.** Lots of Claude left and little GPT? Then Claude builds more, and the other way around.
-- **Made for Claude Code.** Codex is a nice to have, for things like generating images that Claude can use too.
-- **The right model for every job.** Picked for you, by how hard the job is. [See how](#the-right-model-for-every-job).
-- **You stay in charge.** Workers are told never to merge or message anyone. Want it looser, or stricter? [Make it yours](#make-it-yours).
+**See each session clearly**<br>
+What it is doing, its PR and worktree, and if it needs you, live beside the chat.
+
+**Jump in with one tap**<br>
+In VS Code, the Chat button opens a terminal attached to that session.
+
+**One chat, every project**<br>
+You say what you want in one place, and answer questions there too.
+
+**Two AIs, two plans**<br>
+One builds, the other one reviews, on the Claude and ChatGPT plans you already pay for.
+
+**It adapts to your usage**<br>
+Lots of Claude left and little GPT? Then Claude builds more, and the other way around.
+
+**Made for Claude Code**<br>
+Codex is a nice to have, for things like generating images that Claude can use too.
+
+**The right model for every job**<br>
+Picked for you, by how hard the job is. [See how](#the-right-model-for-every-job).
+
+**You stay in charge**<br>
+Workers are told never to merge or message anyone. Want it looser, or stricter? [Make it yours](#make-it-yours).
+
+<br clear="right">
 
 ## Fast and light
 
@@ -33,8 +50,6 @@ Eight sessions open. You switch to one and lose track of the rest. Which one had
 5. **Tower checks the result** and comes back with what is done and the one thing it needs from you.
 
 Or just `/tower fix the login crash` to start the job right away.
-
-<br clear="right">
 
 ## The right model for every job
 
