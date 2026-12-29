@@ -1,0 +1,8 @@
+{
+  "name": "control-tower",
+  "description": "One chat that hands your work to Claude and GPT workers in every project, with a panel that shows what needs you",
+  "author": { "name": "Rasmus257" },
+  "repository": "https://github.com/Rasmus257/control-tower",
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

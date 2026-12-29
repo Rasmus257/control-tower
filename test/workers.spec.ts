@@ -1,0 +1,206 @@
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { test } from 'node:test'
+
+import { computer, worker } from './helpers.ts'
+
+const promptOf = (call: { args: string[] }) => call.args.at(-1)!
+const flag = (call: { args: string[] }, name: string) => call.args[call.args.indexOf(name) + 1]
+
+test('a brief arrives letter for letter, whatever is in it', async () => {
+  const pc = computer(), brief = '--help me: "quotes" \'single\' $HOME `ls` 100% C:\\temp\\\n\n- list ^& | < > åäö 🚀 !'
+  const { code, out } = await pc.tower(['start', pc.project, 'my-job', 'claude'], brief)
+  assert.equal(code, 0)
+  assert.match(out, /started abc123\nClaude: opus, high effort\. Astra: gpt-6\.3-astra, high effort\./)
+  const [call] = pc.launches()
+  assert.ok(promptOf(call!).endsWith(`THE JOB:\n${brief}`))
+  assert.equal(call!.args.at(-2), '--')
+  assert.equal(call!.cwd.toLowerCase(), pc.project.toLowerCase())
+  assert.deepEqual([flag(call!, '--name'), flag(call!, '--model'), flag(call!, '--effort'), flag(call!, '--disallowedTools')], ['my-job', 'opus', 'high', 'AskUserQuestion,EnterWorktree'])
+})
+
+test('a size picks the models, and models.json can name others', async () => {
+  const pc = computer()
+  await pc.tower(['start', pc.project, 'one', 'claude', 'easy'], 'x')
+  assert.deepEqual([flag(pc.launches()[0]!, '--model'), flag(pc.launches()[0]!, '--effort')], ['sonnet', 'medium'])
+  pc.report('../models.json', '{ "easy": { "claude": ["haiku", "low"] } }')
+  const { out } = await pc.tower(['start', pc.project, 'two', 'claude', 'easy'], 'x')
+  assert.match(out, /Claude: haiku, low effort\. Astra: gpt-6\.2-sol, medium effort/)
+  pc.report('../models.json', '{ easy')
+  assert.match((await pc.tower(['start', pc.project, 'three', 'claude', 'easy'], 'x')).err, /models\.json is not valid JSON/)
+})
+
+test('a very long brief goes into a file, a command has a limit', async () => {
+  const pc = computer(), brief = '"long" '.repeat(20_000)
+  assert.equal((await pc.tower(['start', pc.project, 'my-job', 'claude'], brief)).code, 0)
+  assert.ok(promptOf(pc.launches()[0]!).endsWith('reports/my-job.brief.md'))
+  assert.ok(pc.has('my-job.brief.md'))
+  pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'done', pc.project)]) } })
+  assert.equal((await pc.tower(['resume', 'my-job'], brief)).code, 0)
+  assert.match(promptOf(pc.launches()[1]!), /^It is long.*reports\/my-job\.brief\.md\n\nFrom Tower: when you are done/)
+})
+
+test('a name that is in use is not used again, and its report stays', async () => {
+  const pc = computer(), other = join(pc.root, 'other')
+  mkdirSync(other)
+  pc.report('my-job.md')
+  for (const [state, dir, words] of [['working', pc.project, /not finished yet/], ['blocked', pc.project, /not finished yet/], ['done', other, /in .*other already/]] as const) {
+    pc.answer({ agents: { out: JSON.stringify([worker('my-job', state, dir)]) } })
+    const { code, err } = await pc.tower(['start', pc.project, 'my-job', 'claude'], 'x')
+    assert.equal(code, 1)
+    assert.match(err, words)
+  }
+  assert.deepEqual([pc.launches().length, pc.has('my-job.md')], [0, true])
+  pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'done', pc.project)]) } })
+  assert.equal((await pc.tower(['start', pc.project, 'my-job', 'claude'], 'x')).code, 0)
+})
+
+test('an answer never goes to a worker of another project with the same name', async () => {
+  const pc = computer(), other = join(pc.root, 'other')
+  mkdirSync(other)
+  pc.answer({ agents: { out: JSON.stringify([worker('fix', 'done', pc.project, { pid: 1 }), worker('fix', 'done', other, { pid: 2 })]) } })
+  for (const command of ['resume', 'stop', 'logs']) assert.match((await pc.tower([command, 'fix'], 'yes, delete it')).err, /two workers are called fix/)
+  assert.deepEqual(pc.calls().filter(call => call.args[0] !== 'agents'), [])
+})
+
+test('the last report is put aside, never lost and never taken for the new one', async () => {
+  const pc = computer(), read = (name: string) => readFileSync(join(pc.home, 'reports', name), 'utf8')
+  pc.report('my-job.md', 'first')
+  pc.answer({ launch: { err: 'usage limit reached', code: 1 } })
+  const failed = await pc.tower(['start', pc.project, 'my-job', 'claude'], 'x')
+  assert.deepEqual([failed.code, failed.err, read('my-job.md')], [1, 'tower: usage limit reached', 'first'])
+  pc.answer({})
+  assert.equal((await pc.tower(['start', pc.project, 'my-job', 'claude'], 'x')).code, 0)
+  assert.deepEqual([pc.has('my-job.md'), read('my-job.old.md')], [false, 'first'])
+  pc.report('my-job.md', 'second')
+  pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'blocked', pc.project)]) } })
+  assert.equal((await pc.tower(['resume', 'my-job'], 'x')).code, 0)
+  assert.deepEqual([pc.has('my-job.md'), read('my-job.old.md')], [false, 'second'])
+})
+
+test('a mistake in models.json is found before anything starts', async () => {
+  const pc = computer()
+  for (const mine of ['{ "normal": { "astra": null } }', '{ "normal": { "claude": ["opus"] } }', '{ "normal": { "claude": "opus" } }']) {
+    pc.report('../models.json', mine)
+    assert.match((await pc.tower(['start', pc.project, 'my-job', 'claude'], 'x')).err, /models\.json: normal needs \["model", "effort"\]/)
+  }
+  assert.equal(pc.launches().length, 0)
+})
+
+test('a wrong start says what is wrong and starts nothing', async () => {
+  const pc = computer()
+  const tries: [string[], string, RegExp][] = [
+    [[pc.project, 'My Job', 'claude'], 'x', /job name/], [[pc.project, 'a--b', 'claude'], 'x', /job name/], [[pc.project, '../../x', 'claude'], 'x', /job name/],
+    [[pc.project, '2026-12-29', 'claude'], 'x', /job name/], [[pc.project, 'my-job', 'gpt'], 'x', /builder/], [[pc.project, 'my-job', 'claude', 'huge'], 'x', /size must be/],
+    [[pc.project, 'my-job', 'claude'], ' \n', /no prompt/], [[join(pc.root, 'nope'), 'my-job', 'claude'], 'x', /no such folder/], [[pc.project], 'x', /usage: {2}start/],
+  ]
+  for (const [args, input, words] of tries) {
+    const { code, err } = await pc.tower(['start', ...args], input)
+    assert.equal(code, 1)
+    assert.match(err, words)
+    assert.ok(!err.includes('    at '), 'no stack trace')
+  }
+  assert.equal(pc.launches().length, 0)
+})
+
+test('without Codex Claude still builds, and is not told to call Astra', { skip: process.platform === 'win32' && 'the Codex app from the Store may be here' }, async () => {
+  const pc = computer(), without = { TOWER_CODEX: '', PATH: join(pc.root, 'bin') }
+  assert.equal((await pc.tower(['start', pc.project, 'my-job', 'claude'], 'x', without)).code, 0)
+  assert.ok(!promptOf(pc.launches()[0]!).includes('Astra'))
+  assert.match((await pc.tower(['start', pc.project, 'my-job', 'astra'], 'x', without)).err, /Codex not found/)
+})
+
+test('a folder is trusted under one spelling, so both are tried', { skip: process.platform !== 'win32' && 'only Windows has drive letters' }, async () => {
+  const pc = computer(), path = resolve(pc.project)
+  for (const trusts of [path[0]!.toLowerCase() + path.slice(1), path[0]!.toUpperCase() + path.slice(1)]) {
+    pc.answer({ launch: { out: 'started', trusts } })
+    assert.equal((await pc.tower(['start', pc.project.toUpperCase(), 'my-job', 'claude'], 'x')).code, 0)
+  }
+  pc.answer({ launch: { trusts: 'nowhere' } })
+  assert.match((await pc.tower(['start', pc.project, 'my-job', 'claude'], 'x')).err, /not trusted/)
+})
+
+test('an answer goes to the same worker, also when it starts with a dash', async () => {
+  const pc = computer()
+  pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'done', pc.project, { pid: 7 }), worker('my-job', 'done', pc.project, { startedAt: 0, id: 'old', sessionId: 'old' })]) } })
+  assert.equal((await pc.tower(['resume', 'my-job'], '--yes, do that')).code, 0)
+  const [stop, launch] = pc.calls().filter(call => call.args[0] !== 'agents')
+  assert.deepEqual([stop!.args, launch!.args.slice(0, -1)], [['stop', 'id-of-my-job'], ['--bg', '--resume', 'session-of-my-job', '--']])
+  assert.match(promptOf(launch!), /^--yes, do that\n\nFrom Tower: when you are done, write a new report/)
+})
+
+test('with a size it goes on with stronger models, under the same name', async () => {
+  const pc = computer()
+  pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'done', pc.project)]) } })
+  await pc.tower(['resume', 'my-job', 'hard'], 'x')
+  const [call] = pc.launches()
+  assert.deepEqual([flag(call!, '--model'), flag(call!, '--effort'), flag(call!, '--name'), pc.calls().some(call => call.args[0] === 'stop')], ['opus', 'xhigh', 'my-job', false])
+  assert.match(promptOf(call!), /^x\n\nFrom Tower: this is a hard job now, so call Astra with hard too\.\n/)
+  await pc.tower(['resume', 'my-job', 'security'], 'x')
+  assert.match(promptOf(pc.launches()[1]!), /call Astra with security too\. From here on you build it yourself, Astra only reviews\./)
+})
+
+test('a worker that cannot go on is not closed first, and if it was, the message says so', async () => {
+  const pc = computer(), gone = join(pc.root, 'gone')
+  mkdirSync(gone)
+  pc.answer({ agents: { out: JSON.stringify([worker('busy', 'working', pc.project), worker('gone', 'done', gone, { pid: 1 }), worker('my-job', 'done', pc.project, { pid: 7 })]) }, launch: { err: 'usage limit reached', code: 1 } })
+  rmSync(gone, { recursive: true })
+  assert.match((await pc.tower(['resume', 'busy'], 'x')).err, /still working/)
+  assert.match((await pc.tower(['resume', 'gone'], 'x')).err, /folder gone worked in is gone/)
+  assert.match((await pc.tower(['resume', 'nobody'], 'x')).err, /no worker called nobody/)
+  assert.match((await pc.tower(['resume', '../outside'], 'x')).err, /job name/)
+  assert.equal(pc.calls().some(call => call.args[0] === 'stop'), false)
+  assert.match((await pc.tower(['resume', 'my-job'], 'x')).err, /usage limit reached\nIt is closed now, nothing is lost/)
+})
+
+test('starting a job clears old pictures of finished jobs only', async () => {
+  const pc = computer(), old = new Date(Date.now() - 8 * 864e5)
+  pc.board('## Needs you\n## Working\n- Fix | web | claude | web-fix\n## Dates\n## Done\n')
+  for (const name of ['done-job.md', 'web-fix.md', 'done-job-1.png', 'shots/web-fix-1.png']) pc.report(name)
+  for (const name of ['done-job-1.png', 'shots/web-fix-1.png', 'done-job.md']) utimesSync(join(pc.home, 'reports', name), old, old)
+  await pc.tower(['start', pc.project, 'new-job', 'claude'], 'x')
+  assert.deepEqual(['done-job-1.png', 'shots/web-fix-1.png', 'done-job.md'].map(pc.has), [false, true, true])
+})
+
+test('cleaning up never follows a link out of the reports folder', async () => {
+  const pc = computer(), photos = join(pc.root, 'photos'), old = new Date(Date.now() - 8 * 864e5)
+  mkdirSync(photos)
+  writeFileSync(join(photos, 'holiday.png'), '')
+  utimesSync(join(photos, 'holiday.png'), old, old)
+  pc.board('## Needs you\n## Working\n## Dates\n## Done\n')
+  pc.report('done-job.md')
+  utimesSync(join(pc.home, 'reports/done-job.md'), old, old)
+  symlinkSync(photos, join(pc.home, 'reports/done-job'), 'junction')
+  assert.equal((await pc.tower(['start', pc.project, 'new-job', 'claude'], 'x')).code, 0)
+  assert.ok(existsSync(join(photos, 'holiday.png')))
+})
+
+test('a worker is closed and looked at by its name', async () => {
+  const pc = computer()
+  pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'working', pc.project)]) }, stop: { out: 'stopped' }, logs: { out: '\u001b[38;5;108mbusy with tests\u001b[0m   \n\n\n\n' } })
+  assert.equal((await pc.tower(['logs', 'my-job'])).out, 'busy with tests')
+  assert.equal((await pc.tower(['stop', 'my-job'])).out, 'stopped')
+  assert.deepEqual(pc.calls().filter(call => call.args[0] !== 'agents').map(call => call.args), [['logs', 'id-of-my-job'], ['stop', 'id-of-my-job']])
+})
+
+test('Astra gets the prompt, the pictures and the right rights, never an API key', async () => {
+  const pc = computer()
+  pc.report('a.png')
+  pc.answer({ codex: { out: 'Looks good åäö' } })
+  const picture = join(pc.home, 'reports/a.png'), { out } = await pc.tower(['astra', pc.project, 'review', 'hard', picture], 'Look at "this"')
+  assert.equal(out, 'Looks good åäö')
+  const [call] = pc.calls()
+  assert.deepEqual([call!.input, call!.key, flag(call!, '-i'), flag(call!, '--sandbox'), flag(call!, '-m'), flag(call!, '-C')], ['Look at "this"', '', picture, 'read-only', 'gpt-6.3-astra', pc.project])
+  await pc.tower(['astra', pc.project, 'build', picture], 'x')
+  assert.deepEqual([flag(pc.calls()[1]!, '-i'), flag(pc.calls()[1]!, '--sandbox')], [picture, 'workspace-write'])
+})
+
+test('when Astra fails, its last words are shown', async () => {
+  const pc = computer()
+  pc.answer({ codex: { err: 'You have hit your usage limit', code: 1 } })
+  const { code, err } = await pc.tower(['astra', pc.project, 'review'], 'x')
+  assert.deepEqual([code, err], [1, 'tower: Astra failed\nYou have hit your usage limit'])
+  assert.match((await pc.tower(['astra', pc.project, 'review', 'nope.png'], 'x')).err, /no such image: nope\.png/)
+  assert.match((await pc.tower(['astra', pc.project, 'delete'], 'x')).err, /mode must be/)
+})

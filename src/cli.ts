@@ -1,0 +1,80 @@
+import { statSync } from 'node:fs'
+import { resolve } from 'node:path'
+
+import { astra } from './astra.ts'
+import { asSize, isSize } from './models.ts'
+import { plans } from './plans.ts'
+import { Stop } from './programs.ts'
+import { status } from './status.ts'
+import { tokens } from './tokens.ts'
+import { logs, openChat, resume, start, stop, waitFor } from './workers.ts'
+
+const HELP = `Prompts come in on stdin. A size (easy, normal, hard, security, fable) picks the models, normal when left out.
+  start <project-dir> <job-name> claude|astra [size]   start a background worker, built by Claude or by Astra
+  resume <job-name> [size]                             give a worker that has stopped an answer, or more to do
+  wait <job-name>                                      return when that worker is finished, stuck or gone
+  astra <dir> review|build [size] [image ...]          run Astra in <dir> and print its answer
+  status [folder] [--json]                             workers, chats, open PRs and the board, for that folder's project
+  plans                                                how much is left of the Claude and the Codex plan
+  tokens [folder]                                      new tokens today in that project, and per open Claude chat
+  open <session-id>                                    open that worker in a terminal window
+  logs <job-name>                                      the last things that worker did
+  stop <job-name>                                      close that worker, resume opens it again`
+
+const folder = (path = process.cwd()) => {
+  if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new Stop(`no such folder: ${path}`)
+  return resolve(path)
+}
+
+const readPrompt = async () => {
+  const text = process.stdin.isTTY ? '' : Buffer.concat(await Array.fromAsync(process.stdin)).toString().replace(/^\uFEFF/, '').trimEnd()
+  if (!text.trim()) throw new Stop('no prompt on stdin')
+  return text
+}
+
+const main = async ([command, ...args]: string[]): Promise<string | void> => {
+  const usage = (enough: boolean) => {
+    if (!enough) throw new Stop(`usage:${HELP.split('\n').find(line => line.startsWith(`  ${command} `))}`)
+  }
+  switch (command) {
+    case 'start':
+      usage(args.length === 3 || args.length === 4)
+      return start(folder(args[0]), args[1]!, args[2], asSize(args[3] ?? 'normal'), await readPrompt())
+    case 'resume':
+      usage(args.length === 1 || args.length === 2)
+      return resume(args[0]!, args[1] === undefined ? undefined : asSize(args[1]), await readPrompt())
+    case 'wait':
+      usage(args.length === 1)
+      return waitFor(args[0]!)
+    case 'astra': {
+      usage(args.length >= 2)
+      const [dir, mode, size, ...images] = args
+      return astra(folder(dir), mode, isSize(size) ? size : 'normal', isSize(size) || size === undefined ? images : [size, ...images], await readPrompt())
+    }
+    case 'status':
+      return status(folder(args.find(arg => arg !== '--json')), args.includes('--json'))
+    case 'plans':
+      return JSON.stringify(await plans())
+    case 'tokens':
+      return JSON.stringify(await tokens(folder(args[0])))
+    case 'open':
+      return openChat(args[0] ?? '')
+    case 'logs':
+      usage(args.length === 1)
+      return logs(args[0]!)
+    case 'stop':
+      usage(args.length === 1)
+      return stop(args[0]!)
+    default:
+      throw new Stop(HELP)
+  }
+}
+
+try {
+  const text = await main(process.argv.slice(2))
+  if (text) console.log(text)
+} catch (error) {
+  // A Stop is meant to be read by a person. Anything else is a mistake in Tower, and its trace helps to find it.
+  console.error(error instanceof Stop ? `tower: ${error.message}` : error)
+  process.exitCode = 1
+}

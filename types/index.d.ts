@@ -1,0 +1,35 @@
+export type Job = { kind: 'worker' | 'chat'; name: string; state: string; waitingFor: string; project: string; started: number; session: string; isOpen: boolean }
+export type PrState = 'pass' | 'fail' | 'running' | 'clash' | 'changes' | 'draft' | 'untested'
+export type Pr = { project: string; title: string; url: string; state: PrState; updated: string }
+export type Row = { what: string; project: string; builder: string; date: string; link: string; job: string }
+export type Board = { needs: Row[]; working: Row[]; dates: Row[]; done: Row[] }
+
+/** What `status <folder> --json` prints. */
+export type Overview = {
+  /** The project's name, empty for all projects. */
+  scope: string
+  /** owner/name on GitHub, empty for all projects or a folder without one. */
+  repo: string
+  jobs: Job[]
+  jobError?: string
+  prs: Pr[]
+  prError?: string
+  /** Your PRs merged in the last seven days. */
+  merged: number
+  board: Board
+}
+/** The last good overview, when it was read, and why the newest try failed, if it did. */
+export type Seen = { at: number; data: Overview | null; error: string }
+
+/** What `plans` prints, one for each plan that answered: percent left, when it fills up again, and limits for single models. */
+export type Plan = { name: 'Claude' | 'Codex'; left: number; resets: string; others: { name: string; left: number }[] }
+
+/** What `tokens <folder>` prints: new tokens today in this scope, and model and tokens of each Claude chat that ran today. */
+export type Sessions = Record<string, { model: string; tokens: number }>
+export type Tokens = { today: number; sessions: Sessions }
+
+declare module 'claude-code' {
+  interface PluginState {
+    'control-tower': { seen: Shaped<Seen>; view: Shaped<'new' | 'open' | 'closed'>; plans: Shaped<Plan[]>; tokens: Shaped<Tokens> }
+  }
+}

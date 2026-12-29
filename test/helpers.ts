@@ -1,0 +1,70 @@
+import { execFile } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+import { after } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const at = (path: string) => fileURLToPath(new URL(path, import.meta.url))
+const STAND_IN = at('./stand-in.mjs')
+
+const NPM_CMD = `@ECHO off
+GOTO start
+:find_dp0
+SET dp0=%~dp0
+EXIT /b
+:start
+SETLOCAL
+CALL :find_dp0
+
+IF EXIST "%dp0%\\node.exe" (
+  SET "_prog=%dp0%\\node.exe"
+) ELSE (
+  SET "_prog=node"
+  SET PATHEXT=%PATHEXT:;.JS;=%
+)
+
+endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\stand-in.mjs" %*
+`
+
+type Answer = { out?: string; err?: string; code?: number; trusts?: string }
+type Call = { me: string; args: string[]; input: string; cwd: string; key: string }
+
+/** An empty computer: a Tower folder, a project, and stand-ins for claude, codex and gh. */
+export const computer = () => {
+  // The real path, because the Mac's temp folder is a link and Windows can shorten its name.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'tower test åäö '))), home = join(root, 'tower'), project = join(root, 'my project'), bin = join(root, 'bin')
+  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }))
+  for (const dir of [join(home, 'reports'), project, bin]) mkdirSync(dir, { recursive: true })
+  // As npm installs a program: a .cmd file on Windows, a script everywhere else.
+  writeFileSync(join(bin, 'stand-in.mjs'), `import ${JSON.stringify(new URL('./stand-in.mjs', import.meta.url).href)}`)
+  writeFileSync(join(bin, 'gh.cmd'), NPM_CMD)
+  writeFileSync(join(bin, 'gh'), `#!${process.execPath}\nimport(${JSON.stringify(new URL('./stand-in.mjs', import.meta.url).href)})\n`)
+  chmodSync(join(bin, 'gh'), 0o755)
+  const env = {
+    ...process.env, PATH: bin + delimiter + process.env.PATH, STAND_IN: root, TOWER_HOME: home, TOWER_CLAUDE: STAND_IN, TOWER_CODEX: STAND_IN,
+    HOME: root, USERPROFILE: root, TMP: root, TEMP: root, TMPDIR: root, OPENAI_API_KEY: 'secret', CODEX_API_KEY: 'secret',
+  }
+  const answer = (answers: Record<string, Answer>) => writeFileSync(join(root, 'answers.json'), JSON.stringify({
+    agents: { out: '[]' }, launch: { out: 'started abc123' }, gh: { out: prs() }, ...answers,
+  }))
+  answer({})
+  return {
+    root, home, project, env, answer,
+    calls: (): Call[] => existsSync(join(root, 'calls.jsonl')) ? readFileSync(join(root, 'calls.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [],
+    launches() { return this.calls().filter(call => call.args.includes('--bg')) },
+    board: (text: string) => writeFileSync(join(home, 'board.md'), text),
+    report: (name: string, text = 'Status: done') => { mkdirSync(join(home, 'reports', name, '..'), { recursive: true }); writeFileSync(join(home, 'reports', name), text) },
+    has: (name: string) => existsSync(join(home, 'reports', name)),
+    tower: (args: string[], input = '', more: Record<string, string> = {}) => new Promise<{ code: number; out: string; err: string }>(done => {
+      const child = execFile(process.execPath, [at('../tower.mjs'), ...args], { env: { ...env, ...more }, encoding: 'utf8' },
+        (error, out, err) => done({ code: error ? Number(error.code ?? 1) : 0, out: out.trim(), err: err.trim() }))
+      child.stdin!.end(input)
+    }),
+  }
+}
+
+/** A row of `claude agents --json --all`. */
+export const worker = (name: string, state: string, cwd: string, more = {}) => ({ kind: 'background', name, state, cwd, startedAt: 1, sessionId: `session-of-${name}`, id: `id-of-${name}`, ...more })
+
+export const prs = (nodes: unknown[] = [], merged = 0) => JSON.stringify({ data: { merged: { issueCount: merged }, search: { nodes } } })

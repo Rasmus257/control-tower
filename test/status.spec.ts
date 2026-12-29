@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { test } from 'node:test'
+
+import type { Overview } from '../types/index.d.ts'
+import { githubName } from '../src/project.ts'
+import { prState } from '../src/prs.ts'
+import { computer, prs, worker } from './helpers.ts'
+
+type Computer = ReturnType<typeof computer>
+const look = async (pc: Computer, folder = pc.project, more = {}) => {
+  const { code, out, err } = await pc.tower(['status', folder, '--json'], '', more)
+  assert.equal(code, 0, err)
+  return JSON.parse(out) as Overview
+}
+const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, ...args], { stdio: 'ignore' })
+const repo = (dir: string, remote: string) => {
+  mkdirSync(dir, { recursive: true })
+  git(dir, 'init')
+  git(dir, 'remote', 'add', 'origin', remote)
+}
+const pr = { title: 'feat: more', url: 'https://github.com/me/web/pull/1', isDraft: false, updatedAt: '2026-12-28T10:00:00Z', mergeable: 'MERGEABLE', reviewDecision: null, repository: { name: 'web' }, commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] } }
+
+test('the first look on a new computer makes the folder and an empty board', async () => {
+  const pc = computer(), { code, out } = await pc.tower(['status', pc.project], '', { TOWER_HOME: join(pc.root, 'new') })
+  assert.equal(code, 0)
+  assert.match(out, /^Home: .*\/new\nScope: only my project/)
+  assert.match(out, /board\.md, only what is about my project:\n# Board\n## Needs you\n## Working/)
+})
+
+test('a project shows its own jobs, also from another checkout, and nothing of the others', async () => {
+  const pc = computer(), web = join(pc.root, 'code/web'), copy = join(pc.root, 'code/trees/fix'), mod = join(pc.root, 'code/mod')
+  repo(web, 'https://github.com/me/web.git')
+  repo(copy, 'git@github.com:Me/Web.git')
+  repo(mod, 'https://github.com/me/mod')
+  pc.answer({ agents: { out: JSON.stringify([worker('web-a', 'working', join(web, 'src')), worker('web-b', 'done', copy), worker('mod-a', 'done', mod), { ...worker('Chat', '', web), kind: 'interactive', status: 'idle' }]) }, gh: { out: prs([pr], 3) } })
+  pc.board('## Needs you\n- One | web | web-a\n- Two | mod | mod-a\n- Three | Web\n')
+  const one = await look(pc, web), all = await look(pc, join(pc.root, 'code'))
+  assert.deepEqual([one.scope, one.repo, one.merged, one.prs.length, one.jobs.map(job => job.name), one.board.needs.map(row => row.what)], ['web', 'me/web', 3, 1, ['web-a', 'web-b'], ['One', 'Three']])
+  assert.deepEqual([all.scope, all.jobs.length, all.board.needs.length], ['', 3, 3])
+  assert.match(pc.calls().find(call => call.me === 'gh')!.args.join(' '), /author:@me repo:me\/web is:open/)
+  assert.deepEqual((await look(pc, copy)).board.needs.map(row => row.what), ['One', 'Three'])
+  for (const dir of [pc.home, join(pc.home, 'reports'), pc.root]) assert.equal((await look(pc, dir)).scope, '')
+  assert.equal((await look(pc, relative(process.cwd(), pc.project))).scope, 'my project')
+  assert.equal((await look(pc, relative(process.cwd(), pc.root))).scope, '')
+})
+
+test('two projects can have a job with the same name, a copy of one worker is shown once', async () => {
+  const pc = computer(), other = join(pc.root, 'other')
+  mkdirSync(other)
+  pc.answer({ agents: { out: JSON.stringify([worker('fix', 'done', pc.project), worker('fix', 'working', pc.project, { startedAt: 5 }), worker('fix', 'done', other)]) } })
+  assert.deepEqual((await look(pc, pc.home)).jobs.map(job => [job.name, job.project, job.state]), [['fix', 'my project', 'working'], ['fix', 'other', 'done']])
+})
+
+test('when one part fails, the rest is still there and says which part it was', async () => {
+  const pc = computer(), web = join(pc.root, 'web'), jobs = JSON.stringify([worker('web-a', 'working', web)])
+  repo(web, 'https://github.com/me/web')
+  const cases: [Parameters<Computer['answer']>[0], RegExp | null, RegExp | null][] = [
+    [{ gh: { err: 'To get started, please run: gh auth login\nmore', code: 4 } }, null, /^To get started, please run: gh auth login$/],
+    [{ gh: { out: '<html>502 Bad Gateway</html>' } }, null, /makes no sense/],
+    [{ gh: { out: '{"data":null}' } }, null, /makes no sense/],
+    [{ gh: { out: prs([null, {}, pr]) } }, null, null],
+    [{ agents: { out: 'A new version is available!' } }, /list of chats/, null],
+    [{ agents: { out: 'null' } }, /list of chats/, null],
+    [{ agents: { err: 'not logged in', code: 1 } }, /^not logged in$/, null],
+  ]
+  for (const [answers, jobError, prError] of cases) {
+    pc.answer({ agents: { out: jobs }, gh: { out: prs([pr]) }, ...answers })
+    const seen = await look(pc, web)
+    assert.match(seen.jobError ?? '', jobError ?? /^$/)
+    assert.match(seen.prError ?? '', prError ?? /^$/)
+    assert.deepEqual([seen.jobs.length, seen.prs.length], [jobError ? 0 : 1, prError ? 0 : 1])
+    assert.equal((await pc.tower(['status', web])).code, 0)
+  }
+})
+
+test('in one project Tower is not even told about the others', async () => {
+  const pc = computer()
+  pc.board('# Board\n## Working\n- Mine | my project\n  my note\n- Theirs | secret\n  their note\n- Nobody\'s\n## Done\n- Also theirs | secret\n')
+  const one = (await pc.tower(['status', pc.project])).out, all = (await pc.tower(['status', pc.home])).out
+  assert.ok(one.endsWith("only what is about my project:\n# Board\n## Working\n- Mine | my project\n  my note\n- Nobody's\n## Done"))
+  assert.match(all, /- Theirs \| secret\n {2}their note/)
+})
+
+test('a worker that is closed is called that, so Tower knows how to reach it', async () => {
+  const pc = computer()
+  pc.answer({ agents: { out: JSON.stringify([worker('a', 'done', pc.project, { pid: 5 }), worker('b', 'done', pc.project)]) } })
+  assert.match((await pc.tower(['status', pc.project])).out, /worker \| a \| done \| my project\nworker \| b \| done \| closed \| my project/)
+})
+
+test('only names on GitHub are used on GitHub', () => {
+  for (const remote of ['https://github.com/me/web.git', 'https://token@github.com/me/web', 'git@github.com:me/web.git', 'git@github-work:me/web', 'ssh://git@ssh.github.com:443/me/web.git', 'https://www.github.com/me/web/']) assert.equal(githubName(remote), 'me/web', remote)
+  for (const remote of ['', 'https://git.internal/team/private.git', 'git@gitlab.com:team/private', 'https://github.company.com/team/private', 'https://example.com/github/team/private', '/srv/git/web']) assert.equal(githubName(remote), '', remote)
+})
+
+test("the text names board lines the panel cannot show, and the user's own rules", async () => {
+  const pc = computer()
+  pc.board('# Board\n\n## Working\n- Fine | web\nLoose words\n  Details under a row\n')
+  pc.report('../me.md', 'Claude gets two of three builds.\n')
+  const { out } = await pc.tower(['status', pc.project])
+  assert.match(out, /rewrite them as rows: 5\n/)
+  assert.match(out, /they win over yours:\nClaude gets two of three builds\./)
+})
+
+test('a PR never looks ready when it is not', () => {
+  const state = (tests: string | null, more = {}) => prState({ ...pr, commits: { nodes: [{ commit: { statusCheckRollup: tests ? { state: tests } : null } }] }, ...more })
+  assert.deepEqual([state('SUCCESS'), state('FAILURE'), state('PENDING'), state(null)], ['pass', 'fail', 'running', 'untested'])
+  assert.deepEqual([state('SUCCESS', { isDraft: true }), state('SUCCESS', { mergeable: 'CONFLICTING' }), state('SUCCESS', { reviewDecision: 'CHANGES_REQUESTED' })], ['draft', 'clash', 'changes'])
+  assert.equal(prState({ ...pr, commits: { nodes: [] } }), 'untested')
+})

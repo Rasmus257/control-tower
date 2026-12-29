@@ -1,0 +1,112 @@
+// How many tokens went into a project today, and into each open Claude chat, from the logs both programs keep.
+// Only new tokens: what a model reads again from its cache is over 90% of the raw number and says nothing.
+import { closeSync, openSync, readdirSync, readSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, join, relative, sep } from 'node:path'
+
+import type { Tokens } from '../types/index.d.ts'
+import { readCache, saveCache } from './home.ts'
+import { parse } from './programs.ts'
+import { belongs, repoOf, scopeOf } from './project.ts'
+
+/** How far a log has been read, and what was in it so far. */
+type Log = { at: number; total: number; last?: string; cwd?: string; model?: string }
+/** folder > answer > tokens. A copied chat repeats old answers, and like this each counts once. */
+export type Today = Record<string, Record<string, number>>
+type Kept = { midnight: number; files: Record<string, Log>; repos: Record<string, string>; today: Today }
+type Line = {
+  type: string; timestamp: string; cwd?: string
+  message?: { id: string; model?: string; usage?: { input_tokens?: number; cache_creation_input_tokens?: number; output_tokens?: number } }
+  payload?: { type?: string; cwd?: string; info?: { total_token_usage: { total_tokens: number }; last_token_usage: { input_tokens: number; cached_input_tokens: number; output_tokens: number } } | null }
+}
+
+const CACHE = 'tokens.json'
+const PART = 1 << 25
+
+export const modelName = (id = '') => {
+  const name = /^claude-([a-z]+)/.exec(id)?.[1]
+  return name ? name[0]!.toUpperCase() + name.slice(1) : ''
+}
+
+/** One answer in a log, by a key that stays the same when the answer is written again. */
+const answerIn = (line: Line, file: string): [key: string, tokens: number] | null => {
+  const usage = line.type === 'assistant' ? line.message?.usage : undefined, info = line.payload?.info
+  if (usage) return [line.message!.id, (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.output_tokens ?? 0)]
+  if (line.payload?.type !== 'token_count' || !info) return null
+  const { input_tokens, cached_input_tokens, output_tokens } = info.last_token_usage
+  return [`${basename(file)} ${info.total_token_usage.total_tokens}`, input_tokens - cached_input_tokens + output_tokens]
+}
+
+/** The logs are big and only ever grow, so each time only the new end is read. Adds what is from today to `today`. */
+export const readMore = (file: string, before: Log | undefined, today: Today, midnight: number): Log => {
+  const { size } = statSync(file), log: Log = before && size >= before.at ? { ...before } : { at: 0, total: 0 }
+  if (size === log.at) return log
+
+  const add = (raw: string) => {
+    if (!/"type":"(assistant|session_meta|token_count)"/.test(raw)) return
+    const line = parse<Line>(Buffer.from(raw, 'latin1').toString())
+    if (!line) return
+    log.cwd = (line.type === 'session_meta' ? line.payload?.cwd : line.cwd) ?? log.cwd
+    if (modelName(line.message?.model)) log.model = line.message!.model
+    const [key, tokens] = answerIn(line, file) ?? []
+    // One answer is spread over several lines that all carry its count.
+    if (!key || !tokens || key === log.last) return
+    log.last = key
+    log.total += tokens
+    if (log.cwd && Date.parse(line.timestamp) >= midnight) (today[log.cwd] ??= {})[key] = tokens
+  }
+
+  const open = openSync(file, 'r'), part = Buffer.allocUnsafe(Math.min(PART, size - log.at))
+  let at = log.at, rest = ''
+  try {
+    for (let read; at < size && (read = readSync(open, part, 0, part.length, at)) > 0; at += read) {
+      // One letter per byte, so the place in the file stays right.
+      const lines = (rest + part.toString('latin1', 0, read)).split('\n')
+      rest = lines.pop()!
+      lines.forEach(add)
+    }
+  } finally {
+    closeSync(open)
+  }
+  log.at = at - rest.length
+  return log
+}
+
+const logsIn = (dir: string) => {
+  try {
+    return readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.jsonl')).map(name => join(dir, name))
+  } catch {
+    return []
+  }
+}
+
+const readKept = (midnight: number): Kept => {
+  const kept = readCache<Kept>(CACHE)
+  return kept?.midnight === midnight ? kept : { midnight, files: kept?.files ?? {}, repos: {}, today: {} }
+}
+
+export const tokens = async (folder: string): Promise<Tokens> => {
+  const midnight = new Date().setHours(0, 0, 0, 0), claudeLogs = join(homedir(), '.claude/projects')
+  const { files: before, repos, today } = readKept(midnight), files: Kept['files'] = {}, sessions: Tokens['sessions'] = {}
+  for (const file of [...logsIn(claudeLogs), ...logsIn(join(homedir(), '.codex/sessions'))]) {
+    try {
+      if (statSync(file).mtimeMs < midnight) continue
+      files[file] = readMore(file, before[file], today, midnight)
+    } catch {
+      continue // It is gone or locked, the next look gets it.
+    }
+    if (!file.startsWith(claudeLogs)) continue
+    // <project>/<session>.jsonl, and <project>/<session>/subagents/... for its helpers
+    const session = relative(claudeLogs, file).split(sep)[1]!.replace('.jsonl', '')
+    const one = sessions[session] ??= { model: '', tokens: 0 }
+    one.tokens += files[file].total
+    if (basename(file) === `${session}.jsonl`) one.model = modelName(files[file].model)
+  }
+  const scope = await scopeOf(folder), repo = async (dir: string) => repos[dir] ??= await repoOf(dir)
+  let sum = 0
+  for (const [cwd, answers] of Object.entries(today)) {
+    if (await belongs(cwd, scope, repo)) sum += Object.values(answers).reduce((a, b) => a + b, 0)
+  }
+  saveCache(CACHE, { midnight, files, repos, today } satisfies Kept)
+  return { today: sum, sessions }
+}

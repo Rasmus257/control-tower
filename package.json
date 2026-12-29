@@ -1,0 +1,10 @@
+{
+  "name": "control-tower",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.6" },
+  "scripts": {
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test \"test/*.spec.ts\"",
+    "check": "tsc --noEmit"
+  }
+}
