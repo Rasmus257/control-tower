@@ -5,9 +5,9 @@ import { ago, big, day, linkName, plain, planRows, sections } from './content'
 
 const now = new Date('2026-12-28T12:00').getTime()
 const row = { project: 'mod', builder: '', date: '', link: '', job: '' }
-const job = { kind: 'worker' as const, waitingFor: '', project: 'mod', started: now - 12 * 60_000, session: '', isOpen: true }
+const job = { kind: 'worker' as const, waitingFor: '', project: 'mod', started: now - 12 * 60_000, session: '', worktree: '', isOpen: true }
 const base: Overview = { scope: 'mod', repo: '', merged: 0, jobs: [], prs: [], board: { needs: [], working: [], dates: [], done: [] } }
-const names = (data: Overview) => sections(data, now).map(part => `${part.name}: ${part.items.map(item => `${item.title} (${[item.sub, item.right].filter(Boolean).join(' | ')})`).join(', ')}`)
+const names = (data: Overview) => sections(data, now).map(part => `${part.name}: ${part.items.map(item => `${item.title} (${[item.sub, item.where, item.right].filter(Boolean).join(' | ')})`).join(', ')}`)
 
 test('words are plain', () => {
   expect(plain('fix(billing)!: pay credits')).toBe('Pay credits')
@@ -116,4 +116,12 @@ test('Done shows the three newest from the last week, so it never piles up', () 
   expect(titles(done)).toEqual(['Today, newest', 'Today, first', 'Yesterday'])
   expect(titles(done.slice(0, 2))).toEqual(['A week ago'])
   expect(titles(done.slice(0, 1))).toEqual([])
+})
+
+test('a job says which worktree it is in, after its project when there are several', () => {
+  const data = { ...base, jobs: [{ ...job, name: 'mod-crash', state: 'working', worktree: 'fix-crash' }], board: { ...base.board, working: [{ ...row, what: 'Fix the crash', builder: 'claude', job: 'mod-crash' }] } }
+  expect(names(data)).toEqual(['Working: Fix the crash (Claude · 12 min | fix-crash)'])
+  expect(names({ ...data, scope: '' })).toEqual(['Working: Fix the crash (Claude · 12 min | mod / fix-crash)'])
+  const needs = [{ ...row, what: 'Look at the fix', builder: 'claude', job: 'mod-crash' }]
+  expect(names({ ...data, jobs: [{ ...data.jobs[0]!, state: 'done' }], board: { ...base.board, needs } })).toEqual(['Needs you: Look at the fix (Claude is done | fix-crash)'])
 })

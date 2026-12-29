@@ -8,6 +8,7 @@ export const ICON = {
   check: svg(`<circle cx="8" cy="8" r="6.6" fill="${GREEN}"/><path d="M5.2 8.2l2 2 3.7-4.2" stroke="#fff"/>`),
   cross: svg(`<circle cx="8" cy="8" r="6.6" fill="${RED}"/><path d="M5.9 5.9l4.2 4.2M10.1 5.9l-4.2 4.2" stroke="#fff"/>`),
   ring: svg(`<circle cx="8" cy="8" r="5.8" stroke="${GRAY}" stroke-dasharray="2.6 3.4"/>`),
+  branch: svg(`<circle cx="4.6" cy="3.4" r="1.7" stroke="${GRAY}"/><circle cx="4.6" cy="12.6" r="1.7" stroke="${GRAY}"/><circle cx="11.6" cy="5.4" r="1.7" stroke="${GRAY}"/><path d="M4.6 5.2v5.6M11.6 7.2c0 2.4-3.4 2-6.4 3.8" stroke="${GRAY}"/>`),
   live: svg(`<style>.p{transform-origin:8px 8px;animation:p 2.4s ease-out infinite}@keyframes p{0%{transform:scale(.5);opacity:.7}70%,to{transform:scale(1.25);opacity:0}}@media (prefers-reduced-motion:reduce){.p{animation:none;opacity:0}}</style><circle class="p" cx="8" cy="8" r="6" fill="${GREEN}"/><circle cx="8" cy="8" r="3.2" fill="${GREEN}"/>`),
 }
 

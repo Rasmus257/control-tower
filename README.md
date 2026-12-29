@@ -4,17 +4,18 @@
 
 <img src="docs/panel.png" align="right" width="340" alt="The panel: what is left of both plans, what needs you, running jobs, open PRs, dates and finished work">
 
-> **You:** remake the 404 page. also fix the login crash
->
-> **Tower:** Started: 404 page, GPT builds, Claude checks.
-> Started: login crash, Claude builds, GPT checks.
+Eight sessions open. You switch to one and lose track of the rest. Which one had the login fix? Did it open a PR? Is one still waiting for an answer? So you go through them and ask again.
 
-- **One chat, every project.** Stop hunting through tabs for the session that needs you.
-- **Two AIs, two plans.** One builds, the other one reviews. Uses the Claude and ChatGPT plans you already pay for.
+**Tower keeps track, so you do not have to.**
+
+- **See each session clearly.** What it is doing, its PR and worktree, and if it needs you, live beside the chat.
+- **Jump in with one tap.** The Chat button opens a terminal attached to that session.
+- **One chat, every project.** You say what you want in one place, and answer questions there too.
+- **Two AIs, two plans.** One builds, the other one reviews, on the Claude and ChatGPT plans you already pay for.
+- **It adapts to your usage.** Lots of Claude left and little GPT? Then Claude builds more, and the other way around.
 - **Made for Claude Code.** Codex is a nice to have, for things like generating images that Claude can use too.
 - **The right model for every job.** Picked for you, by how hard the job is. [See how](#the-right-model-for-every-job).
-- **You stay in charge.** Workers are told never to merge or message anyone. Their questions come to you in one place.
-- **Everything at a glance.** Jobs, PRs, dates and what is left of your plans, live beside the chat.
+- **You stay in charge.** Workers are told never to merge or message anyone. Want it looser, or stricter? [Make it yours](#make-it-yours).
 
 ## Fast and light
 
@@ -25,12 +26,13 @@
 
 ## How it works
 
-1. **You type** `/tower fix the login crash`.
-2. **Tower writes the brief**, picks the model and starts a worker: a normal Claude Code session in the background.
-3. **The worker builds** in its own git worktree, tests it, has the other AI review it, and opens a PR.
-4. **Tower checks the result** and comes back with what is done and the one thing it needs from you.
+1. **Type** `/tower`. That chat is now your manager, and shows what is going on.
+2. **Say what you want done**, like "remake the 404 page, and fix the login crash".
+3. **Tower starts a worker for each job.** It writes the brief, picks the model, and runs a normal Claude Code session in the background.
+4. **The worker builds** in its own git worktree, tests it, has the other AI review it, and opens a PR.
+5. **Tower checks the result** and comes back with what is done and the one thing it needs from you.
 
-You can open any worker and read along, with the Chat button in the panel.
+In a hurry? `/tower fix the login crash` starts the job right away.
 
 <br clear="right">
 
@@ -70,8 +72,9 @@ Then type `/tower`.
 
 | Type | To |
 |---|---|
-| `/tower` | see what is going on |
-| `/tower remake the 404 page` | start a job, in loose words |
+| `/tower` | open Tower and see what is going on |
+| "remake the 404 page" | start a job, in loose words |
+| `/tower remake the 404 page` | do both at once |
 | "let GPT do it", "use the big model", "both, I want to pick" | decide more yourself |
 | `/tower-panel` | open the panel again |
 
@@ -86,9 +89,15 @@ Your things are in `~/control-tower`, outside the plugin, so updates never touch
 | File | What it is |
 |---|---|
 | `board.md` | Jobs, dates and what needs you. Tower's memory, and yours to edit. |
-| `me.md` | Your own rules in plain words, like "Claude gets two of every three jobs". They win. |
+| `AGENTS.md` | Your own rules in plain words, for Tower and its workers. They win over the defaults. |
 | `models.json` | Your own choice of models. |
 | `reports/` | What each worker wrote, with screenshots. Pictures of finished jobs go after a week. |
+
+By default Tower asks you before it merges or sends anything. To change that, or anything else, just tell Tower and it writes it in `AGENTS.md`:
+
+> Merge small fixes yourself when the tests pass.
+>
+> Claude gets two of every three jobs.
 
 <details>
 <summary><b>Change the models</b></summary>

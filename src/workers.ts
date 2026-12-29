@@ -9,7 +9,7 @@ import { stripVTControlCharacters } from 'node:util'
 
 import { isJobName, tooOld } from './board.ts'
 import { findWorker } from './chats.ts'
-import { makeHome, readHome, REPORTS, slash } from './home.ts'
+import { HOME, makeHome, readHome, REPORTS, slash } from './home.ts'
 import { modelsFor, type Size } from './models.ts'
 import { CMD, findClaude, findCodex, run, Stop } from './programs.ts'
 import { isInside } from './project.ts'
@@ -41,8 +41,12 @@ Astra has web search and, in build mode, internet in the shell. It does not see 
 const GROWS = (size: Size) => `
 This was handed out as an ${size} job, and your model was picked for that. If it turns out clearly bigger or harder, do not push on: write what you found in the report with Status: needs a bigger size, and stop. You then get a stronger model and go on from there.`
 
-const instructions = (name: string, role: keyof typeof ROLES, size: Size) => `You are a worker for Tower, the user's manager chat. Job name: ${name}.
+const ownRules = () => readHome('AGENTS.md').trim() && `
+The user's own rules are in ${HOME}/AGENTS.md. Read them before you start. Where they say something else than the rules here, they win. Some are only about Tower itself, leave those to Tower.
+`
 
+const instructions = (name: string, role: keyof typeof ROLES, size: Size) => `You are a worker for Tower, the user's manager chat. Job name: ${name}.
+${ownRules()}
 ${ROLES[role]}
 ${role === 'alone' ? '' : astraHelp(size)}
 Nobody sees this chat, so never wait for an answer in it. If you need something only the user can decide or allow, first do all you can without it. Then put the question in the report (what you want to do and why, the choices, what you recommend), with Status: needs a decision, and stop. Do the same if an action is blocked, never work around it. Tower asks the user, and the answer comes back here as a message.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { test } from 'node:test'
 
@@ -98,7 +98,7 @@ test('only names on GitHub are used on GitHub', () => {
 test("the text names board lines the panel cannot show, and the user's own rules", async () => {
   const pc = computer()
   pc.board('# Board\n\n## Working\n- Fine | web\nLoose words\n  Details under a row\n')
-  pc.report('../me.md', 'Claude gets two of three builds.\n')
+  pc.report('../AGENTS.md', 'Claude gets two of three builds.\n')
   const { out } = await pc.tower(['status', pc.project])
   assert.match(out, /rewrite them as rows: 5\n/)
   assert.match(out, /they win over yours:\nClaude gets two of three builds\./)
@@ -109,4 +109,22 @@ test('a PR never looks ready when it is not', () => {
   assert.deepEqual([state('SUCCESS'), state('FAILURE'), state('PENDING'), state(null)], ['pass', 'fail', 'running', 'untested'])
   assert.deepEqual([state('SUCCESS', { isDraft: true }), state('SUCCESS', { mergeable: 'CONFLICTING' }), state('SUCCESS', { reviewDecision: 'CHANGES_REQUESTED' })], ['draft', 'clash', 'changes'])
   assert.equal(prState({ ...pr, commits: { nodes: [] } }), 'untested')
+})
+
+test('a worker is shown with the worktree it works in, and never with one it only looked at', async () => {
+  const pc = computer(), web = join(pc.root, 'web'), trees = ['fix', 'fix-2', 'old'].map(name => join(pc.root, 'trees', name)), [fix, fix2] = trees as [string, string]
+  repo(web, 'https://github.com/me/web')
+  git(web, '-c', 'user.name=a', '-c', 'user.email=a@b.c', 'commit', '--allow-empty', '-m', 'x')
+  for (const tree of trees) git(web, 'worktree', 'add', tree)
+  const slashes = (path: string) => path.replaceAll('\\', '/'), logs = join(pc.root, '.claude/projects/some-project')
+  mkdirSync(logs, { recursive: true })
+  const list = trees.map(slashes).join('\n'), log = (name: string, ...texts: string[]) => writeFileSync(join(logs, `session-of-${name}.jsonl`), texts.map(text => `${JSON.stringify({ cwd: web, text })}\n`).join(''))
+  // A program, a shell and Git Bash each write a path in their own way.
+  const ways = [fix2, slashes(fix2), slashes(fix2).replace(/^(\w):/, (_, drive: string) => `/${drive.toLowerCase()}`)]
+  log('busy', list, ...ways, ...ways, `${fix}/a.ts`)
+  log('looking', list, list)
+  const names = ['busy', 'looking', 'new']
+  pc.answer({ agents: { out: JSON.stringify(names.map(name => worker(name, 'working', web))) } })
+  assert.deepEqual((await look(pc, web)).jobs.map(job => [job.name, job.worktree]), [['busy', 'fix-2'], ['looking', ''], ['new', '']])
+  assert.match((await pc.tower(['status', web])).out, /worker \| busy \| working \| closed \| web \| worktree fix-2\n/)
 })

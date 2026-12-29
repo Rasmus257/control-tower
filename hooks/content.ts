@@ -4,7 +4,7 @@ import { AMBER, BLUE, calendar, GRAY, ICON, logo, ORANGE, RED, ring, spinner } f
 
 const LOW = 20
 
-export type Item = { icon: string; alt: string; title: string; sub: string; right?: string; link?: string; chat?: string }
+export type Item = { icon: string; alt: string; title: string; sub: string; where?: string; right?: string; link?: string; chat?: string }
 export type Section = { name: string; items: Item[]; max: number; count: string }
 
 /** "fix(billing): pay credits" reads better as "Pay credits". */
@@ -68,6 +68,9 @@ const waitWords = (job: Job) => job.waitingFor === 'permission prompt' ? 'Asks f
 export const sections = ({ scope, jobs, prs, board }: Overview, now: number, sessions: Sessions = {}): Section[] => {
   // The project is named only when there are several.
   const sub = (project: string, ...rest: string[]) => [...rest, scope === '' ? project : ''].filter(Boolean).join(' · ')
+  // On a line of its own, or a PR link and a button beside it would cut it off.
+  const about = (project: string, job: Job | undefined, ...rest: string[]) => job?.worktree
+    ? { sub: rest.filter(Boolean).join(' · '), where: [scope === '' ? project : '', job.worktree].filter(Boolean).join(' / ') } : { sub: sub(project, ...rest) }
   const workers = jobs.filter(job => job.kind === 'worker'), waits = jobs.filter(isWaiting)
   const rows = [...board.working, ...board.needs], onBoard = new Set(rows.map(row => row.job)), links = new Set(rows.map(row => row.link))
   const dates = board.dates.map(row => ({ row, ...day(row.date, now) })).sort((a, b) => a.days - b.days)
@@ -75,11 +78,11 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
 
   const dueItem = ({ row, words }: (typeof dates)[number]): Item => ({ ...needsYou, title: row.what, sub: sub(row.project, words), link: row.link })
   const waitItem = (job: Job): Item => ({
-    ...needsYou, title: board.working.find(row => row.job === job.name)?.what ?? job.name, sub: sub(job.project, waitWords(job)), chat: job.kind === 'worker' ? job.session : '',
+    ...needsYou, title: board.working.find(row => row.job === job.name)?.what ?? job.name, ...about(job.project, job, waitWords(job)), chat: job.kind === 'worker' ? job.session : '',
   })
   const needItem = (row: Row): Item => {
     const job = waits.find(job => job.name === row.job)
-    return { ...needsYou, title: row.what, sub: sub(row.project, job ? waitWords(job) : row.builder && `${who(row.builder)} is done`), link: row.link, chat: job?.session }
+    return { ...needsYou, title: row.what, ...about(row.project, job ?? workers.find(job => job.name === row.job), job ? waitWords(job) : row.builder && `${who(row.builder)} is done`), link: row.link, chat: job?.session }
   }
   const workItem = (row: Row): Item => {
     const job = workers.find(job => job.name === row.job), runs = job?.state === 'working'
@@ -87,10 +90,10 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
     const used = job && who(row.builder) === 'Claude' ? sessions[job.session] : undefined
     return {
       icon: builderLogo(row.builder, runs), alt: runs ? 'Working' : 'Stopped', title: row.what, link: row.link, chat: job?.session,
-      sub: sub(row.project, used?.model || who(row.builder), runs ? ago(now - job.started) : 'Tower is checking it', used ? `${big(used.tokens)} tokens` : ''),
+      ...about(row.project, job, used?.model || who(row.builder), runs ? ago(now - job.started) : 'Tower is checking it', used ? `${big(used.tokens)} tokens` : ''),
     }
   }
-  const looseItem = (job: Job): Item => ({ icon: builderLogo('claude', true), alt: 'Working', title: job.name, sub: sub(job.project, ago(now - job.started)), chat: job.session })
+  const looseItem = (job: Job): Item => ({ icon: builderLogo('claude', true), alt: 'Working', title: job.name, ...about(job.project, job, ago(now - job.started)), chat: job.session })
 
   const live = workers.filter(job => job.state === 'working' && !job.waitingFor)
   const needs = [

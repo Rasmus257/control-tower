@@ -25,14 +25,14 @@ export const status = async (folder: string, isJson: boolean) => {
     ...(prs.status === 'fulfilled' ? prs.value : { prs: [], merged: 0, prError: why(prs.reason) }),
   }
   if (isJson) return JSON.stringify(all)
-  const rules = readHome('me.md').trim()
+  const rules = readHome('AGENTS.md').trim()
   return [
     `Home: ${HOME}`,
     scope.name ? `Scope: only ${scope.name} (${scope.dir})\n` : 'Scope: all projects\n',
-    list('Workers and chats (idle chats left out)', all.jobs.map(job => [job.kind, job.name, job.state, job.waitingFor, !job.isOpen && 'closed', job.project].filter(Boolean).join(' | ')), all.jobError),
+    list('Workers and chats (idle chats left out)', all.jobs.map(job => [job.kind, job.name, job.state, job.waitingFor, !job.isOpen && 'closed', job.project, job.worktree && `worktree ${job.worktree}`].filter(Boolean).join(' | ')), all.jobError),
     list('Open PRs', all.prs.map(pr => [pr.url, pr.updated.slice(0, 10), WORDS[pr.state], pr.title].join(' | ')), all.prError),
     unread.length > 0 && `Lines of board.md the panel cannot show, rewrite them as rows: ${unread.join(', ')}\n`,
     `board.md${scope.name && `, only what is about ${scope.name}`}:\n${own}\n`,
-    rules && `me.md, the user's own rules, they win over yours:\n${rules}\n`,
+    rules && `AGENTS.md, the user's own rules, they win over yours:\n${rules}\n`,
   ].filter(Boolean).join('\n')
 }

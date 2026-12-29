@@ -290,3 +290,12 @@ test('Astra builds in a git project or where Tower has a worker, and nowhere els
   pc.answer(workersIn(pc.root))
   assert.deepEqual(await Promise.all([repo, plain, profile].map(build)), [true, false, false])
 })
+
+test("workers follow the user's own rules, and without any never merge or message", async () => {
+  const pc = computer(), start = async (name: string) => { await pc.tower(['start', pc.project, name, 'claude'], 'x'); return promptOf(pc.launches().at(-1)!) }
+  const before = await start('one')
+  assert.ok(!before.includes('AGENTS.md'))
+  assert.match(before, /Never merge\. Never send a message to a person\./)
+  pc.report('../AGENTS.md', 'Merge small fixes when the tests pass.')
+  assert.match(await start('two'), /own rules are in .*\/tower\/AGENTS\.md\. Read them before you start\. Where they say something else than the rules here, they win/)
+})

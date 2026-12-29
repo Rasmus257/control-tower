@@ -1,4 +1,8 @@
-export type Job = { kind: 'worker' | 'chat'; name: string; state: string; waitingFor: string; project: string; started: number; session: string; isOpen: boolean }
+export type Job = {
+  kind: 'worker' | 'chat'; name: string; state: string; waitingFor: string; project: string; started: number; session: string; isOpen: boolean
+  /** The folder name of its git worktree, empty when it has none or it is not clear yet. */
+  worktree: string
+}
 export type PrState = 'pass' | 'fail' | 'running' | 'clash' | 'changes' | 'draft' | 'untested'
 export type Pr = { project: string; title: string; url: string; state: PrState; updated: string }
 export type Row = { what: string; project: string; builder: string; date: string; link: string; job: string }

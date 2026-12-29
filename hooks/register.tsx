@@ -11,7 +11,7 @@ const EVERY = 30_000
 // Reading the plans takes the computer some seconds, and they move slowly.
 const PLANS_EVERY = 10 * 60_000, PLANS_RETRY = 2 * 60_000
 
-const seen = atom({ plugin: 'control-tower', key: 'seen' } as const, { at: 0, data: null, error: '' } as Seen, { shape: 'seen-1' })
+const seen = atom({ plugin: 'control-tower', key: 'seen' } as const, { at: 0, data: null, error: '' } as Seen, { shape: 'seen-2' })
 const tokens = atom({ plugin: 'control-tower', key: 'tokens' } as const, { today: 0, sessions: {} } as Tokens, { shape: 'tokens-1' })
 const plans = atom({ plugin: 'control-tower', key: 'plans' } as const, [] as Plan[], { shape: 'plans-1' })
 // closed: the person closed it, so only a command opens it again.
@@ -146,6 +146,7 @@ export const register: Register = on => {
         <Box flexDirection="column" flexGrow={1} flexShrink={1}>
           <Text maxLines={maxLines}>{item.title}</Text>
           {item.sub !== '' && <Text dimColor maxLines={1}>{item.sub}</Text>}
+          {item.where && <Box flexWrap="nowrap" columnGap={0.5} alignItems="center"><Box flexShrink={0}>{icon(ICON.branch, 'Worktree', 12)}</Box><Text dimColor maxLines={1}>{item.where}</Text></Box>}
         </Box>
         {item.right && <Box flexShrink={0}><Text dimColor>{item.right}</Text></Box>}
         {item.link && <Box flexShrink={0}><Link href={item.link} label={linkName(item.link)} /></Box>}

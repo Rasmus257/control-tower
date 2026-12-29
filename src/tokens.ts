@@ -6,6 +6,7 @@ import { basename, join, relative, sep } from 'node:path'
 
 import type { Tokens } from '../types/index.d.ts'
 import { readCache, saveCache } from './home.ts'
+import { CHAT_LOGS } from './logs.ts'
 import { parse } from './programs.ts'
 import { belongs, repoOf, scopeOf } from './project.ts'
 
@@ -86,18 +87,18 @@ const readKept = (midnight: number): Kept => {
 }
 
 export const tokens = async (folder: string): Promise<Tokens> => {
-  const midnight = new Date().setHours(0, 0, 0, 0), claudeLogs = join(homedir(), '.claude/projects')
+  const midnight = new Date().setHours(0, 0, 0, 0)
   const { files: before, repos, today } = readKept(midnight), files: Kept['files'] = {}, sessions: Tokens['sessions'] = {}
-  for (const file of [...logsIn(claudeLogs), ...logsIn(join(homedir(), '.codex/sessions'))]) {
+  for (const file of [...logsIn(CHAT_LOGS), ...logsIn(join(homedir(), '.codex/sessions'))]) {
     try {
       if (statSync(file).mtimeMs < midnight) continue
       files[file] = readMore(file, before[file], today, midnight)
     } catch {
       continue // It is gone or locked, the next look gets it.
     }
-    if (!file.startsWith(claudeLogs)) continue
+    if (!file.startsWith(CHAT_LOGS)) continue
     // <project>/<session>.jsonl, and <project>/<session>/subagents/... for its helpers
-    const session = relative(claudeLogs, file).split(sep)[1]!.replace('.jsonl', '')
+    const session = relative(CHAT_LOGS, file).split(sep)[1]!.replace('.jsonl', '')
     const one = sessions[session] ??= { model: '', tokens: 0 }
     one.tokens += files[file].total
     if (basename(file) === `${session}.jsonl`) one.model = modelName(files[file].model)
