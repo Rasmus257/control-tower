@@ -196,7 +196,7 @@ GPT reviews are read-only. When GPT builds, it can change files in the project i
 
 ## Good to know
 
-Made and used every day on Windows, in VS Code. The tests pass on Linux too. Nobody has tried it on a Mac yet, so [tell me](https://github.com/Rasmus257/control-tower/issues) how it goes.
+Made and used every day on Windows, in VS Code. The tests pass on Mac and Linux too, but it is newer there, so [tell me](https://github.com/Rasmus257/control-tower/issues) how it goes.
 
 <details>
 <summary><b>Working on the code</b></summary>
