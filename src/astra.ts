@@ -4,16 +4,17 @@ import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSyn
 import { homedir, tmpdir } from 'node:os'
 import { join, parse, relative, resolve } from 'node:path'
 
+import { workerFolders } from './chats.ts'
 import { HOME } from './home.ts'
 import { modelsFor, type Size } from './models.ts'
 import { findCodex, Stop } from './programs.ts'
-import { isInside } from './project.ts'
+import { isInside, topOf } from './project.ts'
 
 const SANDBOX = { review: 'read-only', build: 'workspace-write' }
 
 const real = (path: string) => existsSync(path) ? realpathSync.native(path) : path
 
-/** A build writes there without asking and has internet, so never in your whole home, or where Tower and other programs keep their settings. */
+/** Your whole home, and where Tower and other programs keep their settings. */
 const offLimits = (dir: string) => {
   const path = real(dir), home = real(homedir()), { CLAUDE_CONFIG_DIR, CODEX_HOME } = process.env
   // \\localhost\C$ is the same disk under another name, so no network paths.
@@ -22,9 +23,15 @@ const offLimits = (dir: string) => {
     || [HOME, CLAUDE_CONFIG_DIR, CODEX_HOME].some(own => own && (isInside(real(own), path) || isInside(path, real(own))))
 }
 
-export const astra = (dir: string, mode: string | undefined, size: Size, images: string[], prompt: string) => {
+/** A build writes without asking and has internet, so it stays inside a git project or a folder Tower has a worker in. */
+const mayBuildIn = async (dir: string) => {
+  const holds = (project: string) => project !== '' && !offLimits(project) && isInside(real(dir), real(project))
+  return !offLimits(dir) && (holds(await topOf(dir)) || (await workerFolders()).some(holds))
+}
+
+export const astra = async (dir: string, mode: string | undefined, size: Size, images: string[], prompt: string) => {
   if (mode !== 'review' && mode !== 'build') throw new Stop('mode must be review or build')
-  if (mode === 'build' && offLimits(dir)) throw new Stop(`Astra only builds in a project's own folder, not in ${dir}`)
+  if (mode === 'build' && !await mayBuildIn(dir)) throw new Stop(`Astra only builds inside one project: a git repo, or a folder Tower started a worker in. Not in ${dir}`)
   const missing = images.find(image => !existsSync(image))
   if (missing) throw new Stop(`no such image: ${missing}`)
   const codex = findCodex()

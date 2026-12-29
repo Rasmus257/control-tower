@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, join, parse, resolve } from 'node:path'
 import { after, test } from 'node:test'
@@ -6,6 +7,10 @@ import { after, test } from 'node:test'
 import { computer, worker } from './helpers.ts'
 
 const promptOf = (call: { args: string[] }) => call.args.at(-1)!
+const REFUSED = /only builds inside one project/
+const astraCalls = (pc: ReturnType<typeof computer>) => pc.calls().filter(call => call.me === 'codex')
+/** Tower has a worker in each of these. */
+const workersIn = (...dirs: string[]) => ({ agents: { out: JSON.stringify(dirs.map((dir, i) => worker(`job-${i}`, 'working', dir))) } })
 const flag = (call: { args: string[] }, name: string) => call.args[call.args.indexOf(name) + 1]
 
 test('a brief arrives letter for letter, whatever is in it', async () => {
@@ -187,13 +192,14 @@ test('a worker is closed and looked at by its name', async () => {
 test('Astra gets the prompt, the pictures and the right rights, never an API key', async () => {
   const pc = computer()
   pc.report('a.png')
-  pc.answer({ codex: { out: 'Looks good åäö' } })
+  pc.answer({ codex: { out: 'Looks good åäö' }, ...workersIn(pc.project) })
   const picture = join(pc.home, 'reports/a.png'), { out } = await pc.tower(['astra', pc.project, 'review', 'hard', picture], 'Look at "this"')
   assert.equal(out, 'Looks good åäö')
   const [call] = pc.calls()
   assert.deepEqual([call!.input, call!.key, flag(call!, '-i'), flag(call!, '--sandbox'), flag(call!, '-m'), flag(call!, '-C')], ['Look at "this"', '', picture, 'read-only', 'gpt-6.3-astra', pc.project])
   await pc.tower(['astra', pc.project, 'build', picture], 'x')
-  assert.deepEqual([flag(pc.calls()[1]!, '-i'), flag(pc.calls()[1]!, '--sandbox')], [picture, 'workspace-write'])
+  const [, build] = astraCalls(pc)
+  assert.deepEqual([flag(build!, '-i'), flag(build!, '--sandbox')], [picture, 'workspace-write'])
 })
 
 test('when Astra fails, its last words are shown', async () => {
@@ -209,11 +215,13 @@ test('Astra never builds in a folder that holds more than a project', async () =
   const pc = computer(), link = join(pc.root, '..', `${basename(pc.root)}-link`)
   symlinkSync(pc.root, link, 'junction')
   after(() => rmSync(link, { force: true }))
-  for (const dir of [pc.root, join(pc.root, '..'), parse(pc.root).root, pc.home, join(pc.home, 'reports'), link]) {
+  const dirs = [pc.root, join(pc.root, '..'), parse(pc.root).root, pc.home, join(pc.home, 'reports'), link]
+  pc.answer(workersIn(...dirs))
+  for (const dir of dirs) {
     const { code, err } = await pc.tower(['astra', dir, 'build'], 'x')
-    assert.deepEqual([dir, code, /only builds in a project's own folder/.test(err)], [dir, 1, true])
+    assert.deepEqual([dir, code, REFUSED.test(err)], [dir, 1, true])
   }
-  assert.deepEqual(pc.calls(), [])
+  assert.deepEqual(astraCalls(pc), [])
 })
 
 test('a text that is passed on cannot end early and run as commands', async () => {
@@ -240,16 +248,33 @@ test('Astra never builds where programs keep their settings, but does in a workt
   const pc = computer(), at = (path: string) => { const dir = join(pc.root, path); mkdirSync(dir, { recursive: true }); return dir }
   const elsewhere = { CLAUDE_CONFIG_DIR: at('work/claude settings'), CODEX_HOME: at('work/codex settings') }
   const dirs = ['.ssh', '.claude/skills/mine', 'AppData/Roaming/x', 'Library/LaunchAgents', 'work', 'work/claude settings/skills', 'work/codex settings'].map(at)
+  const fine = ['my project/.claude/worktrees/fix', 'Library of mine'].map(at)
+  pc.answer(workersIn(...dirs, ...fine))
   const tries = await Promise.all(dirs.map(dir => pc.tower(['astra', dir, 'build'], 'x', elsewhere)))
-  assert.deepEqual(tries.map(({ err }, i) => [dirs[i], /only builds in a project's own folder/.test(err)]), dirs.map(dir => [dir, true]))
-  assert.deepEqual(pc.calls(), [])
-  for (const dir of [at('my project/.claude/worktrees/fix'), at('Library of mine')]) await pc.tower(['astra', dir, 'build'], 'x', elsewhere)
-  assert.equal(pc.calls().length, 2)
+  assert.deepEqual(tries.map(({ err }, i) => [dirs[i], REFUSED.test(err)]), dirs.map(dir => [dir, true]))
+  assert.deepEqual(astraCalls(pc), [])
+  for (const dir of fine) await pc.tower(['astra', dir, 'build'], 'x', elsewhere)
+  assert.equal(astraCalls(pc).length, 2)
 })
 
 test('a network spelling of a folder does not get around that', { skip: !existsSync('\\\\localhost\\C$\\') && 'only Windows has these, and only for admins' }, async () => {
   const pc = computer()
-  const { err } = await pc.tower(['astra', pc.root.replace(/^(\w):/, '\\\\localhost\\$1$'), 'build'], 'x')
-  assert.match(err, /only builds in a project's own folder/)
-  assert.deepEqual(pc.calls(), [])
+  const dir = pc.root.replace(/^(\w):/, '\\\\localhost\\$1$')
+  pc.answer(workersIn(dir))
+  const { err } = await pc.tower(['astra', dir, 'build'], 'x')
+  assert.match(err, REFUSED)
+  assert.deepEqual(astraCalls(pc), [])
+})
+
+test('Astra builds in a git project or where Tower has a worker, and nowhere else', async () => {
+  const pc = computer(), at = (path: string) => { const dir = join(pc.root, path); mkdirSync(dir, { recursive: true }); return dir }
+  const build = async (dir: string) => !REFUSED.test((await pc.tower(['astra', dir, 'build'], 'x')).err)
+  const [repo, inRepo, plain, inPlain, profile] = ['repo', 'repo/src', 'plain', 'plain/src', 'Documents/PowerShell'].map(at) as [string, string, string, string, string]
+  execFileSync('git', ['init', '-q', repo])
+  pc.answer(workersIn(plain))
+  assert.deepEqual(await Promise.all([repo, inRepo, plain, inPlain, profile, at('plain-2')].map(build)), [true, true, true, true, false, false])
+  // Some people keep their whole home folder in git, or start a chat there.
+  execFileSync('git', ['init', '-q', pc.root])
+  pc.answer(workersIn(pc.root))
+  assert.deepEqual(await Promise.all([repo, plain, profile].map(build)), [true, false, false])
 })

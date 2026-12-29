@@ -24,6 +24,9 @@ const git = async (dir: string, ...args: string[]) => GIT ? run(GIT, ['-C', dir,
 export const githubName = (remote: string) =>
   remote.replace(/(\.git)?\/?$/, '').match(/^(?:\w+:\/\/)?(?:[^@/]+@)?(?:[\w-]+\.)*github(?:\.com|[^./:]*)(?::\d+)?[:/]([^/:]+\/[^/]+)$/i)?.[1] ?? ''
 
+/** The top folder of the git project a folder is in, empty when it is in none. */
+export const topOf = async (dir: string) => slash((await git(dir, 'rev-parse', '--show-toplevel')).out)
+
 /** Two checkouts of one repo count as one project. */
 export const repoOf = async (dir: string) => githubName((await git(dir, 'remote', 'get-url', 'origin')).out)
 
@@ -32,9 +35,9 @@ const holdsProjects = (dir: string) => readdirSync(dir, { withFileTypes: true })
 /** All projects in Tower's own folder, above it, and in any folder that projects lie in. Anywhere else that project only. */
 export const scopeOf = async (folder: string): Promise<Scope> => {
   if (isInside(HOME, folder) || isInside(folder, HOME)) return ALL
-  const top = await git(folder, 'rev-parse', '--show-toplevel')
-  if (!top.ok && holdsProjects(folder)) return ALL
-  const dir = slash(top.ok ? top.out : folder)
+  const top = await topOf(folder)
+  if (!top && holdsProjects(folder)) return ALL
+  const dir = top || slash(folder)
   return { name: basename(dir), dir, repo: await repoOf(dir) }
 }
 

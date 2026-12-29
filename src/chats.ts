@@ -35,6 +35,9 @@ export const findWorker = async (name: string): Promise<Chat | undefined> => {
   return worker
 }
 
+/** Claude Code only starts a worker in a folder the user has trusted. */
+export const workerFolders = async () => (await allChats()).filter(isWorker).map(chat => chat.cwd)
+
 /** All workers, and the chats that are doing something. */
 export const openJobs = async (scope: Scope): Promise<Job[]> => {
   const chats = withoutCopies(await allChats()).filter(chat => isWorker(chat) || chat.status !== 'idle')
