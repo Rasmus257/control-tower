@@ -9,7 +9,7 @@ export class Stop extends Error {}
 
 /** A program, and what always comes before its own arguments when it is a script. */
 export type Program = [file: string, ...before: string[]]
-export type Ran = { ok: boolean; out: string; err: string }
+type Ran = { ok: boolean; out: string; err: string }
 
 const WINDOWS = process.platform === 'win32'
 // By full path, always: Windows looks for a bare name in the current folder first, and that can be a project from anywhere.
@@ -27,7 +27,7 @@ const behindCmd = (file: string): Program | null => {
 
 const onPath = (name: string): Program | null => {
   for (const dir of (process.env.PATH ?? '').split(delimiter).filter(isAbsolute)) {
-    for (const file of (WINDOWS ? [`${name}.exe`, `${name}.cmd`] : [name]).map(one => join(dir, one))) {
+    for (const file of (WINDOWS ? [`${name}.exe`, `${name}.cmd`] : [name]).map(base => join(dir, base))) {
       const program = !existsSync(file) ? null : file.endsWith('.cmd') ? behindCmd(file) : asProgram(file)
       if (program) return program
     }
@@ -50,7 +50,11 @@ const claudeInVsCode = (): Program | null => {
 // The Codex app from the Microsoft Store is not on the PATH.
 const codexFromStore = (): Program | null => {
   if (!WINDOWS) return null
-  const { stdout } = spawnSync(join(SYSTEM, 'WindowsPowerShell/v1.0/powershell.exe'), ['-NoProfile', '-Command', '(Get-AppxPackage OpenAI.Codex).InstallLocation'], { encoding: 'utf8', windowsHide: true })
+  const { stdout } = spawnSync(
+    join(SYSTEM, 'WindowsPowerShell/v1.0/powershell.exe'),
+    ['-NoProfile', '-Command', '(Get-AppxPackage OpenAI.Codex).InstallLocation'],
+    { encoding: 'utf8', windowsHide: true },
+  )
   const file = join(stdout?.trim() ?? '', 'app/resources/codex.exe')
   return stdout?.trim() && existsSync(file) ? [file] : null
 }
@@ -64,11 +68,17 @@ const fromSettings = (variable: string): Program | null => {
 
 // VS Code updates its own Claude Code, so the one in the terminal can be much older.
 const newestClaude = (): Program | null => {
-  const mine = onPath('claude'), inVsCode = claudeInVsCode()
-  if (!mine || !inVsCode) return mine ?? inVsCode
-  const [file, ...before] = mine, version = (text: string) => text.match(/\d+\.\d+\.\d+/)?.[0] ?? ''
+  const inTerminal = onPath('claude')
+  const inVsCode = claudeInVsCode()
+  if (!inTerminal || !inVsCode) return inTerminal ?? inVsCode
+  const [file, ...before] = inTerminal
+  const version = (text: string) => text.match(/\d+\.\d+\.\d+/)?.[0] ?? ''
   const { stdout } = spawnSync(file, [...before, '--version'], { encoding: 'utf8', windowsHide: true, timeout: 5000 })
-  return version(inVsCode[0].split('claude-code-').at(-1)!).localeCompare(version(stdout ?? ''), 'en', { numeric: true }) > 0 ? inVsCode : mine
+  return version(inVsCode[0].split('claude-code-').at(-1)!).localeCompare(version(stdout ?? ''), 'en', {
+    numeric: true,
+  }) > 0
+    ? inVsCode
+    : inTerminal
 }
 
 let claude: Program | null = null
@@ -82,10 +92,19 @@ export const findGh = () => onPath('gh')
 export const findGit = () => onPath('git')
 
 /** Runs a program to its end. Never throws, so one that fails cannot take the rest down with it. */
-export const run = ([file, ...before]: Program, args: string[], { input = '', ...options }: { cwd?: string; timeout?: number; env?: NodeJS.ProcessEnv; input?: string } = {}) =>
+export const run = (
+  [file, ...before]: Program,
+  args: string[],
+  { input = '', ...options }: { cwd?: string; timeout?: number; env?: NodeJS.ProcessEnv; input?: string } = {},
+) =>
   new Promise<Ran>(done => {
-    const child = execFile(file, [...before, ...args], { encoding: 'utf8', maxBuffer: 1 << 26, windowsHide: true, timeout: 25_000, ...options },
-      (error, stdout, stderr) => done({ ok: !error, out: stdout.trim(), err: firstLine(stderr) || firstLine(error?.message ?? '') }))
+    const child = execFile(
+      file,
+      [...before, ...args],
+      { encoding: 'utf8', maxBuffer: 1 << 26, windowsHide: true, timeout: 25_000, ...options },
+      (error, stdout, stderr) =>
+        done({ ok: !error, out: stdout.trim(), err: firstLine(stderr) || firstLine(error?.message ?? '') }),
+    )
     child.stdin?.on('error', () => {}).end(input)
   })
 

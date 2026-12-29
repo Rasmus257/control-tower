@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { computer, worker } from './helpers.ts'
+import { computer, git, worker } from './helpers.ts'
 
 type Pc = ReturnType<typeof computer>
 const slash = (path: string) => path.replace(/\\/g, '/')
-const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=x', '-c', 'user.email=x', ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
-const asked = (pc: Pc, method: string) => pc.calls().filter(call => call.me === 'service' && call.args[0] === method).map(call => call.params!)
+const asked = (pc: Pc, method: string) =>
+  pc
+    .calls()
+    .filter(call => call.me === 'service' && call.args[0] === method)
+    .map(call => call.params!)
 const services = (pc: Pc) => pc.calls().filter(call => call.args.includes('--listen'))
 const jobIn = async (pc: Pc) => JSON.parse((await pc.tower(['status', pc.project, '--json'])).out).jobs[0]
 
@@ -22,16 +24,34 @@ const withCodex = () => {
   service()
   return { pc, service }
 }
-const start = (pc: Pc, name = 'my-job', size = 'normal') => pc.tower(['start', pc.project, name, 'astra', size], 'Fix "it" åäö 🚀')
+const start = (pc: Pc, name = 'my-job', size = 'normal') =>
+  pc.tower(['start', pc.project, name, 'astra', size], 'Fix "it" åäö 🚀')
 
 test("Astra's job is a session of its own in Codex, and no Claude is started for it", async () => {
-  const { pc } = withCodex(), { code, out, err } = await start(pc), tree = `${slash(pc.project)}-worktrees/my-job`
+  const { pc } = withCodex()
+  const { code, out, err } = await start(pc)
+  const tree = `${slash(pc.project)}-worktrees/my-job`
   assert.deepEqual([code, err], [0, ''])
   assert.match(out, /^started 01a2c200-\S+\nAstra: gpt-6\.3-astra, high effort\. Claude: opus, high effort, reviews\.$/)
-  const [thread] = asked(pc, 'thread/start'), [turn] = asked(pc, 'turn/start'), text = turn!.input[0].text
-  assert.deepEqual([slash(thread!.cwd), thread!.model, turn!.effort, thread!.sandbox, thread!.approvalPolicy, thread!.approvalsReviewer], [slash(pc.project), 'gpt-6.3-astra', 'high', 'workspace-write', 'on-request', 'auto_review'])
+  const [thread] = asked(pc, 'thread/start')
+  const [turn] = asked(pc, 'turn/start')
+  const text = turn!.input[0].text
+  assert.deepEqual(
+    [
+      slash(thread!.cwd),
+      thread!.model,
+      turn!.effort,
+      thread!.sandbox,
+      thread!.approvalPolicy,
+      thread!.approvalsReviewer,
+    ],
+    [slash(pc.project), 'gpt-6.3-astra', 'high', 'workspace-write', 'on-request', 'auto_review'],
+  )
   // Outside the project it may only write its report and its own worktree.
-  assert.deepEqual(thread!.config.sandbox_workspace_write.writable_roots.map(slash), [slash(join(pc.home, 'reports')), tree])
+  assert.deepEqual(thread!.config.sandbox_workspace_write.writable_roots.map(slash), [
+    slash(join(pc.home, 'reports')),
+    tree,
+  ])
   assert.ok(text.endsWith('THE JOB:\nFix "it" åäö 🚀'))
   assert.ok(text.includes(`git worktree add "${tree}"`))
   assert.match(text, /Never merge\. Never send a message to a person\./)
@@ -43,16 +63,27 @@ test("Astra's job is a session of its own in Codex, and no Claude is started for
 })
 
 test('any model Codex has can be named, short or in full, and keeps the effort of the size', async () => {
-  const { pc, service } = withCodex(), last = () => { const turn = asked(pc, 'turn/start').at(-1)!; return [turn.model, turn.effort] }
+  const { pc, service } = withCodex()
+  const last = () => {
+    const turn = asked(pc, 'turn/start').at(-1)!
+    return [turn.model, turn.effort]
+  }
   assert.match((await start(pc, 'my-job', 'easy:Luna')).out, /\nAstra: gpt-6-luna, medium effort\.$/)
   assert.deepEqual([asked(pc, 'thread/start')[0]!.model, ...last()], ['gpt-6-luna', 'gpt-6-luna', 'medium'])
   // While it works it cannot change, and later it can.
-  assert.match((await pc.tower(['resume', 'my-job', 'easy:sol'], 'x')).err, /only gets another size or model when it has stopped/)
+  assert.match(
+    (await pc.tower(['resume', 'my-job', 'easy:sol'], 'x')).err,
+    /only gets another size or model when it has stopped/,
+  )
   service({ turn: { status: 'completed' } })
   assert.equal((await pc.tower(['resume', 'my-job', 'hard:gpt-5.6-luna'], 'x')).code, 0)
   assert.deepEqual(last(), ['gpt-5.6-luna', 'xhigh'])
   const before = asked(pc, 'thread/start').length
-  for (const model of ['haiku', 'una', 'gpt-7']) assert.match((await start(pc, 'other', `easy:${model}`)).err, new RegExp(`no model called ${model} here\\. It has: gpt-6\\.3-astra, .*gpt-6-luna`))
+  for (const model of ['haiku', 'una', 'gpt-7'])
+    assert.match(
+      (await start(pc, 'other', `easy:${model}`)).err,
+      new RegExp(`no model called ${model} here\\. It has: gpt-6\\.3-astra, .*gpt-6-luna`),
+    )
   assert.match((await start(pc, 'other', 'easy:')).err, /no model after the colon/)
   assert.match((await start(pc, 'other', 'security:luna')).err, /security work is for Claude/)
   assert.equal(asked(pc, 'thread/start').length, before)
@@ -62,14 +93,18 @@ test('two that start at the same moment share one service, and none is lost', as
   const { pc, service } = withCodex()
   service({ slowToStart: 1500 })
   const done = await Promise.all(['one', 'two', 'three'].map(name => start(pc, name)))
-  assert.deepEqual(done.map(({ err }) => err), ['', '', ''])
+  assert.deepEqual(
+    done.map(({ err }) => err),
+    ['', '', ''],
+  )
   assert.equal(services(pc).length, 1)
   const { jobs } = JSON.parse((await pc.tower(['status', pc.project, '--json'])).out)
   assert.deepEqual(jobs.map((job: { name: string }) => job.name).sort(), ['one', 'three', 'two'])
 })
 
 test('only you can say that a project is trusted, so before that nothing starts', async () => {
-  const { pc, service } = withCodex(), fix = join(pc.root, 'fix')
+  const { pc, service } = withCodex()
+  const fix = join(pc.root, 'fix')
   git(pc.project, 'worktree', 'add', '-q', fix)
   for (const trusted of [[], [pc.root], [join(pc.root, 'my project 2')]]) {
     service({ trusted })
@@ -79,15 +114,20 @@ test('only you can say that a project is trusted, so before that nothing starts'
   // Codex keeps folders in small letters on Windows. A worktree belongs to its project.
   service({ trusted: [process.platform === 'win32' ? pc.project.toLowerCase() : pc.project] })
   assert.equal((await pc.tower(['start', fix, 'my-job', 'astra'], 'x')).code, 0)
-  assert.match(asked(pc, 'turn/start')[0]!.input[0].text, /Work right in the folder you were started in, without a new worktree/)
+  assert.match(
+    asked(pc, 'turn/start')[0]!.input[0].text,
+    /Work right in the folder you were started in, without a new worktree/,
+  )
 })
 
 test('trusted or not, Astra never works in your whole home, in settings or in the Tower folder', async () => {
-  const { pc, service } = withCodex(), settings = join(pc.root, '.claude/skills/mine')
+  const { pc, service } = withCodex()
+  const settings = join(pc.root, '.claude/skills/mine')
   mkdirSync(settings, { recursive: true })
   const dirs = [pc.root, settings, pc.home]
   service({ trusted: dirs })
-  for (const dir of dirs) assert.match((await pc.tower(['start', dir, 'my-job', 'astra'], 'x')).err, /only builds inside one project/)
+  for (const dir of dirs)
+    assert.match((await pc.tower(['start', dir, 'my-job', 'astra'], 'x')).err, /only builds inside one project/)
   assert.deepEqual(services(pc), [])
 })
 
@@ -101,16 +141,33 @@ test('security work never goes to Astra', async () => {
 })
 
 test('the panel sees how it is doing', async () => {
-  const { pc, service } = withCodex(), items = [{ type: 'userMessage' }, { type: 'agentMessage', text: 'I found the bug.\nMore.', startedAtMs: new Date(2026, 11, 29, 14, 5).getTime() }, { type: 'commandExecution', command: 'git status' }]
+  const { pc, service } = withCodex()
+  const items = [
+    { type: 'userMessage' },
+    { type: 'agentMessage', text: 'I found the bug.\nMore.', startedAtMs: new Date(2026, 11, 29, 14, 5).getTime() },
+    { type: 'commandExecution', command: 'git status' },
+  ]
   await start(pc)
   const looks: [object, string, string, string][] = [
-    [{ turn: { items } }, 'working', '', 'I found the bug.'], [{ flags: ['waitingOnApproval'] }, 'blocked', 'permission prompt', ''], [{ flags: ['waitingOnUserInput'] }, 'blocked', 'input needed', ''],
-    [{ turn: { status: 'completed' } }, 'done', '', ''], [{ turn: { status: 'failed', error: { message: 'You have hit your usage limit' } } }, 'failed', '', 'You have hit your usage limit'], [{ turn: { status: 'interrupted' } }, 'stopped', '', ''],
+    [{ turn: { items } }, 'working', '', 'I found the bug.'],
+    [{ flags: ['waitingOnApproval'] }, 'blocked', 'permission prompt', ''],
+    [{ flags: ['waitingOnUserInput'] }, 'blocked', 'input needed', ''],
+    [{ turn: { status: 'completed' } }, 'done', '', ''],
+    [
+      { turn: { status: 'failed', error: { message: 'You have hit your usage limit' } } },
+      'failed',
+      '',
+      'You have hit your usage limit',
+    ],
+    [{ turn: { status: 'interrupted' } }, 'stopped', '', ''],
   ]
   for (const [more, ...right] of looks) {
     service(more)
     const { state, waitingFor, now, builder, isOpen, session } = await jobIn(pc)
-    assert.deepEqual([state, waitingFor, now, builder, isOpen, session], [...right, 'astra', true, '01a2c200-0000-7000-8000-000000000001'])
+    assert.deepEqual(
+      [state, waitingFor, now, builder, isOpen, session],
+      [...right, 'astra', true, '01a2c200-0000-7000-8000-000000000001'],
+    )
   }
   service({ turn: { items } })
   assert.equal((await pc.tower(['logs', 'my-job'])).out, '14:05 I found the bug.')
@@ -120,11 +177,15 @@ test('the panel sees how it is doing', async () => {
 })
 
 test('it gets a message while it works, and more to do when it is done', async () => {
-  const { pc, service } = withCodex(), resume = (...size: string[]) => pc.tower(['resume', 'my-job', ...size], 'Use blue')
+  const { pc, service } = withCodex()
+  const resume = (...size: string[]) => pc.tower(['resume', 'my-job', ...size], 'Use blue')
   await start(pc)
   pc.report('my-job.md', 'first')
   assert.match((await resume()).out, /still working and has it now/)
-  assert.deepEqual(asked(pc, 'turn/steer').map(call => [call.expectedTurnId, call.input[0].text]), [['turn-1', 'Use blue']])
+  assert.deepEqual(
+    asked(pc, 'turn/steer').map(call => [call.expectedTurnId, call.input[0].text]),
+    [['turn-1', 'Use blue']],
+  )
   assert.match((await resume('hard')).err, /only gets another size or model when it has stopped/)
   assert.match((await resume('normal')).out, /still working and has it now/)
   assert.equal(pc.has('my-job.md'), true)
@@ -135,9 +196,13 @@ test('it gets a message while it works, and more to do when it is done', async (
   service({ turn: { status: 'completed' }, isLoaded: false })
   assert.equal((await resume('hard')).code, 0)
   assert.deepEqual([pc.has('my-job.md'), pc.has('my-job.old.md')], [false, true])
-  const again = asked(pc, 'thread/resume').at(-1)!, turn = asked(pc, 'turn/start').at(-1)!
+  const again = asked(pc, 'thread/resume').at(-1)!
+  const turn = asked(pc, 'turn/start').at(-1)!
   // Codex forgets these when it puts a session away.
-  assert.deepEqual([again.approvalsReviewer, again.config], [asked(pc, 'thread/start')[0]!.approvalsReviewer, asked(pc, 'thread/start')[0]!.config])
+  assert.deepEqual(
+    [again.approvalsReviewer, again.config],
+    [asked(pc, 'thread/start')[0]!.approvalsReviewer, asked(pc, 'thread/start')[0]!.config],
+  )
   assert.equal(turn.effort, 'xhigh')
   assert.match(turn.input[0].text, /^Use blue\n\nFrom Tower: when you are done, write a new report/)
 })
@@ -147,12 +212,15 @@ test('it is stopped by its name, and a name that works is not used twice', async
   await start(pc)
   assert.match((await start(pc)).err, /not finished yet/)
   assert.equal((await pc.tower(['stop', 'my-job'])).out, 'my-job is closed')
-  assert.deepEqual(asked(pc, 'turn/interrupt'), [{ threadId: '01a2c200-0000-7000-8000-000000000001', turnId: 'turn-1' }])
+  assert.deepEqual(asked(pc, 'turn/interrupt'), [
+    { threadId: '01a2c200-0000-7000-8000-000000000001', turnId: 'turn-1' },
+  ])
   assert.equal((await jobIn(pc)).isOpen, false)
 })
 
 test('what a job left running, like a dev server, ends when it is stopped', async () => {
-  const { pc, service } = withCodex(), ended = () => asked(pc, 'thread/backgroundTerminals/clean').length
+  const { pc, service } = withCodex()
+  const ended = () => asked(pc, 'thread/backgroundTerminals/clean').length
   await start(pc)
   await pc.tower(['stop', 'my-job'])
   assert.equal(ended(), 1)
@@ -160,7 +228,11 @@ test('what a job left running, like a dev server, ends when it is stopped', asyn
   await pc.tower(['stop', 'my-job'])
   assert.deepEqual([ended(), asked(pc, 'turn/interrupt').length], [2, 1])
   // Codex ended everything itself when it put the session away, and refuses to be asked then.
-  service({ turn: { status: 'completed' }, isLoaded: false, fails: { 'thread/backgroundTerminals/clean': 'thread not found' } })
+  service({
+    turn: { status: 'completed' },
+    isLoaded: false,
+    fails: { 'thread/backgroundTerminals/clean': 'thread not found' },
+  })
   assert.equal((await pc.tower(['stop', 'my-job'])).code, 0)
 })
 
@@ -172,7 +244,8 @@ test('a Claude and an Astra with the same name in two projects are never mixed u
 })
 
 test('looking never starts the service, and says so when a job was cut off with it', async () => {
-  const { pc, service } = withCodex(), file = join(pc.root, '.cache/control-tower/codex.json')
+  const { pc, service } = withCodex()
+  const file = join(pc.root, '.cache/control-tower/codex.json')
   await pc.tower(['status', pc.project])
   assert.equal(services(pc).length, 0)
   await start(pc)
@@ -185,29 +258,58 @@ test('looking never starts the service, and says so when a job was cut off with 
 })
 
 test('the service goes away by itself when it holds no session any more', async () => {
-  const { pc, service } = withCodex(), file = join(pc.root, '.cache/control-tower/codex.json')
+  const { pc, service } = withCodex()
+  const file = join(pc.root, '.cache/control-tower/codex.json')
   await start(pc)
-  const { pid, ...rest } = JSON.parse(readFileSync(file, 'utf8')), runs = () => { try { return process.kill(pid, 0) } catch { return false } }
-  const look = async (isLoaded: boolean, minutes: number) => { writeFileSync(file, JSON.stringify({ ...rest, pid, since: Date.now() - minutes * 60_000 })); service({ isLoaded, turn: { status: 'completed' } }); await jobIn(pc); await new Promise(done => setTimeout(done, 200)); return runs() }
+  const { pid, ...rest } = JSON.parse(readFileSync(file, 'utf8'))
+  const runs = () => {
+    try {
+      return process.kill(pid, 0)
+    } catch {
+      return false
+    }
+  }
+  const look = async (isLoaded: boolean, minutes: number) => {
+    writeFileSync(file, JSON.stringify({ ...rest, pid, since: Date.now() - minutes * 60_000 }))
+    service({ isLoaded, turn: { status: 'completed' } })
+    await jobIn(pc)
+    await new Promise(done => setTimeout(done, 200))
+    return runs()
+  }
   assert.deepEqual([await look(true, 60), await look(false, 1), await look(false, 60)], [true, true, false])
 })
 
-test('nobody else on the computer can read the key', { skip: process.platform === 'win32' && 'your user folder is closed to others there' }, async () => {
-  const { pc } = withCodex(), dir = join(pc.root, '.cache/control-tower')
-  await start(pc)
-  assert.deepEqual([statSync(dir).mode & 0o77, statSync(join(dir, 'codex.key')).mode & 0o77], [0, 0])
-})
+test(
+  'nobody else on the computer can read the key',
+  { skip: process.platform === 'win32' && 'your user folder is closed to others there' },
+  async () => {
+    const { pc } = withCodex()
+    const dir = join(pc.root, '.cache/control-tower')
+    await start(pc)
+    assert.deepEqual([statSync(dir).mode & 0o77, statSync(join(dir, 'codex.key')).mode & 0o77], [0, 0])
+  },
+)
 
-test('the Chat button shows how to join it, without the key in sight', { skip: (process.platform === 'win32' || process.platform === 'darwin') && 'it opens a window there' }, async () => {
-  const { pc } = withCodex()
-  await start(pc)
-  const { err } = await pc.tower(['open', '01a2c200-0000-7000-8000-000000000001']), key = readFileSync(join(pc.root, '.cache/control-tower/codex.key'), 'utf8')
-  assert.match(err, /TOWER_KEY="\$\(cat '.*codex\.key'\)" .*'resume' '01a2c200-0000-7000-8000-000000000001' '--remote' 'ws:\/\/127\.0\.0\.1:\d+'/)
-  assert.ok(!err.includes(key))
-})
+test(
+  'the Chat button shows how to join it, without the key in sight',
+  { skip: (process.platform === 'win32' || process.platform === 'darwin') && 'it opens a window there' },
+  async () => {
+    const { pc } = withCodex()
+    await start(pc)
+    const { err } = await pc.tower(['open', '01a2c200-0000-7000-8000-000000000001'])
+    const key = readFileSync(join(pc.root, '.cache/control-tower/codex.key'), 'utf8')
+    assert.match(
+      err,
+      /TOWER_KEY="\$\(cat '.*codex\.key'\)" .*'resume' '01a2c200-0000-7000-8000-000000000001' '--remote' 'ws:\/\/127\.0\.0\.1:\d+'/,
+    )
+    assert.ok(!err.includes(key))
+  },
+)
 
 test('Claude reviews what Astra made, can only read, and gets the job and the change', async () => {
-  const { pc, service } = withCodex(), tree = `${pc.project}-worktrees/my-job`, review = () => pc.tower(['review', 'my-job'])
+  const { pc, service } = withCodex()
+  const tree = `${pc.project}-worktrees/my-job`
+  const review = () => pc.tower(['review', 'my-job'])
   await start(pc)
   service({ turn: { status: 'completed' } }, { '-p': { out: 'a.js:1, crashes on an empty list' } })
   assert.match((await review()).out, /nothing has changed/)
@@ -219,8 +321,14 @@ test('Claude reviews what Astra made, can only read, and gets the job and the ch
   writeFileSync(join(tree, 'new.js'), '')
   assert.equal((await review()).out, 'a.js:1, crashes on an empty list')
   const { args, input, cwd } = pc.calls().find(call => call.args[0] === '-p')!
-  assert.deepEqual([args[args.indexOf('--tools') + 1], args[args.indexOf('--model') + 1], slash(cwd).toLowerCase()], ['Read,Grep,Glob', 'opus', slash(tree).toLowerCase()])
-  assert.match(input, /THE JOB:\nFix "it" åäö 🚀\n\nTHE CHANGE:\n[^]*\+let a = list\[1\][^]*New files that are not in git yet:\nnew\.js$/)
+  assert.deepEqual(
+    [args[args.indexOf('--tools') + 1], args[args.indexOf('--model') + 1], slash(cwd).toLowerCase()],
+    ['Read,Grep,Glob', 'opus', slash(tree).toLowerCase()],
+  )
+  assert.match(
+    input,
+    /THE JOB:\nFix "it" åäö 🚀\n\nTHE CHANGE:\n[^]*\+let a = list\[1\][^]*New files that are not in git yet:\nnew\.js$/,
+  )
   assert.ok(!input.includes('+long'))
   service({ turn: { status: 'completed' } }, { '-p': { err: 'usage limit', code: 1 } })
   assert.match((await review()).err, /Claude did not finish its review: usage limit/)
@@ -230,9 +338,22 @@ test('Claude reviews what Astra made, can only read, and gets the job and the ch
   assert.match((await pc.tower(['review', 'other'])).err, /built by Claude/)
 })
 
+test('the review knows what was added to the job later, so nothing you asked for is taken out again', async () => {
+  const { pc, service } = withCodex()
+  await start(pc)
+  assert.match((await pc.tower(['resume', 'my-job'], 'Also add a max')).out, /has it now/)
+  service({ turn: { status: 'completed' } }, { '-p': { out: 'No problems found.' } })
+  assert.match((await pc.tower(['resume', 'my-job'], 'And a min')).out, /goes on/)
+  writeFileSync(join(pc.project, 'a.js'), '')
+  await pc.tower(['review', 'my-job'])
+  const { input } = pc.calls().find(call => call.args[0] === '-p')!
+  assert.match(input, /THE JOB:\nFix "it"[^]*Also add a max[^]*And a min[^]*THE CHANGE/)
+})
+
 test('a new worktree goes where the project has the others', async () => {
   const { pc } = withCodex()
-  for (const path of ['trees/one', 'trees/two', '.codex/worktrees/3']) git(pc.project, 'worktree', 'add', '-q', '--detach', join(pc.root, path))
+  for (const path of ['trees/one', 'trees/two', '.codex/worktrees/3'])
+    git(pc.project, 'worktree', 'add', '-q', '--detach', join(pc.root, path))
   mkdirSync(join(pc.root, 'trees/my-job'))
   assert.equal((await start(pc)).err, '')
   assert.ok(asked(pc, 'turn/start')[0]!.input[0].text.includes(`git worktree add "${slash(pc.root)}/trees/my-job-2"`))

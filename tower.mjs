@@ -10,7 +10,10 @@ if (process.features.typescript) {
   await import(cli.href)
 } else if (major > 22 || (major === 22 && minor >= 6)) {
   const flags = ['--experimental-strip-types', '--disable-warning=ExperimentalWarning']
-  const { status } = spawnSync(process.execPath, [...flags, fileURLToPath(cli), ...process.argv.slice(2)], { stdio: 'inherit', windowsHide: true })
+  const { status } = spawnSync(process.execPath, [...flags, fileURLToPath(cli), ...process.argv.slice(2)], {
+    stdio: 'inherit',
+    windowsHide: true,
+  })
   process.exitCode = status ?? 1
 } else {
   console.error(`tower: needs Node 22.6 or newer, this is ${process.versions.node}`)

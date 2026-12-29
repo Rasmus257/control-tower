@@ -1,5 +1,5 @@
 // Where Tower keeps your things: the board, the reports and your own rules. Never inside the plugin, an update replaces that.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -8,10 +8,13 @@ const EMPTY_BOARD = '# Board\n\n## Needs you\n\n## Working\n\n## Dates\n\n## Don
 /** With forward slashes, which every program and shell on Windows takes too. */
 export const slash = (path: string) => path.replace(/\\/g, '/').replace(/(?<=.)\/+$/, '')
 
+/** Where a path leads when it goes through links, or the path itself when nothing is there. */
+export const real = (path: string) => (existsSync(path) ? realpathSync.native(path) : path)
+
 const chosen = process.env.TOWER_HOME?.replace(/^~(?=$|[\\/])/, homedir())
 export const HOME = slash(chosen ? resolve(chosen) : join(homedir(), 'control-tower'))
 export const REPORTS = `${HOME}/reports`
-export const BOARD = `${HOME}/board.md`
+const BOARD = `${HOME}/board.md`
 
 /** A file in your Tower folder, or nothing when it is not there. */
 export const readHome = (name: string) => (existsSync(`${HOME}/${name}`) ? readFileSync(`${HOME}/${name}`, 'utf8') : '')
@@ -26,7 +29,9 @@ export const makeHome = () => {
   }
 }
 
-const LOCK = `${BOARD}.lock`, LEFT_BEHIND_MS = 5000, GIVE_UP_MS = 15_000
+const LOCK = `${BOARD}.lock`
+const LEFT_BEHIND_MS = 5000
+const GIVE_UP_MS = 15_000
 /** Only one program at a time can make a folder, so the one that made it has the board. */
 const lockBoard = () => {
   for (const start = Date.now(); ;) {
@@ -34,7 +39,11 @@ const lockBoard = () => {
       return mkdirSync(LOCK)
     } catch (error) {
       // Windows says EPERM while the folder is on its way out.
-      if (!['EEXIST', 'EPERM', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '') || Date.now() - start > GIVE_UP_MS) throw error
+      if (
+        !['EEXIST', 'EPERM', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '') ||
+        Date.now() - start > GIVE_UP_MS
+      )
+        throw error
       const since = statSync(LOCK, { throwIfNoEntry: false })?.mtimeMs
       if (since !== undefined && Date.now() - since > LEFT_BEHIND_MS) rmSync(LOCK, { recursive: true, force: true })
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
@@ -69,7 +78,8 @@ export const readCache = <T>(name: string): T | null => {
 
 /** Swapped in whole, so another panel never reads half of it. When that fails, the next look just takes longer. */
 export const saveCache = (name: string, data: unknown) => {
-  const file = join(CACHE, name), next = `${file}.${process.pid}`
+  const file = join(CACHE, name)
+  const next = `${file}.${process.pid}`
   try {
     mkdirSync(CACHE, { recursive: true, mode: 0o700 })
     writeFileSync(next, JSON.stringify(data))

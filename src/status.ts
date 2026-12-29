@@ -1,37 +1,59 @@
 // What is going on in one project, or in all of them. Tower reads the text, the panel beside its chat reads the JSON.
-import type { Overview } from '../types/index.d.ts'
+import type { Job, Overview, Pr } from '../types/index.d.ts'
 import { readBoard } from './board.ts'
 import { openJobs } from './chats.ts'
 import { HOME, makeHome, readHome } from './home.ts'
 import { firstLine } from './programs.ts'
-import { planWords } from './plans.ts'
-import { openPrs, WORDS } from './prs.ts'
+import { lastPlans } from './plans.ts'
+import { openPrs } from './prs.ts'
 import { scopeOf } from './project.ts'
+import { PR_WORDS } from './shared.ts'
 
 const why = (error: unknown) => firstLine(error instanceof Error ? error.message : String(error))
 const list = (title: string, lines: string[], error?: string) => `${title}:\n${error ?? (lines.join('\n') || 'none')}\n`
 
+const jobLine = ({ kind, name, state, waitingFor, isOpen, project, worktree, now }: Job) =>
+  [
+    kind,
+    name,
+    state,
+    waitingFor,
+    !isOpen && 'closed',
+    project,
+    worktree && `worktree ${worktree}`,
+    now && `now: ${now}`,
+  ]
+    .filter(Boolean)
+    .join(' | ')
+const prLine = ({ url, updated, state, title }: Pr) => [url, updated.slice(0, 10), PR_WORDS[state], title].join(' | ')
+
 export const status = async (folder: string, isJson: boolean) => {
   makeHome()
-  const text = readHome('board.md'), scope = await scopeOf(folder)
+  const text = readHome('board.md')
+  const scope = await scopeOf(folder)
   const { board, own, unread } = readBoard(text, scope)
   // When one of them fails, the rest is still worth showing.
   const [jobs, prs] = await Promise.allSettled([openJobs(scope), openPrs(scope, folder)])
   const all: Overview = {
-    scope: scope.name, repo: scope.repo, board,
+    scope: scope.name,
+    repo: scope.repo,
+    board,
     ...(jobs.status === 'fulfilled' ? { jobs: jobs.value } : { jobs: [], jobError: why(jobs.reason) }),
     ...(prs.status === 'fulfilled' ? prs.value : { prs: [], merged: 0, prError: why(prs.reason) }),
   }
   if (isJson) return JSON.stringify(all)
   const rules = readHome('AGENTS.md').trim()
+  const plans = lastPlans()
   return [
     `Home: ${HOME}`,
     scope.name ? `Scope: only ${scope.name} (${scope.dir})\n` : 'Scope: all projects\n',
-    list('Workers and chats (idle chats left out)', all.jobs.map(job => [job.kind, job.name, job.state, job.waitingFor, !job.isOpen && 'closed', job.project, job.worktree && `worktree ${job.worktree}`, job.now && `now: ${job.now}`].filter(Boolean).join(' | ')), all.jobError),
-    list('Open PRs', all.prs.map(pr => [pr.url, pr.updated.slice(0, 10), WORDS[pr.state], pr.title].join(' | ')), all.prError),
-    planWords() && `Plans: ${planWords()}\n`,
+    list('Workers and chats (idle chats left out)', all.jobs.map(jobLine), all.jobError),
+    list('Open PRs', all.prs.map(prLine), all.prError),
+    plans && `Plans: ${plans}\n`,
     unread.length > 0 && `Lines of board.md the panel cannot show, rewrite them as rows: ${unread.join(', ')}\n`,
     `board.md${scope.name && `, only what is about ${scope.name}`}:\n${own}\n`,
     rules && `AGENTS.md, the user's own rules, they win over yours:\n${rules}\n`,
-  ].filter(Boolean).join('\n')
+  ]
+    .filter(Boolean)
+    .join('\n')
 }

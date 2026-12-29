@@ -7,13 +7,19 @@ import { firstLine, parse } from './programs.ts'
 
 export const CHAT_LOGS = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects')
 // One picture that a chat looked at can be a megabyte.
-const END = 1 << 22
+const END_BYTES = 4 * 1024 * 1024
 
 /** The last part of a chat's log, empty when there is none. */
 export const endOfLog = (session: string): string => {
-  const file = existsSync(CHAT_LOGS) && readdirSync(CHAT_LOGS).map(dir => join(CHAT_LOGS, dir, `${session}.jsonl`)).find(path => existsSync(path))
+  const file =
+    existsSync(CHAT_LOGS) &&
+    readdirSync(CHAT_LOGS)
+      .map(dir => join(CHAT_LOGS, dir, `${session}.jsonl`))
+      .find(path => existsSync(path))
   if (!file) return ''
-  const { size } = statSync(file), part = Buffer.alloc(Math.min(size, END)), open = openSync(file, 'r')
+  const { size } = statSync(file)
+  const part = Buffer.alloc(Math.min(size, END_BYTES))
+  const open = openSync(file, 'r')
   try {
     return part.toString('utf8', 0, readSync(open, part, 0, part.length, size - part.length))
   } finally {
@@ -25,11 +31,16 @@ type Part = { text?: string; input?: { description?: string } }
 type Line = { type: string; timestamp?: string; message?: { content?: Part[] } }
 
 /** What a chat wrote itself. What its commands answered is left out, that is full of what others do. */
-export const ownParts = (log: string) => log.split('\n').flatMap(raw => {
-  const line = raw.includes('"type":"assistant"') ? parse<Line>(raw) : null
-  return line?.type === 'assistant' ? (line.message?.content ?? []).map(part => ({ part, at: line.timestamp ?? '' })) : []
-})
+export const ownParts = (log: string) =>
+  log.split('\n').flatMap(raw => {
+    const line = raw.includes('"type":"assistant"') ? parse<Line>(raw) : null
+    return line?.type === 'assistant'
+      ? (line.message?.content ?? []).map(part => ({ part, at: line.timestamp ?? '' }))
+      : []
+  })
 
 /** What it did, in its own words: what it said, and what it called its commands. */
-export const stepsIn = (log: string) => ownParts(log)
-  .map(({ part, at }) => ({ at, text: firstLine(part.text ?? part.input?.description ?? '').slice(0, 200) })).filter(step => step.text !== '')
+export const stepsIn = (log: string) =>
+  ownParts(log)
+    .map(({ part, at }) => ({ at, text: firstLine(part.text ?? part.input?.description ?? '').slice(0, 200) }))
+    .filter(step => step.text !== '')

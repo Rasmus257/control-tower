@@ -9,7 +9,19 @@ import { endOfLog, ownParts, stepsIn } from './logs.ts'
 import { findClaude, parse, run, Stop } from './programs.ts'
 import { belongs, originalOf, type Scope, topOf, worktreeOf } from './project.ts'
 
-type Chat = { kind: string; name?: string; state?: string; status?: string; waitingFor?: string; cwd: string; startedAt: number; sessionId: string; id: string; pid?: number; gpt?: Gpt & GptState }
+type Chat = {
+  kind: string
+  name?: string
+  state?: string
+  status?: string
+  waitingFor?: string
+  cwd: string
+  startedAt: number
+  sessionId: string
+  id: string
+  pid?: number
+  gpt?: Gpt & GptState
+}
 
 const allChats = async (): Promise<Chat[]> => {
   const got = await run(findClaude(), ['agents', '--json', '--all'])
@@ -24,20 +36,33 @@ const isWorker = (chat: Chat) => chat.kind === 'background'
 /** Giving a worker other models makes a copy of it, and the old one stays in Claude's list. */
 const withoutCopies = (chats: Chat[]) => {
   const seen = new Set<string>()
-  return chats.sort((a, b) => b.startedAt - a.startedAt).filter(chat => {
-    const key = `${chat.name} ${slash(chat.cwd).toLowerCase()}`
-    return chat.kind !== 'background' || (!seen.has(key) && seen.add(key))
-  })
+  return chats
+    .sort((a, b) => b.startedAt - a.startedAt)
+    .filter(chat => {
+      const key = `${chat.name} ${slash(chat.cwd).toLowerCase()}`
+      return !isWorker(chat) || (!seen.has(key) && seen.add(key))
+    })
 }
 
-const asChat = (gpt: Gpt & GptState): Chat =>
-  ({ kind: 'background', name: gpt.name, state: gpt.state, waitingFor: gpt.waitingFor, cwd: gpt.cwd, startedAt: gpt.started, sessionId: gpt.thread, id: gpt.thread, gpt })
+const asChat = (gpt: Gpt & GptState): Chat => ({
+  kind: 'background',
+  name: gpt.name,
+  state: gpt.state,
+  waitingFor: gpt.waitingFor,
+  cwd: gpt.cwd,
+  startedAt: gpt.started,
+  sessionId: gpt.thread,
+  id: gpt.thread,
+  gpt,
+})
 
 /** The worker with that name. An answer must never reach another one, so two of them is an error. */
 export const findWorker = async (name: string): Promise<Chat | undefined> => {
-  const gpt = gptCalled(name), chats = (await allChats()).filter(chat => isWorker(chat) && chat.name === name)
-  const [worker, other] = withoutCopies(gpt ? [...chats, asChat({ ...gpt, ...await stateOf(gpt) })] : chats)
-  if (worker && other) throw new Stop(`two workers are called ${name}, in ${worker.cwd} and ${other.cwd}. Use another name for new jobs`)
+  const gpt = gptCalled(name)
+  const chats = (await allChats()).filter(chat => isWorker(chat) && chat.name === name)
+  const [worker, other] = withoutCopies(gpt ? [...chats, asChat({ ...gpt, ...(await stateOf(gpt)) })] : chats)
+  if (worker && other)
+    throw new Stop(`two workers are called ${name}, in ${worker.cwd} and ${other.cwd}. Use another name for new jobs`)
   return worker
 }
 
@@ -47,7 +72,10 @@ export const workerFolders = async () => (await allChats()).filter(isWorker).map
 const fromLog = async (worker: Chat) => {
   try {
     const log = endOfLog(worker.sessionId)
-    return { worktree: await worktreeOf(worker.cwd, JSON.stringify(ownParts(log))), now: stepsIn(log).at(-1)?.text ?? '' }
+    return {
+      worktree: await worktreeOf(worker.cwd, JSON.stringify(ownParts(log))),
+      now: stepsIn(log).at(-1)?.text ?? '',
+    }
   } catch {
     return { worktree: '', now: '' } // Its log is locked or just went away. The next look gets it.
   }
@@ -57,18 +85,35 @@ const fromLog = async (worker: Chat) => {
 const treeOf = async ({ tree, cwd }: Gpt) => {
   if (tree) return existsSync(tree) ? basename(tree) : ''
   const top = await topOf(cwd)
-  return await originalOf(top) ? basename(top) : ''
+  return (await originalOf(top)) ? basename(top) : ''
 }
 
 /** All workers, and the chats that are doing something. */
 export const openJobs = async (scope: Scope): Promise<Job[]> => {
   const [claude, gpt] = await Promise.all([allChats(), recentGpt()])
   const chats = withoutCopies([...claude, ...gpt.map(asChat)]).filter(chat => isWorker(chat) || chat.status !== 'idle')
-  const mine = await Promise.all(chats.map(chat => belongs(chat.cwd, scope)))
-  return Promise.all(chats.filter((_, index) => mine[index]).map(async chat => ({
-    kind: isWorker(chat) ? 'worker' : 'chat', name: chat.name ?? 'Chat', state: chat.state ?? chat.status ?? '', waitingFor: chat.waitingFor ?? '',
-    project: basename(slash(chat.cwd)), started: chat.startedAt, session: chat.sessionId ?? '', isOpen: chat.gpt?.isOpen ?? chat.pid !== undefined,
-    ...(chat.gpt ? { worktree: await treeOf(chat.gpt), now: chat.gpt.problem || (chat.gpt.steps.at(-1)?.text ?? ''), builder: 'astra' }
-      : isWorker(chat) ? { ...await fromLog(chat), builder: 'claude' } : { worktree: '', now: '', builder: '' }),
-  })))
+  const isInScope = await Promise.all(chats.map(chat => belongs(chat.cwd, scope)))
+  return Promise.all(
+    chats
+      .filter((_, index) => isInScope[index])
+      .map(async chat => ({
+        kind: isWorker(chat) ? 'worker' : 'chat',
+        name: chat.name ?? 'Chat',
+        state: chat.state ?? chat.status ?? '',
+        waitingFor: chat.waitingFor ?? '',
+        project: basename(slash(chat.cwd)),
+        started: chat.startedAt,
+        session: chat.sessionId ?? '',
+        isOpen: chat.gpt?.isOpen ?? chat.pid !== undefined,
+        ...(chat.gpt
+          ? {
+              worktree: await treeOf(chat.gpt),
+              now: chat.gpt.problem || (chat.gpt.steps.at(-1)?.text ?? ''),
+              builder: 'astra',
+            }
+          : isWorker(chat)
+            ? { ...(await fromLog(chat)), builder: 'claude' }
+            : { worktree: '', now: '', builder: '' }),
+      })),
+  )
 }

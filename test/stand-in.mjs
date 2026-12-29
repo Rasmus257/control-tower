@@ -6,15 +6,29 @@ import { createInterface } from 'node:readline'
 
 import { serve } from './codex-service.mjs'
 
-const dir = process.env.STAND_IN, args = process.argv.slice(2)
+const dir = process.env.STAND_IN
+const args = process.argv.slice(2)
 const me = args.includes('graphql') ? 'gh' : args[0] === 'exec' || args[0] === 'app-server' ? 'codex' : 'claude'
-const readAnswers = () => existsSync(join(dir, 'answers.json')) ? JSON.parse(readFileSync(join(dir, 'answers.json'), 'utf8')) : {}, answers = readAnswers()
+const readAnswers = () =>
+  existsSync(join(dir, 'answers.json')) ? JSON.parse(readFileSync(join(dir, 'answers.json'), 'utf8')) : {}
+const answers = readAnswers()
 const input = args[0] === 'exec' || args[0] === '-p' ? readFileSync(0, 'utf8') : ''
 const keep = call => appendFileSync(join(dir, 'calls.jsonl'), `${JSON.stringify(call)}\n`)
-keep({ me, args, input, cwd: process.cwd(), key: (process.env.OPENAI_API_KEY ?? '') + (process.env.CODEX_API_KEY ?? '') })
+keep({
+  me,
+  args,
+  input,
+  cwd: process.cwd(),
+  key: (process.env.OPENAI_API_KEY ?? '') + (process.env.CODEX_API_KEY ?? ''),
+})
 
 if (args.includes('--listen')) {
-  serve(args[args.indexOf('--listen') + 1], args[args.indexOf('--ws-token-file') + 1], () => readAnswers().service ?? {}, (method, params) => keep({ me: 'service', args: [method], params }))
+  serve(
+    args[args.indexOf('--listen') + 1],
+    args[args.indexOf('--ws-token-file') + 1],
+    () => readAnswers().service ?? {},
+    (method, params) => keep({ me: 'service', args: [method], params }),
+  )
   await new Promise(() => {})
 }
 

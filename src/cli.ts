@@ -33,7 +33,12 @@ const folder = (path = process.cwd()) => {
 }
 
 const readPrompt = async () => {
-  const text = process.stdin.isTTY ? '' : Buffer.concat(await Array.fromAsync(process.stdin)).toString().replace(/^\uFEFF/, '').trimEnd()
+  const text = process.stdin.isTTY
+    ? ''
+    : Buffer.concat(await Array.fromAsync(process.stdin))
+        .toString()
+        .replace(/^\uFEFF/, '')
+        .trimEnd()
   if (!text.trim()) throw new Stop('no prompt on stdin')
   return text
 }
@@ -55,7 +60,8 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
     case 'row': {
       const [place = '', row = '', note] = args
       usage(isPlace(place) && row.trim() !== '' && args.length <= 3)
-      if (isPlace(place) && !changeBoard(text => withRow(text, place, row, { note }))) throw new Stop(`${row} has no row on the board yet, so write a whole one: what | project | builder | job name`)
+      if (isPlace(place) && !changeBoard(text => withRow(text, place, row, { note })))
+        throw new Stop(`${row} has no row on the board yet, so write a whole one: what | project | builder | job name`)
       return
     }
     case 'review':
@@ -64,7 +70,13 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
     case 'astra': {
       usage(args.length >= 2)
       const [dir, mode, size, ...images] = args
-      return astra(folder(dir), mode, isSize(size) ? size : 'normal', isSize(size) || size === undefined ? images : [size, ...images], await readPrompt())
+      return astra(
+        folder(dir),
+        mode,
+        isSize(size) ? size : 'normal',
+        isSize(size) || size === undefined ? images : [size, ...images],
+        await readPrompt(),
+      )
     }
     case 'status':
       return status(folder(args.find(arg => arg !== '--json')), args.includes('--json'))

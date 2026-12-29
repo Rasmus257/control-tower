@@ -15,17 +15,21 @@ export type Scope = {
 }
 const ALL: Scope = { name: '', dir: '', repo: '' }
 
-const closed = (path: string) => slash(path).toLowerCase().replace(/\/?$/, '/')
-export const isInside = (path: string, dir: string) => closed(path).startsWith(closed(dir))
+/** So two spellings of one folder are equal. The slash at the end keeps website out of web. */
+const comparable = (dir: string) => slash(dir).toLowerCase().replace(/\/?$/, '/')
+export const isInside = (path: string, dir: string) => comparable(path).startsWith(comparable(dir))
 
 const GIT = findGit()
 // With GIT_DIR and the like set, git would answer about another folder than the one it is asked about.
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)))
-const git = async (dir: string, ...args: string[]) => GIT ? run(GIT, ['-C', dir, ...args], { env }) : { ok: false, out: '', err: 'git not found' }
+const git = async (dir: string, ...args: string[]) =>
+  GIT ? run(GIT, ['-C', dir, ...args], { env }) : { ok: false, out: '', err: 'git not found' }
 
 /** owner/name, for a remote on github.com or an SSH name for it like github-work. Another server's names stay on this computer. */
 export const githubName = (remote: string) =>
-  remote.replace(/(\.git)?\/?$/, '').match(/^(?:\w+:\/\/)?(?:[^@/]+@)?(?:[\w-]+\.)*github(?:\.com|[^./:]*)(?::\d+)?[:/]([^/:]+\/[^/]+)$/i)?.[1] ?? ''
+  remote
+    .replace(/(\.git)?\/?$/, '')
+    .match(/^(?:\w+:\/\/)?(?:[^@/]+@)?(?:[\w-]+\.)*github(?:\.com|[^./:]*)(?::\d+)?[:/]([^/:]+\/[^/]+)$/i)?.[1] ?? ''
 
 /** The top folder of the git project a folder is in, empty when it is in none. */
 export const topOf = async (dir: string) => slash((await git(dir, 'rev-parse', '--show-toplevel')).out)
@@ -34,24 +38,31 @@ export const topOf = async (dir: string) => slash((await git(dir, 'rev-parse', '
 export const repoOf = async (dir: string) => githubName((await git(dir, 'remote', 'get-url', 'origin')).out)
 
 /** The first one is the project itself, the rest are its worktrees. */
-const checkoutsOf = async (dir: string) => (await git(dir, 'worktree', 'list', '--porcelain')).out.split('\n')
-  .filter(line => line.startsWith('worktree ')).map(line => slash(line.slice('worktree '.length).trim()))
+const checkoutsOf = async (dir: string) =>
+  (await git(dir, 'worktree', 'list', '--porcelain')).out
+    .split('\n')
+    .filter(line => line.startsWith('worktree '))
+    .map(line => slash(line.slice('worktree '.length).trim()))
 
 /** The project that a worktree is from. Empty when git does not list this folder as one, whatever the folder itself says. */
 export const originalOf = async (top: string) => {
   const [project = '', ...trees] = top ? await checkoutsOf(top) : []
-  return trees.some(tree => closed(tree) === closed(top)) ? project : ''
+  return trees.some(tree => comparable(tree) === comparable(top)) ? project : ''
 }
 
 const timesIn = (text: string, path: string) => {
   let times = 0
-  for (let at = text.indexOf(path); at !== -1; at = text.indexOf(path, at + path.length)) if (!/[\w-]/.test(text[at + path.length] ?? '')) times++
+  for (let at = text.indexOf(path); at !== -1; at = text.indexOf(path, at + path.length))
+    if (!/[\w-]/.test(text[at + path.length] ?? '')) times++
   return times
 }
 
 /** Where a new worktree goes: in the folder the project has most of them in, or in one next to it. */
 export const treePlace = async (project: string, job: string) => {
-  const parents = (await checkoutsOf(project)).slice(1).map(tree => slash(dirname(tree))).filter(dir => isInside(dir, project) || !dir.includes('/.'))
+  const parents = (await checkoutsOf(project))
+    .slice(1)
+    .map(tree => slash(dirname(tree)))
+    .filter(dir => isInside(dir, project) || !dir.includes('/.'))
   const times = (dir: string) => parents.filter(one => one === dir).length
   const place = `${parents.sort((a, b) => times(b) - times(a))[0] ?? `${project}-worktrees`}/${job}`
   let free = place
@@ -69,25 +80,39 @@ export const changesIn = async (dir: string) => {
     base = out
     break
   }
-  const [diff, added] = await Promise.all([git(dir, 'diff', base, '--', '.', ...NOT_WRITTEN), git(dir, 'ls-files', '--others', '--exclude-standard')])
+  const [diff, added] = await Promise.all([
+    git(dir, 'diff', base, '--', '.', ...NOT_WRITTEN),
+    git(dir, 'ls-files', '--others', '--exclude-standard'),
+  ])
   return [diff.out, added.out && `New files that are not in git yet:\n${added.out}`].filter(Boolean).join('\n\n')
 }
 
-const LOOKED = 4
+/** So many times more than any other, or it is not clear. */
+const CLEAR_LEAD = 4
 /**
  * The name of the worktree a worker is in, from what it wrote. Claude Code does not say, but workers use its full path in all they do.
  * Empty when it is not clear: one that only looked around has named others too.
  */
 export const worktreeOf = async (dir: string, written: string) => {
   // It writes C:\\wt\\fix, C:/wt/fix, /c/wt/fix or ~/wt/fix for the same folder, so the drive is left out.
-  const home = slash(homedir()).toLowerCase().replace(/^[a-z]:/, '')
-  const text = written.replace(/\\+/g, '/').toLowerCase().replace(/(~|\$home)\//g, `${home}/`)
-  const [most, next] = (await checkoutsOf(dir)).slice(1)
-    .map(path => ({ name: basename(path), times: timesIn(text, path.toLowerCase().replace(/^[a-z]:/, '')) })).sort((a, b) => b.times - a.times)
-  return most && most.times - (next?.times ?? 0) >= LOOKED ? most.name : ''
+  const home = slash(homedir())
+    .toLowerCase()
+    .replace(/^[a-z]:/, '')
+  const text = written
+    .replace(/\\+/g, '/')
+    .toLowerCase()
+    .replace(/(~|\$home)\//g, `${home}/`)
+  const [most, next] = (await checkoutsOf(dir))
+    .slice(1)
+    .map(path => ({ name: basename(path), times: timesIn(text, path.toLowerCase().replace(/^[a-z]:/, '')) }))
+    .sort((a, b) => b.times - a.times)
+  return most && most.times - (next?.times ?? 0) >= CLEAR_LEAD ? most.name : ''
 }
 
-const projectsIn = (dir: string) => readdirSync(dir, { withFileTypes: true }).filter(one => !one.isFile() && existsSync(join(dir, one.name, '.git'))).map(one => join(dir, one.name))
+const projectsIn = (dir: string) =>
+  readdirSync(dir, { withFileTypes: true })
+    .filter(one => !one.isFile() && existsSync(join(dir, one.name, '.git')))
+    .map(one => join(dir, one.name))
 
 /** All projects in Tower's own folder, above it, and in any folder that projects lie in. Anywhere else that project only. */
 export const scopeOf = async (folder: string): Promise<Scope> => {
@@ -108,11 +133,15 @@ const remotesOf = async (dir: string) => {
 /** The GitHub accounts that the projects on this computer come from. Empty when it is not clear where those projects are. */
 export const ownersNear = async (folder: string) => {
   // Projects can lie next to Tower's folder too, but a home folder with one repo in it says nothing about the rest.
-  const dir = [folder, dirname(HOME)].find(one => closed(one) !== closed(homedir()) && projectsIn(one).length > 0)
+  const dir = [folder, dirname(HOME)].find(
+    one => comparable(one) !== comparable(homedir()) && projectsIn(one).length > 0,
+  )
   const remotes = dir ? await Promise.all(projectsIn(dir).map(remotesOf)) : []
   return [...new Set(remotes.flat().map(name => name.split('/')[0]!.toLowerCase()))].filter(Boolean).sort()
 }
 
 /** In the project's folder, or in another checkout of the same repo. */
 export const belongs = async (dir: string, scope: Scope, repo = repoOf) =>
-  !scope.dir || isInside(dir, scope.dir) || (scope.repo !== '' && (await repo(dir)).toLowerCase() === scope.repo.toLowerCase())
+  !scope.dir ||
+  isInside(dir, scope.dir) ||
+  (scope.repo !== '' && (await repo(dir)).toLowerCase() === scope.repo.toLowerCase())

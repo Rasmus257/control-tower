@@ -1,7 +1,16 @@
 // Starting workers, giving them answers, and waiting for them. A worker is a Claude Code chat or a Codex session that runs in the background.
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -10,33 +19,38 @@ import { mayBuildIn } from './astra.ts'
 import { isJobName, tooOld, withRow } from './board.ts'
 import { findWorker } from './chats.ts'
 import { KEY, needCodex, serviceAt, withCodex } from './codex.ts'
-import { gptWith, startGpt, stopGpt, tellGpt, wakeGpt } from './gpt.ts'
+import { type Gpt, gptWith, startGpt, stopGpt, tellGpt, wakeGpt } from './gpt.ts'
 import { changeBoard, HOME, makeHome, readHome, REPORTS, slash } from './home.ts'
 import { endOfLog, stepsIn } from './logs.ts'
 import { type Choice, modelsFor, type Size, type Wanted } from './models.ts'
 import { CMD, findClaude, findCodex, firstLine, run, Stop } from './programs.ts'
 import { changesIn, isInside, originalOf, scopeOf, topOf } from './project.ts'
-import { openPrs, WORDS } from './prs.ts'
+import { openPrs } from './prs.ts'
+import { PR_WORDS } from './shared.ts'
 
 const TOWER = slash(fileURLToPath(new URL('../tower.mjs', import.meta.url)))
 // The first two stop a worker on a question that can only be answered inside it: they ask through the report instead. One that sets
 // itself an alarm looks finished while it waits, and a workflow starts a crowd of agents for one job.
 const NOT_FOR_WORKERS = ['--disallowedTools', 'AskUserQuestion,EnterWorktree,ScheduleWakeup,CronCreate,Workflow']
 // Windows takes 32,767 letters for a whole command, and a quote can count double.
-const LONG = 12_000
+const MAX_PROMPT = 12_000
 /** A longer diff would fill most of the room a review has. */
-const MUCH = 300_000
+const MAX_DIFF = 300_000
+const NO_SECURITY = 'security work is for Claude. Start a Claude worker for it, and tell it what Astra found out'
+const NO_CHANGES = 'nothing has changed in git, so there is nothing to review'
 
 const reportOf = (name: string) => `${REPORTS}/${name}.md`
 
 const ROLES = {
   /** Claude, with Astra on this computer. */
-  claude: 'You build this. Before you finish, have Astra review your diff, check each finding yourself and fix what is real.',
+  claude:
+    'You build this. Before you finish, have Astra review your diff, check each finding yourself and fix what is real.',
   /** Claude, without Astra. */
-  alone: 'You build this. Before you finish, have a fresh subagent review your diff, check each finding yourself and fix what is real.',
+  alone:
+    'You build this. Before you finish, have a fresh subagent review your diff, check each finding yourself and fix what is real.',
   astra: 'You build this. Claude reviews your diff after your report, and real problems come back to you as a message.',
 }
-const SMALL = 'You build this. It is a small job, so check your own diff once and do not ask for a review.'
+const EASY_ROLE = 'You build this. It is a small job, so check your own diff once and do not ask for a review.'
 
 // The end mark cannot be guessed, so a text with a line like it in a prompt never ends it and runs as commands.
 const astraHelp = (size: Size, end = `P-${randomBytes(8).toString('hex')}`) => `
@@ -53,20 +67,27 @@ ${tree ? `If you change files, make your worktree at exactly this place, it is t
 Git commits, git push and gh only work outside your sandbox, so ask for that the normal way right away. They are part of this job: committing on your own branch, pushing that branch to origin and opening a PR for it. What Codex refuses stays refused: put it in the report.
 `
 
-const GROWS = (size: Size) => `
+const whenItGrows = (size: Size) => `
 This was handed out as an ${size} job, and your model was picked for that. If it turns out clearly bigger or harder, do not push on: write what you found in the report with Status: needs a bigger size, and stop. You then get a stronger model and go on from there.`
 
-const ownRules = () => readHome('AGENTS.md').trim() && `
+const ownRules = () =>
+  readHome('AGENTS.md').trim() &&
+  `
 The user's own rules are in ${HOME}/AGENTS.md. Read them before you start. Where they say something else than the rules here, they win. Some are only about Tower itself, leave those to Tower.
 `
 
-const instructions = (name: string, role: keyof typeof ROLES, size: Size, tree = '') => `You are a worker for Tower, the user's manager chat. Job name: ${name}.
+const instructions = (
+  name: string,
+  role: keyof typeof ROLES,
+  size: Size,
+  tree = '',
+) => `You are a worker for Tower, the user's manager chat. Job name: ${name}.
 ${ownRules()}
-${size === 'easy' ? SMALL : ROLES[role]}
+${size === 'easy' ? EASY_ROLE : ROLES[role]}
 ${role === 'astra' ? gitHelp(tree) : role === 'claude' ? astraHelp(size) : ''}
 Nobody sees this chat, so never wait for an answer in it. If you need something only the user can decide or allow, first do all you can without it. Then put the question in the report (what you want to do and why, the choices, what you recommend), with Status: needs a decision, and stop. Do the same if an action is blocked, never work around it. Tower asks the user, and the answer comes back here as a message.
 
-In a git repo, work in your own worktree and commit there, and open a PR if it is on GitHub. ${role === 'astra' ? '' : 'Make it with git worktree add, in the place this project keeps its worktrees. '}Use its full path in every command and file edit. Never merge. Never send a message to a person. Do only this job.${size === 'easy' || size === 'normal' ? GROWS(size) : ''}
+In a git repo, work in your own worktree and commit there, and open a PR if it is on GitHub. ${role === 'astra' ? '' : 'Make it with git worktree add, in the place this project keeps its worktrees. '}Use its full path in every command and file edit. Never merge. Never send a message to a person. Do only this job.${size === 'easy' || size === 'normal' ? whenItGrows(size) : ''}
 If the job has UI, look at it running and save screenshots as ${REPORTS}/${name}-<what>.png.
 Report before you wait. When the result can be looked at and what is left will take more than five minutes (slow tests, a push that stands in a queue, the checks of a PR), first write the report with Status: ready to look at, and what is still running. Only then start or wait for it. Nobody can see that you are waiting, and like this the user can look meanwhile. Write the report again when you are done.
 Last step, always, also if you are stuck: write ${reportOf(name)} with these lines, short and in plain words: Status (done, ready to look at, stuck or needs a decision), What changed, Where (folder, branch, PR link), How it was tested and what was not, ${role === 'astra' || size === 'easy' ? '' : 'What the review found, '}Screenshots, Needs from the user.
@@ -76,7 +97,7 @@ THE JOB:
 
 /** A prompt too long for a command goes into a file that the worker reads first. */
 const fitting = (name: string, prompt: string) => {
-  if (prompt.length <= LONG) return prompt
+  if (prompt.length <= MAX_PROMPT) return prompt
   const file = `${REPORTS}/${name}.brief.md`
   writeFileSync(file, prompt)
   return `It is long, so it is in a file. Read all of it before you do anything: ${file}`
@@ -85,8 +106,13 @@ const fitting = (name: string, prompt: string) => {
 // Folder trust is matched on the exact spelling: VS Code saves c:\, a terminal saves C:\. So each one is tried.
 const spellings = (dir: string) => {
   const paths = [resolve(dir), realpathSync.native(dir)]
-  return process.platform !== 'win32' ? [paths[0]!]
-    : [...new Set(paths.flatMap(path => [path[0]!.toLowerCase() + path.slice(1), path[0]!.toUpperCase() + path.slice(1)]))]
+  return process.platform !== 'win32'
+    ? [paths[0]!]
+    : [
+        ...new Set(
+          paths.flatMap(path => [path[0]!.toLowerCase() + path.slice(1), path[0]!.toUpperCase() + path.slice(1)]),
+        ),
+      ]
 }
 
 const launch = (dir: string, args: string[], prompt: string): string => {
@@ -94,7 +120,11 @@ const launch = (dir: string, args: string[], prompt: string): string => {
   let problem = ''
   for (const cwd of spellings(dir)) {
     // After -- a prompt that starts with a dash is not read as a flag.
-    const { status, stdout, stderr, error } = spawnSync(file, [...before, '--bg', ...args, '--', prompt], { cwd, encoding: 'utf8', windowsHide: true })
+    const { status, stdout, stderr, error } = spawnSync(file, [...before, '--bg', ...args, '--', prompt], {
+      cwd,
+      encoding: 'utf8',
+      windowsHide: true,
+    })
     if (status === 0) return stdout.trim()
     problem = error?.message ?? `${stderr}${stdout}`.trim()
     if (!/not trusted/i.test(problem)) break
@@ -107,13 +137,16 @@ const inOrder = (models: string) => models.split(/\s*,\s*/)
 /** Claude Code takes any name and only fails once the worker runs, so a name of the other AI is caught here. */
 const claudeFor = ({ size, model }: Wanted): Choice => {
   const [usual, effort] = modelsFor(size).claude
-  if (model && !/^(best|fable|opus|sonnet|haiku|claude-)/.test(model)) throw new Stop(`Claude has no model called ${model}. It has haiku, sonnet, opus, fable, and full names like claude-mythos-5-2. A GPT model is for astra`)
+  if (model && !/^(best|fable|opus|sonnet|haiku|claude-)/.test(model))
+    throw new Stop(
+      `Claude has no model called ${model}. It has haiku, sonnet, opus, fable, and full names like claude-mythos-5-2. A GPT model is for astra`,
+    )
   return [model || usual, effort]
 }
 
 const modelFlags = ([models, effort]: Choice) => {
   const [model, ...others] = inOrder(models)
-  return ['--model', model!, ...others.length ? ['--fallback-model', others.join()] : [], '--effort', effort]
+  return ['--model', model!, ...(others.length ? ['--fallback-model', others.join()] : []), '--effort', effort]
 }
 const flagsFor = (name: string, choice: Choice) => [...NOT_FOR_WORKERS, ...modelFlags(choice), '--name', name]
 
@@ -124,10 +157,15 @@ const inWords = ([models, effort]: Choice) => {
 
 type File = { name: string; changed: number }
 /** Never through a link: it can lead to a folder that is not Tower's. */
-const filesIn = (dir: string, under = ''): File[] => readdirSync(join(dir, under), { withFileTypes: true }).flatMap(one => {
-  const name = join(under, one.name)
-  return one.isDirectory() ? filesIn(dir, name) : one.isFile() ? [{ name, changed: statSync(join(dir, name)).mtimeMs }] : []
-})
+const filesIn = (dir: string, under = ''): File[] =>
+  readdirSync(join(dir, under), { withFileTypes: true }).flatMap(one => {
+    const name = join(under, one.name)
+    return one.isDirectory()
+      ? filesIn(dir, name)
+      : one.isFile()
+        ? [{ name, changed: statSync(join(dir, name)).mtimeMs }]
+        : []
+  })
 
 /** Pictures and videos from finished jobs fill the disk. Written reports are tiny and stay. */
 const tidy = () => {
@@ -135,58 +173,87 @@ const tidy = () => {
 }
 
 const checkName = (name: string) => {
-  if (!isJobName(name)) throw new Stop('a job name has lowercase letters, digits and single dashes only, and is not a date')
+  if (!isJobName(name))
+    throw new Stop('a job name has lowercase letters, digits and single dashes only, and is not a date')
 }
 
 /** Puts the last report aside, so it is never taken for the new one. When nothing started it is put back. */
-const NO_SECURITY = 'security work is for Claude. Start a Claude worker for it, and tell it what Astra found out'
-
 const withNewReport = async <T>(name: string, begin: () => T | Promise<T>): Promise<T> => {
-  const report = reportOf(name), had = existsSync(report), old = `${REPORTS}/${name}.old.md`
-  if (had) renameSync(report, old)
+  const report = reportOf(name)
+  const lastReport = `${REPORTS}/${name}.old.md`
+  const hadReport = existsSync(report)
+  if (hadReport) renameSync(report, lastReport)
   try {
     return await begin()
   } catch (error) {
-    if (had) renameSync(old, report)
+    if (hadReport) renameSync(lastReport, report)
     throw error
   }
 }
 
 /** `what` is its row on the board, in a few words. */
-export const start = async (dir: string, name: string, builder: string | undefined, wanted: Wanted, prompt: string, what = '') => {
+export const start = async (
+  dir: string,
+  name: string,
+  builder: string | undefined,
+  wanted: Wanted,
+  prompt: string,
+  what = '',
+) => {
   const { size } = wanted
   checkName(name)
   if (builder !== 'claude' && builder !== 'astra') throw new Stop('builder must be claude or astra')
   if (builder === 'astra') {
     needCodex()
     if (size === 'security') throw new Stop(NO_SECURITY)
-    if (!await mayBuildIn(dir, true)) throw new Stop(`Astra only builds inside one project, not in ${dir}`)
+    if (!(await mayBuildIn(dir, true))) throw new Stop(`Astra only builds inside one project, not in ${dir}`)
   }
-  const { claude, astra } = modelsFor(size), mine = builder === 'claude' ? claudeFor(wanted) : claude
-  const same = await findWorker(name)
-  if (same?.state === 'working' || same?.state === 'blocked') throw new Stop(`${name} is not finished yet. Send it the extra work, or pick another name for a new job`)
-  if (same && !isInside(same.cwd, dir)) throw new Stop(`there is a worker called ${name} in ${same.cwd} already. Pick another name`)
+  const usual = modelsFor(size)
+  const claude = builder === 'claude' ? claudeFor(wanted) : usual.claude
+  const earlier = await findWorker(name)
+  if (earlier?.state === 'working' || earlier?.state === 'blocked')
+    throw new Stop(`${name} is not finished yet. Send it the extra work, or pick another name for a new job`)
+  if (earlier && !isInside(earlier.cwd, dir))
+    throw new Stop(`there is a worker called ${name} in ${earlier.cwd} already. Pick another name`)
   makeHome()
   try {
     tidy()
   } catch {
     // Cleaning up must never stop a job.
   }
-  const checks = size === 'easy' ? '' : ' reviews.', top = await topOf(dir), project = basename(await originalOf(top) || top || dir)
-  const toBoard = () => what && changeBoard(text => withRow(text, 'working', [what.replaceAll('|', '/'), project, builder, name].join(' | ')))
+  const isReviewed = size !== 'easy'
+  const top = await topOf(dir)
+  const project = basename((await originalOf(top)) || top || dir)
+  const toBoard = () =>
+    what &&
+    changeBoard(text => withRow(text, 'working', [what.replaceAll('|', '/'), project, builder, name].join(' | ')))
   if (builder === 'astra') {
-    const { id, choice } = await startGpt(dir, name, wanted, prompt, tree => instructions(name, 'astra', size, tree) + prompt, begin => withNewReport(name, begin))
+    const { id, choice } = await startGpt(
+      dir,
+      name,
+      wanted,
+      prompt,
+      tree => instructions(name, 'astra', size, tree) + prompt,
+      begin => withNewReport(name, begin),
+    )
     toBoard()
-    return `started ${id}\nAstra: ${inWords(choice)}.${checks && ` Claude: ${inWords(claude)},${checks}`}`
+    return `started ${id}\nAstra: ${inWords(choice)}.${isReviewed ? ` Claude: ${inWords(claude)}, reviews.` : ''}`
   }
   const hasAstra = findCodex() !== null
   const started = await withNewReport(name, () =>
-    launch(dir, flagsFor(name, mine), instructions(name, hasAstra ? 'claude' : 'alone', size) + fitting(name, prompt)))
+    launch(
+      dir,
+      flagsFor(name, claude),
+      instructions(name, hasAstra ? 'claude' : 'alone', size) + fitting(name, prompt),
+    ),
+  )
   toBoard()
-  return `${started}\nClaude: ${inWords(mine)}.${!hasAstra ? ' No Astra on this computer.' : checks && ` Astra: ${inWords(astra)},${checks}`}`
+  const reviewer = isReviewed ? ` Astra: ${inWords(usual.astra)}, reviews.` : ''
+  return `${started}\nClaude: ${inWords(claude)}.${hasAstra ? reviewer : ' No Astra on this computer.'}`
 }
 
-const NEW_REPORT = (name: string) => `\n\nFrom Tower: when you are done, write a new report. The last one is ${name}.old.md now.`
+const askNewReport = (name: string) =>
+  `\n\nFrom Tower: when you are done, write a new report. The last one is ${name}.old.md now.`
 
 const existing = async (name: string) => {
   checkName(name)
@@ -197,23 +264,31 @@ const existing = async (name: string) => {
 
 const worksAgain = (name: string) => changeBoard(text => withRow(text, 'working', name))
 
+const tellAstra = async (gpt: Gpt, wanted: Wanted | undefined, text: string) => {
+  const said = await tellGpt(gpt, wanted, text, askNewReport(gpt.name), begin => withNewReport(gpt.name, begin))
+  worksAgain(gpt.name)
+  return said
+}
+
 /** Without a size the same worker goes on with the models it had. With one, Claude Code starts a copy of it. */
 export const resume = async (name: string, wanted: Wanted | undefined, prompt: string) => {
-  const size = wanted?.size, worker = await existing(name), isGone = !existsSync(worker.cwd)
-  if (worker.state === 'working' && !worker.gpt) throw new Stop(`${name} is still working: use SendMessage, or wait until it stops`)
-  if (isGone) throw new Stop(`the folder ${name} worked in is gone: ${worker.cwd}. Start a new job instead`)
+  const size = wanted?.size
+  const worker = await existing(name)
+  if (worker.state === 'working' && !worker.gpt)
+    throw new Stop(`${name} is still working: use SendMessage, or wait until it stops`)
+  if (!existsSync(worker.cwd))
+    throw new Stop(`the folder ${name} worked in is gone: ${worker.cwd}. Start a new job instead`)
   if (worker.gpt) {
     if (size === 'security') throw new Stop(NO_SECURITY)
-    const said = await tellGpt(worker.gpt, wanted, prompt, NEW_REPORT(name), begin => withNewReport(name, begin))
-    worksAgain(name)
-    return said
+    // The review holds the change against the brief, so what you add later has to be in there too.
+    return tellAstra({ ...worker.gpt, brief: `${worker.gpt.brief}\n\nAdded later:\n${prompt}` }, wanted, prompt)
   }
   const flags = wanted ? flagsFor(name, claudeFor(wanted)) : []
   makeHome()
-  const text = [
-    fitting(name, prompt),
-    size && `From Tower: this is a ${size} job now, so call Astra with ${size} too.`,
-  ].filter(Boolean).join('\n\n') + NEW_REPORT(name)
+  const text =
+    [fitting(name, prompt), size && `From Tower: this is a ${size} job now, so call Astra with ${size} too.`]
+      .filter(Boolean)
+      .join('\n\n') + askNewReport(name)
   // Resuming a worker that is still open would start a second copy of it.
   if (worker.pid) await stop(name)
   try {
@@ -221,7 +296,9 @@ export const resume = async (name: string, wanted: Wanted | undefined, prompt: s
     worksAgain(name)
     return said
   } catch (error) {
-    throw new Stop(`${name} did not go on: ${(error as Error).message}\nIt is closed now, nothing is lost. Run the same resume again.`)
+    throw new Stop(
+      `${name} did not go on: ${(error as Error).message}\nIt is closed now, nothing is lost. Run the same resume again.`,
+    )
   }
 }
 
@@ -237,26 +314,45 @@ export const stop = async (name: string) => {
 const stepsOf = ({ gpt, sessionId }: Awaited<ReturnType<typeof existing>>) => gpt?.steps ?? stepsIn(endOfLog(sessionId))
 export const logs = async (name: string) => {
   const steps = stepsOf(await existing(name))
-  return steps.slice(-20).map(({ at, text }) => `${new Date(at).toLocaleTimeString('sv', { timeStyle: 'short' })} ${text}`).join('\n') || 'nothing yet'
+  return (
+    steps
+      .slice(-20)
+      .map(({ at, text }) => `${new Date(at).toLocaleTimeString('sv', { timeStyle: 'short' })} ${text}`)
+      .join('\n') || 'nothing yet'
+  )
 }
 
-const NO_CHANGES = 'nothing has changed in git, so there is nothing to review'
 /** Claude looks at what Astra made. It can only read, and starts without your setup, so it costs little. */
 export const review = async (name: string) => {
   const { gpt } = await existing(name)
   if (!gpt) throw new Stop(`${name} is built by Claude, and that one asks Astra for a review itself`)
-  const dir = gpt.tree && existsSync(gpt.tree) ? gpt.tree : gpt.cwd, changes = await changesIn(dir)
+  const dir = gpt.tree && existsSync(gpt.tree) ? gpt.tree : gpt.cwd
+  const changes = await changesIn(dir)
   if (!changes) return NO_CHANGES
-  const { ok, out, err } = await run(findClaude(), ['-p', ...modelFlags(modelsFor(gpt.size).claude), '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence'], {
-    cwd: dir, timeout: 20 * 60_000,
-    input: `Another AI made the change below for the job below. Look for real problems only: bugs, parts of the job that are missing or broken, security holes, lost data. You are in its folder and can read the code around it. Leave out taste, style and praise. Answer with one line for each problem, worst first: file:line, what goes wrong and when. If there is none, answer exactly: No problems found.
+  const { ok, out, err } = await run(
+    findClaude(),
+    [
+      '-p',
+      ...modelFlags(modelsFor(gpt.size).claude),
+      '--tools',
+      'Read,Grep,Glob',
+      '--strict-mcp-config',
+      '--setting-sources',
+      '',
+      '--no-session-persistence',
+    ],
+    {
+      cwd: dir,
+      timeout: 20 * 60_000,
+      input: `Another AI made the change below for the job below. Look for real problems only: bugs, parts of the job that are missing or broken, security holes, lost data. You are in its folder and can read the code around it. Leave out taste, style and praise. Answer with one line for each problem, worst first: file:line, what goes wrong and when. If there is none, answer exactly: No problems found.
 
 THE JOB:
 ${gpt.brief}
 
-THE CHANGE${changes.length > MUCH ? ', only the first part because it is very long, read the rest in the files' : ''}:
-${changes.slice(0, MUCH)}`,
-  })
+THE CHANGE${changes.length > MAX_DIFF ? ', only the first part because it is very long, read the rest in the files' : ''}:
+${changes.slice(0, MAX_DIFF)}`,
+    },
+  )
   if (!ok || !out) throw new Stop(`Claude did not finish its review: ${firstLine(out) || err || 'no answer'}`)
   return out
 }
@@ -264,9 +360,10 @@ ${changes.slice(0, MUCH)}`,
 const writtenAt = (file: string) => statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
 
 /** Ends when the worker stops or writes a new report. Not on idle notices: a worker also goes idle while it waits for Astra. */
-export const waitFor = async (name: string, every = 15_000) => {
+const waitFor = async (name: string, every = 15_000) => {
   checkName(name)
-  const report = reportOf(name), before = writtenAt(report)
+  const report = reportOf(name)
+  const before = writtenAt(report)
   let worker: Awaited<ReturnType<typeof findWorker>>
   for (let misses = 0, hasNew = false; ;) {
     await sleep(every)
@@ -285,34 +382,73 @@ export const waitFor = async (name: string, every = 15_000) => {
   return worker
 }
 
-const stateIn = (text: string) => text.match(/^\W*status\W+(.+)$/im)?.[1]?.toLowerCase() ?? ''
-const NOTHING = /^\W*no problems found/i
+const statusIn = (text: string) => text.match(/^\W*status\W+(.+)$/im)?.[1]?.toLowerCase() ?? ''
+
+/** Claude's review of what Astra built, in words. What it finds goes back to Astra, which then works again. */
+const reviewAndTell = async (name: string) => {
+  const found = await review(name).catch((error: Error) => error)
+  if (found instanceof Error) return { words: `not reviewed: ${found.message}`, goesOn: false }
+  if (found === NO_CHANGES || /^\W*no problems found/i.test(found))
+    return { words: `Claude's review: ${found}`, goesOn: false }
+  const { gpt } = await existing(name)
+  await tellAstra(
+    gpt!,
+    undefined,
+    `From Tower: Claude reviewed your change and found this. Check each one yourself, and fix what is real.\n\n${found}`,
+  )
+  return {
+    words: `Claude's review: ${found}\nThat went back to Astra, and the report below is from after it.`,
+    goesOn: true,
+  }
+}
+
+/** The open PR that a report links to. */
+const prIn = async (report: string, dir: string) => {
+  if (!/github\.com\/\S+\/pull\/\d+/.test(report) || !existsSync(dir)) return undefined
+  const { prs } = await openPrs(await scopeOf(dir), dir).catch(() => ({ prs: [] }))
+  return prs.find(({ url }) => new RegExp(`${url}(?!\\d)`).test(report))
+}
 
 /**
  * Waits for a worker and does all that needs no thinking, because every step of the Tower chat reads that whole chat again: Claude
  * looks at what Astra built, its row goes to Needs you, and the answer has all there is to know.
  */
 export const follow = async (name: string, every?: number): Promise<string> => {
-  let worker = await waitFor(name, every), reviewed = ''
-  const report = reportOf(name), read = () => existsSync(report) ? readFileSync(report, 'utf8').trim() : ''
-  if (worker?.gpt && worker.gpt.size !== 'easy' && worker.state === 'done' && read() && !/^(needs|stuck)/.test(stateIn(read()))) {
-    const found = await review(name).catch((error: Error) => error)
-    reviewed = found instanceof Error ? `not reviewed: ${found.message}` : `Claude's review: ${found}`
-    if (!(found instanceof Error) && !NOTHING.test(found) && found !== NO_CHANGES) {
-      await resume(name, undefined, `From Tower: Claude reviewed your change and found this. Check each one yourself, and fix what is real.\n\n${found}`)
-      reviewed += '\nThat went back to Astra, and the report below is from after it.'
-      worker = await waitFor(name, every)
-    }
+  let worker = await waitFor(name, every)
+  let reviewed = ''
+  const file = reportOf(name)
+  const read = () => (existsSync(file) ? readFileSync(file, 'utf8').trim() : '')
+  if (
+    worker?.gpt &&
+    worker.gpt.size !== 'easy' &&
+    worker.state === 'done' &&
+    read() &&
+    !/^(needs|stuck)/.test(statusIn(read()))
+  ) {
+    const { words, goesOn } = await reviewAndTell(name)
+    reviewed = words
+    if (goesOn) worker = await waitFor(name, every)
   }
-  const text = read(), isWorking = worker?.state === 'working', last = worker && !text && stepsOf(worker).at(-1)?.text
-  const scope = worker && existsSync(worker.cwd) ? await scopeOf(worker.cwd) : undefined
-  const pr = scope && /github\.com\/\S+\/pull\/\d+/.test(text) ? (await openPrs(scope, scope.dir).catch(() => ({ prs: [] }))).prs.find(pr => new RegExp(`${pr.url}(?!\\d)`).test(text)) : undefined
-  const onBoard = text !== '' && changeBoard(board => withRow(board, 'needs', name, { link: pr?.url }))
+
+  const report = read()
+  const pr = worker && (await prIn(report, worker.cwd))
+  const onBoard = report !== '' && changeBoard(board => withRow(board, 'needs', name, { link: pr?.url }))
+  const state =
+    worker?.state === 'working'
+      ? 'still working, but it wrote a report. Wait for it again'
+      : [worker?.state ?? 'not found', worker?.waitingFor, worker?.gpt?.problem].filter(Boolean).join(' ')
+  const lastStep = worker && !report && stepsOf(worker).at(-1)?.text
   return [
-    `${name}: ${isWorking ? 'still working, but it wrote a report. Wait for it again' : [worker?.state ?? 'not found', worker?.waitingFor, worker?.gpt?.problem].filter(Boolean).join(' ')}`,
-    reviewed, pr && `PR: ${pr.url}, ${WORDS[pr.state]}, ${pr.title}`, onBoard && 'On the board it is under Needs you now.',
-    text ? `Its report, written ${Math.round((Date.now() - writtenAt(report)) / 60_000)} min ago:\n${text}` : `no report${last ? `. The last thing it did: ${last}` : ''}`,
-  ].filter(Boolean).join('\n')
+    `${name}: ${state}`,
+    reviewed,
+    pr && `PR: ${pr.url}, ${PR_WORDS[pr.state]}, ${pr.title}`,
+    onBoard && 'On the board it is under Needs you now.',
+    report
+      ? `Its report, written ${Math.round((Date.now() - writtenAt(file)) / 60_000)} min ago:\n${report}`
+      : `no report${lastStep ? `. The last thing it did: ${lastStep}` : ''}`,
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
 
 const inShell = (part: string) => `'${part.replaceAll("'", `'\\''`)}'`
@@ -320,14 +456,29 @@ const inShell = (part: string) => `'${part.replaceAll("'", `'\\''`)}'`
 /** In a terminal window of its own. A VS Code tab would start a second AI on the same chat instead of joining it. */
 const inTerminal = (parts: string[], needsKey: boolean) => {
   if (process.platform === 'win32') {
-    const command = `start "" ${parts.map(part => `"${part}"`).join(' ')}`, env = needsKey ? { ...process.env, TOWER_KEY: readFileSync(KEY, 'utf8') } : process.env
-    spawn(CMD, ['/d', '/s', '/c', `"${command}"`], { env, stdio: 'ignore', windowsVerbatimArguments: true, windowsHide: true })
+    const command = `start "" ${parts.map(part => `"${part}"`).join(' ')}`
+    const env = needsKey ? { ...process.env, TOWER_KEY: readFileSync(KEY, 'utf8') } : process.env
+    spawn(CMD, ['/d', '/s', '/c', `"${command}"`], {
+      env,
+      stdio: 'ignore',
+      windowsVerbatimArguments: true,
+      windowsHide: true,
+    })
     return
   }
   // The window reads the key itself, so it never stands on the screen or in the shell's history.
   const command = `${needsKey ? `TOWER_KEY="$(cat ${inShell(KEY)})" ` : ''}${parts.map(inShell).join(' ')}`
   if (process.platform !== 'darwin') throw new Stop(`run this in a terminal: ${command}`)
-  const { status, stderr } = spawnSync('osascript', ['-e', `tell application "Terminal" to do script ${JSON.stringify(command)}`, '-e', 'tell application "Terminal" to activate'], { encoding: 'utf8' })
+  const { status, stderr } = spawnSync(
+    'osascript',
+    [
+      '-e',
+      `tell application "Terminal" to do script ${JSON.stringify(command)}`,
+      '-e',
+      'tell application "Terminal" to activate',
+    ],
+    { encoding: 'utf8' },
+  )
   if (status !== 0) throw new Stop(stderr.trim())
 }
 const joinCodex = () => ['--remote', serviceAt(), '--remote-auth-token-env', 'TOWER_KEY']
@@ -344,6 +495,6 @@ export const openChat = async (session: string) => {
 export const askTrust = async (dir: string) => {
   await withCodex(async () => {})
   const top = await topOf(dir)
-  inTerminal([...needCodex(), ...joinCodex(), '-C', await originalOf(top) || top || dir], true)
+  inTerminal([...needCodex(), ...joinCodex(), '-C', (await originalOf(top)) || top || dir], true)
   return 'A window is open in which Codex asks the user if they trust this project. When they have accepted, close it and start the job again'
 }

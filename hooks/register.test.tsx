@@ -8,30 +8,67 @@ declare const setTimeout: (run: (value?: unknown) => void, ms: number) => void
 const settle = () => new Promise(done => setTimeout(done, 50))
 
 const overview: Overview = {
-  scope: 'mod', repo: 'me/mod', merged: 2, jobs: [], prs: [],
-  board: { needs: [{ what: 'Try the nuke', project: 'mod', builder: 'claude', date: '', link: 'https://github.com/me/mod/pull/410', job: 'mod-nuke', isCancelled: false }], working: [], dates: [], done: [] },
+  scope: 'mod',
+  repo: 'me/mod',
+  merged: 2,
+  jobs: [],
+  prs: [],
+  board: {
+    needs: [
+      {
+        what: 'Try the nuke',
+        project: 'mod',
+        builder: 'claude',
+        date: '',
+        link: 'https://github.com/me/mod/pull/410',
+        job: 'mod-nuke',
+        isCancelled: false,
+      },
+    ],
+    working: [],
+    dates: [],
+    done: [],
+  },
 }
 
 /** Claude Code around the panel, with an answer for every command it runs. */
 const around = (on: On, answer: (command: string, about: string) => string | Error | Promise<string>) => {
   const seen = { opened: [] as string[], commands: [] as string[], ran: [] as string[][], kept: [] as string[][] }
-  on('command.register', (_, e) => { seen.commands.push(e.name); return { value: { command: e.name } } })
-  on('ui.open', (_, e) => { seen.opened.push(e.id); return { value: { isPlaced: true } } })
+  on('command.register', (_, e) => {
+    seen.commands.push(e.name)
+    return { value: { command: e.name } }
+  })
+  on('ui.open', (_, e) => {
+    seen.opened.push(e.id)
+    return { value: { isPlaced: true } }
+  })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('clock.every', () => ({ value: undefined }))
   on('store.get', () => ({ value: undefined }))
-  on('store.set', (_, e) => { seen.kept.push((e.value as { name: string }[]).map(plan => plan.name)); return { value: undefined } })
+  on('store.set', (_, e) => {
+    seen.kept.push((e.value as { name: string }[]).map(plan => plan.name))
+    return { value: undefined }
+  })
   on('session.cwd', () => ({ value: '/code/mod' }))
   on('process.run', async (_, e) => {
     seen.ran.push([...e.argv])
     const said = await answer(e.argv[2]!, e.argv[3] ?? '')
     if (said instanceof Error) throw said
-    return { value: { exitCode: said ? 0 : 1, stdout: said, stderr: said ? '' : 'tower: Claude Code not found\nmore', isStdoutTruncated: false, isStderrTruncated: false } }
+    return {
+      value: {
+        exitCode: said ? 0 : 1,
+        stdout: said,
+        stderr: said ? '' : 'tower: Claude Code not found\nmore',
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
+    }
   })
   return seen
 }
 const start = { cwd: '/code/mod', surface: 'vscode', isInteractive: true } as const
-const typed = (command: string) => ({ command, args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } }) as const
+const typed = (command: string) =>
+  ({ command, args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } }) as const
 
 test('/tower-panel opens the panel again without the model reading anything', async ($, on) => {
   const seen = around(on, () => '')
@@ -46,19 +83,34 @@ test('/tower-panel opens the panel again without the model reading anything', as
 })
 
 test('/tower opens the panel, and it asks about the folder the chat is in', async ($, on) => {
-  const seen = around(on, command => command === 'status' ? JSON.stringify(overview) : '')
+  const seen = around(on, command => (command === 'status' ? JSON.stringify(overview) : ''))
   on('command.run', () => ({}))
   await $.session.start(start)
   await $.command.run(typed('control-tower:tower'))
   await settle()
   expect(seen.opened).toEqual(['tower'])
   const status = seen.ran.find(argv => argv[2] === 'status')!
-  expect([status[0], status[1]!.endsWith('/tower.mjs'), ...status.slice(3)]).toEqual(['node', true, '/code/mod', '--json'])
+  expect([status[0], status[1]!.endsWith('/tower.mjs'), ...status.slice(3)]).toEqual([
+    'node',
+    true,
+    '/code/mod',
+    '--json',
+  ])
 })
 
 const PANE = {
-  plugin: 'control-tower', component: 'Pane', requestId: 'tower', surface: 'vscode',
-  props: { title: 'Tower', isFocused: false, bodyColumns: 40, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} },
+  plugin: 'control-tower',
+  component: 'Pane',
+  requestId: 'tower',
+  surface: 'vscode',
+  props: {
+    title: 'Tower',
+    isFocused: false,
+    bodyColumns: 40,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 20 },
+    view: {},
+  },
 } as const
 
 test('what is left of one plan is shown before the other one has answered', async ($, on) => {
@@ -79,12 +131,20 @@ test('what is left of one plan is shown before the other one has answered', asyn
 })
 
 test('the rest of a long list opens and closes again', async ($, on) => {
-  const prs = ['One', 'Two', 'Three', 'Four', 'Five', 'Six'].map((title, i) => ({ project: 'mod', title, url: `https://github.com/me/mod/pull/${i}`, state: 'pass' as const, updated: '' }))
-  around(on, command => command === 'status' ? JSON.stringify({ ...overview, prs }) : '')
+  const prs = ['One', 'Two', 'Three', 'Four', 'Five', 'Six'].map((title, i) => ({
+    project: 'mod',
+    title,
+    url: `https://github.com/me/mod/pull/${i}`,
+    state: 'pass' as const,
+    updated: '',
+  }))
+  around(on, command => (command === 'status' ? JSON.stringify({ ...overview, prs }) : ''))
   await $.session.start(start)
   await $.command.run(typed('tower-panel'))
   await settle()
-  const ui = await $.ui.mount(PANE), sixth = () => ui.find({ type: 'Text', text: /^Six$/ }), button = async () => (await ui.find({ type: 'Button', key: 'more Open PRs' }))?.text
+  const ui = await $.ui.mount(PANE)
+  const sixth = () => ui.find({ type: 'Text', text: /^Six$/ })
+  const button = async () => (await ui.find({ type: 'Button', key: 'more Open PRs' }))?.text
   expect([await sixth(), await button()]).toEqual([undefined, 'and 2 more'])
   await ui.press({ key: 'more Open PRs' })
   expect([(await sixth())?.text, await button()]).toEqual(['Six', 'Show less'])
@@ -94,15 +154,42 @@ test('the rest of a long list opens and closes again', async ($, on) => {
 })
 
 test('in a terminal it is rows of text, with the same buttons', async ($, on) => {
-  const prs = ['One', 'Two', 'Three', 'Four'].map((title, i) => ({ project: 'mod', title, url: `https://github.com/me/mod/pull/${i}`, state: 'fail' as const, updated: '' }))
-  const job = { kind: 'worker' as const, name: 'mod-fix', state: 'working', waitingFor: '', project: 'mod', started: Date.now(), session: 'aaa', isOpen: true, worktree: 'mod-fix', now: 'Reading the code', builder: 'astra' }
-  const seen = around(on, (command, about) => command === 'status' ? JSON.stringify({ ...overview, prs, jobs: [job] }) : command === 'plans' && about === 'claude' ? JSON.stringify([{ name: 'Claude', left: 36, resets: '', others: [] }])
-    : command === 'tokens' ? JSON.stringify({ today: 0, sessions: { aaa: { model: 'Luna', tokens: 5000 } } }) : 'opened')
+  const prs = ['One', 'Two', 'Three', 'Four'].map((title, i) => ({
+    project: 'mod',
+    title,
+    url: `https://github.com/me/mod/pull/${i}`,
+    state: 'fail' as const,
+    updated: '',
+  }))
+  const job = {
+    kind: 'worker' as const,
+    name: 'mod-fix',
+    state: 'working',
+    waitingFor: '',
+    project: 'mod',
+    started: Date.now(),
+    session: 'aaa',
+    isOpen: true,
+    worktree: 'mod-fix',
+    now: 'Reading the code',
+    builder: 'astra',
+  }
+  const seen = around(on, (command, about) =>
+    command === 'status'
+      ? JSON.stringify({ ...overview, prs, jobs: [job] })
+      : command === 'plans' && about === 'claude'
+        ? JSON.stringify([{ name: 'Claude', left: 36, resets: '', others: [] }])
+        : command === 'tokens'
+          ? JSON.stringify({ today: 0, sessions: { aaa: { model: 'Luna', tokens: 5000 } } })
+          : 'opened',
+  )
   await $.session.start(start)
   await $.command.run(typed('tower-panel'))
   await settle()
-  const pane = (bodyColumns: number, placement: 'inline' | 'dock') => ({ ...PANE, surface: 'terminal', props: { ...PANE.props, bodyColumns, placement } }) as const
-  const ui = await $.ui.mount(pane(120, 'inline')), texts = async () => (await ui.findAll({ type: 'Text' })).map(text => text.text)
+  const pane = (bodyColumns: number, placement: 'inline' | 'dock') =>
+    ({ ...PANE, surface: 'terminal', props: { ...PANE.props, bodyColumns, placement } }) as const
+  const ui = await $.ui.mount(pane(120, 'inline'))
+  const texts = async () => (await ui.findAll({ type: 'Text' })).map(text => text.text)
   expect(await texts()).toContain('Claude ' + '━'.repeat(7) + '─'.repeat(13) + ' 36% left')
   expect(await texts()).toContain('mod-fix  Luna · just started · mod-fix')
   expect((await ui.find({ type: 'Button', key: 'more Open PRs' }))?.text).toBe('and 1 more')
@@ -117,12 +204,14 @@ test('in a terminal it is rows of text, with the same buttons', async ($, on) =>
   await ui.unmount()
 })
 
-const NOTICE = '<task-notification>\n<task-id>b1</task-id>\n<output-file>/tmp/b1.output</output-file>\n<status>completed</status>\n</task-notification>'
-const says = (text: string, kind: 'composer' | 'task-notification' = 'composer') => ({ text, wait: false, origin: { kind } }) as const
+const NOTICE =
+  '<task-notification>\n<task-id>b1</task-id>\n<output-file>/tmp/b1.output</output-file>\n<status>completed</status>\n</task-notification>'
+const says = (text: string, kind: 'composer' | 'task-notification' = 'composer') =>
+  ({ text, wait: false, origin: { kind } }) as const
 
 test('a message to Tower brings how things stand along, and only when that changed', async ($, on) => {
   let now = overview
-  around(on, command => command === 'status' ? JSON.stringify(now) : '')
+  around(on, command => (command === 'status' ? JSON.stringify(now) : ''))
   on('command.run', () => ({}))
   on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
   const context = async (text: string) => (await $.prompt.submit(says(text))).context
@@ -133,7 +222,9 @@ test('a message to Tower brings how things stand along, and only when that chang
   expect(await context('hi')).toBe(undefined)
   await $.command.run(typed('control-tower:tower'))
   await settle()
-  expect(await context('status')).toEqual(["From Tower's panel and not from the user, how things stand now:\nNeeds you: Try the nuke | mod | mod-nuke | https://github.com/me/mod/pull/410"])
+  expect(await context('status')).toEqual([
+    "From Tower's panel and not from the user, how things stand now:\nNeeds you: Try the nuke | mod | mod-nuke | https://github.com/me/mod/pull/410",
+  ])
   expect(await context('and now?')).toBe(undefined)
   now = { ...overview, board: { ...overview.board, needs: [], working: overview.board.needs } }
   await $.command.run(typed('control-tower:tower'))
@@ -142,17 +233,23 @@ test('a message to Tower brings how things stand along, and only when that chang
 })
 
 test('a finished worker brings its report along, and any other notice stays as it is', async ($, on) => {
-  let printed = 'mod-nuke: started\nmod-nuke: done\nPR: https://github.com/me/mod/pull/410, ready\nIts report:\nStatus: done'
-  around(on, command => command === 'status' ? JSON.stringify(overview) : '')
+  let printed =
+    'mod-nuke: started\nmod-nuke: done\nPR: https://github.com/me/mod/pull/410, ready\nIts report:\nStatus: done'
+  around(on, command => (command === 'status' ? JSON.stringify(overview) : ''))
   on('command.run', () => ({}))
-  on('fs.read', (_, e) => { if (!e.path.endsWith('b1.output')) throw new Error(e.path); return { value: printed } })
+  on('fs.read', (_, e) => {
+    if (!e.path.endsWith('b1.output')) throw new Error(e.path)
+    return { value: printed }
+  })
   on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
   const context = async () => (await $.prompt.submit(says(NOTICE, 'task-notification'))).context
   await $.session.start(start)
   expect(await context()).toBe(undefined)
   await $.command.run(typed('control-tower:tower'))
   await settle()
-  expect(await context()).toEqual([`What that command printed, so there is no need to read its file:\n${printed.slice(printed.indexOf('mod-nuke: done'))}`])
+  expect(await context()).toEqual([
+    `What that command printed, so there is no need to read its file:\n${printed.slice(printed.indexOf('mod-nuke: done'))}`,
+  ])
   printed = 'npm test\nall passed'
   expect(await context()).toBe(undefined)
 })

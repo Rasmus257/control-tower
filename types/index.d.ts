@@ -1,5 +1,12 @@
 export type Job = {
-  kind: 'worker' | 'chat'; name: string; state: string; waitingFor: string; project: string; started: number; session: string; isOpen: boolean
+  kind: 'worker' | 'chat'
+  name: string
+  state: string
+  waitingFor: string
+  project: string
+  started: number
+  session: string
+  isOpen: boolean
   /** The folder name of its git worktree, empty when it has none or it is not clear yet. */
   worktree: string
   /** What a worker did last, in its own words. Empty for a chat of your own. */
@@ -9,7 +16,15 @@ export type Job = {
 }
 export type PrState = 'pass' | 'fail' | 'running' | 'clash' | 'changes' | 'draft' | 'untested'
 export type Pr = { project: string; title: string; url: string; state: PrState; updated: string }
-export type Row = { what: string; project: string; builder: string; date: string; link: string; job: string; isCancelled: boolean }
+export type Row = {
+  what: string
+  project: string
+  builder: string
+  date: string
+  link: string
+  job: string
+  isCancelled: boolean
+}
 export type Board = { needs: Row[]; working: Row[]; dates: Row[]; done: Row[] }
 
 /** What `status <folder> --json` prints. */
@@ -38,6 +53,13 @@ export type Tokens = { today: number; sessions: Sessions }
 
 declare module 'claude-code' {
   interface PluginState {
-    'control-tower': { seen: Shaped<Seen>; view: Shaped<'new' | 'open' | 'closed'>; plans: Shaped<Plan[]>; tokens: Shaped<Tokens>; long: Shaped<string[]>; isTower: Shaped<boolean> }
+    'control-tower': {
+      seen: Shaped<Seen>
+      view: Shaped<'new' | 'open' | 'closed'>
+      plans: Shaped<Plan[]>
+      tokens: Shaped<Tokens>
+      expanded: Shaped<string[]>
+      isTower: Shaped<boolean>
+    }
   }
 }

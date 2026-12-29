@@ -5,18 +5,22 @@ import { createServer } from 'node:http'
 
 /** A frame of text, both ways. Enough for what Tower sends, there is no need for a whole library. */
 const frame = text => {
-  const body = Buffer.from(text), head = body.length < 126 ? Buffer.from([0x81, body.length]) : Buffer.from([0x81, 126, body.length >> 8, body.length & 255])
+  const body = Buffer.from(text)
+  const head =
+    body.length < 126 ? Buffer.from([0x81, body.length]) : Buffer.from([0x81, 126, body.length >> 8, body.length & 255])
   if (body.length > 65_535) throw Error('too long for this stand-in')
   return Buffer.concat([head, body])
 }
 const read = (buffer, onText, onClose) => {
   for (;;) {
     if (buffer.length < 2) return buffer
-    const kind = buffer[1] & 127, at = kind === 126 ? 4 : kind === 127 ? 10 : 2
+    const kind = buffer[1] & 127
+    const at = kind === 126 ? 4 : kind === 127 ? 10 : 2
     if (buffer.length < at) return buffer
     const length = kind === 126 ? buffer.readUInt16BE(2) : kind === 127 ? Number(buffer.readBigUInt64BE(2)) : kind
     if (buffer.length < at + 4 + length) return buffer
-    const mask = buffer.subarray(at, at + 4), body = Buffer.from(buffer.subarray(at + 4, at + 4 + length)).map((byte, i) => byte ^ mask[i % 4])
+    const mask = buffer.subarray(at, at + 4)
+    const body = Buffer.from(buffer.subarray(at + 4, at + 4 + length)).map((byte, i) => byte ^ mask[i % 4])
     if ((buffer[0] & 15) === 1) onText(body.toString())
     if ((buffer[0] & 15) === 8) onClose()
     buffer = buffer.subarray(at + 4 + length)
@@ -25,46 +29,77 @@ const read = (buffer, onText, onClose) => {
 
 /** `answers()` is what the test wants right now: { slowToStart: ms, trusted: [folders], isLoaded, flags, turn: { status, error, items }, fails: { method: message } } */
 export const serve = (address, keyFile, answers, log) => {
-  const threads = new Map(), key = readFileSync(keyFile, 'utf8')
+  const threads = new Map()
+  const key = readFileSync(keyFile, 'utf8')
   const reply = (method, params) => {
     const { trusted = [], isLoaded = true, flags = [], turn, fails = {} } = answers()
     if (fails[method]) throw Error(fails[method])
-    const thread = threads.get(params.threadId) ?? { turns: [] }, last = thread.turns.at(-1) && { ...thread.turns.at(-1), ...turn }
+    const thread = threads.get(params.threadId) ?? { turns: [] }
+    const last = thread.turns.at(-1) && { ...thread.turns.at(-1), ...turn }
     switch (method) {
-      case 'config/read': return { config: { projects: Object.fromEntries(trusted.map(path => [path, { trust_level: 'trusted' }])) } }
+      case 'config/read':
+        return { config: { projects: Object.fromEntries(trusted.map(path => [path, { trust_level: 'trusted' }])) } }
       case 'thread/start': {
         const id = `01a2c200-0000-7000-8000-${String(threads.size + 1).padStart(12, '0')}`
         threads.set(id, { turns: [] })
         return { thread: { id } }
       }
-      case 'model/list': return { data: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-5.6-luna'].map(id => ({ id })) }
-      case 'turn/start': thread.turns.push({ id: `turn-${thread.turns.length + 1}`, status: 'inProgress', items: [] }); return {}
-      case 'thread/loaded/list': return { data: isLoaded ? [...threads.keys()] : [] }
-      case 'thread/read': return { thread: { status: last?.status === 'inProgress' ? { type: 'active', activeFlags: flags } : { type: isLoaded ? 'idle' : 'notLoaded' } } }
-      case 'thread/turns/list': return { data: last ? [last] : [] }
-      default: return {}
+      case 'model/list':
+        return {
+          data: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-5.6-luna'].map(id => ({ id })),
+        }
+      case 'turn/start':
+        thread.turns.push({ id: `turn-${thread.turns.length + 1}`, status: 'inProgress', items: [] })
+        return {}
+      case 'thread/loaded/list':
+        return { data: isLoaded ? [...threads.keys()] : [] }
+      case 'thread/read':
+        return {
+          thread: {
+            status:
+              last?.status === 'inProgress'
+                ? { type: 'active', activeFlags: flags }
+                : { type: isLoaded ? 'idle' : 'notLoaded' },
+          },
+        }
+      case 'thread/turns/list':
+        return { data: last ? [last] : [] }
+      default:
+        return {}
     }
   }
   const { hostname, port } = new URL(address)
   const server = createServer((_, response) => response.writeHead(404).end()).on('upgrade', (request, socket) => {
     if (request.headers.authorization !== `Bearer ${key}`) return socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n')
-    const accept = createHash('sha1').update(`${request.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
+    const accept = createHash('sha1')
+      .update(`${request.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest('base64')
+    socket.write(
+      `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+    )
     let rest = Buffer.alloc(0)
-    socket.on('error', () => {}).on('data', data => {
-      rest = read(Buffer.concat([rest, data]), text => {
-        const { id, method, params } = JSON.parse(text)
-        if (id === undefined) return
-        log(method, params)
-        try {
-          socket.write(frame(JSON.stringify({ id, result: reply(method, params) })))
-        } catch (error) {
-          socket.write(frame(JSON.stringify({ id, error: { message: error.message } })))
-        }
-      }, () => socket.end(Buffer.from([0x88, 0])))
-    })
+    socket
+      .on('error', () => {})
+      .on('data', data => {
+        rest = read(
+          Buffer.concat([rest, data]),
+          text => {
+            const { id, method, params } = JSON.parse(text)
+            if (id === undefined) return
+            log(method, params)
+            try {
+              socket.write(frame(JSON.stringify({ id, result: reply(method, params) })))
+            } catch (error) {
+              socket.write(frame(JSON.stringify({ id, error: { message: error.message } })))
+            }
+          },
+          () => socket.end(Buffer.from([0x88, 0])),
+        )
+      })
   })
   setTimeout(() => server.listen(Number(port), hostname), answers().slowToStart ?? 0)
   // A test that is cut off must not leave it running.
-  setInterval(() => { if (!existsSync(keyFile)) process.exit() }, 500)
+  setInterval(() => {
+    if (!existsSync(keyFile)) process.exit()
+  }, 500)
 }
