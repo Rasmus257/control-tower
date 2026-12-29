@@ -92,3 +92,43 @@ test('the rest of a long list opens and closes again', async ($, on) => {
   expect(await sixth()).toBe(undefined)
   await ui.unmount()
 })
+
+const NOTICE = '<task-notification>\n<task-id>b1</task-id>\n<output-file>/tmp/b1.output</output-file>\n<status>completed</status>\n</task-notification>'
+const says = (text: string, kind: 'composer' | 'task-notification' = 'composer') => ({ text, wait: false, origin: { kind } }) as const
+
+test('a message to Tower brings how things stand along, and only when that changed', async ($, on) => {
+  let now = overview
+  around(on, command => command === 'status' ? JSON.stringify(now) : '')
+  on('command.run', () => ({}))
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
+  const context = async (text: string) => (await $.prompt.submit(says(text))).context
+  await $.session.start(start)
+  expect(await context('hi')).toBe(undefined)
+  await $.command.run(typed('tower-panel'))
+  await settle()
+  expect(await context('hi')).toBe(undefined)
+  await $.command.run(typed('control-tower:tower'))
+  await settle()
+  expect(await context('status')).toEqual(["From Tower's panel and not from the user, how things stand now:\nNeeds you: Try the nuke | mod | mod-nuke | https://github.com/me/mod/pull/410"])
+  expect(await context('and now?')).toBe(undefined)
+  now = { ...overview, board: { ...overview.board, needs: [], working: overview.board.needs } }
+  await $.command.run(typed('control-tower:tower'))
+  await settle()
+  expect((await context('and now?'))?.[0]).toContain('Working: Try the nuke')
+})
+
+test('a finished worker brings its report along, and any other notice stays as it is', async ($, on) => {
+  let printed = 'mod-nuke: started\nmod-nuke: done\nPR: https://github.com/me/mod/pull/410, ready\nIts report:\nStatus: done'
+  around(on, command => command === 'status' ? JSON.stringify(overview) : '')
+  on('command.run', () => ({}))
+  on('fs.read', (_, e) => { if (!e.path.endsWith('b1.output')) throw new Error(e.path); return { value: printed } })
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
+  const context = async () => (await $.prompt.submit(says(NOTICE, 'task-notification'))).context
+  await $.session.start(start)
+  expect(await context()).toBe(undefined)
+  await $.command.run(typed('control-tower:tower'))
+  await settle()
+  expect(await context()).toEqual([`What that command printed, so there is no need to read its file:\n${printed.slice(printed.indexOf('mod-nuke: done'))}`])
+  printed = 'npm test\nall passed'
+  expect(await context()).toBe(undefined)
+})

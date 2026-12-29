@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { test } from 'node:test'
 
@@ -133,6 +133,17 @@ test('a worker that is closed is called that, so Tower knows how to reach it', a
   assert.match((await pc.tower(['status', pc.project])).out, /worker \| a \| done \| my project\nworker \| b \| done \| closed \| my project/)
 })
 
+test('Tower reads what is left of each plan with the overview, when the panel saw it lately', async () => {
+  const pc = computer(), dir = join(pc.root, '.cache/control-tower'), inDays = (days: number) => new Date(Date.now() + days * 864e5).toISOString()
+  mkdirSync(dir, { recursive: true })
+  const keep = (maker: string, age: number, plan: object) => writeFileSync(join(dir, `plan-${maker}.json`), JSON.stringify({ at: Date.now() - age, plan }))
+  keep('claude', 60_000, { name: 'Claude', left: 60, resets: inDays(3), others: [{ name: 'Fable', left: 82 }] })
+  keep('codex', 60_000, { name: 'Codex', left: 90, resets: inDays(0.2), others: [] })
+  assert.match((await pc.tower(['status', pc.project])).out, /\nPlans: Claude 60% left, 20% for each day until it resets, Fable 82%\. Codex 90% left, 90% for each day until it resets\n/)
+  keep('claude', 2 * 36e5, { name: 'Claude', left: 60, resets: inDays(3), others: [] })
+  assert.match((await pc.tower(['status', pc.project])).out, /\nPlans: Codex/)
+})
+
 test('only names on GitHub are used on GitHub', () => {
   for (const remote of ['https://github.com/me/web.git', 'https://token@github.com/me/web', 'git@github.com:me/web.git', 'git@github-work:me/web', 'ssh://git@ssh.github.com:443/me/web.git', 'https://www.github.com/me/web/']) assert.equal(githubName(remote), 'me/web', remote)
   for (const remote of ['', 'https://git.internal/team/private.git', 'git@gitlab.com:team/private', 'https://github.company.com/team/private', 'https://example.com/github/team/private', '/srv/git/web']) assert.equal(githubName(remote), '', remote)
@@ -176,4 +187,15 @@ test('a worker is shown with what it does and the worktree it works in, never wi
   assert.deepEqual((await look(pc, web)).jobs.map(job => [job.name, job.worktree]), [['busy', 'fix-2'], ['looking', ''], ['new', '']])
   assert.deepEqual((await look(pc, web)).jobs.map(job => job.now), ['It waits for its turn to push.', 'Run the tests', ''])
   assert.match((await pc.tower(['status', web])).out, /worker \| busy \| working \| closed \| web \| worktree fix-2 \| now: It waits for its turn to push\.\n/)
+})
+
+test('many programs can change the board at once, and one that was killed halfway does not lock it', async () => {
+  const pc = computer(), all = Array.from({ length: 12 }, (_, i) => `web-${i}`), lock = join(pc.home, 'board.md.lock')
+  await pc.tower(['status', pc.project])
+  mkdirSync(lock)
+  utimesSync(lock, new Date(0), new Date(0))
+  await Promise.all(all.map(name => pc.tower(['row', 'working', `Job | web | claude | ${name}`])))
+  const board = readFileSync(join(pc.home, 'board.md'), 'utf8')
+  assert.deepEqual(all.filter(name => !new RegExp(`\\| ${name}\\n`).test(board)), [])
+  assert.equal(existsSync(lock), false)
 })

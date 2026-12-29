@@ -1,5 +1,5 @@
 // Where Tower keeps your things: the board, the reports and your own rules. Never inside the plugin, an update replaces that.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -23,6 +23,35 @@ export const makeHome = () => {
     writeFileSync(BOARD, EMPTY_BOARD, { flag: 'wx' })
   } catch {
     // Another chat made it in the meantime.
+  }
+}
+
+const LOCK = `${BOARD}.lock`, LEFT_BEHIND_MS = 5000, GIVE_UP_MS = 15_000
+/** Only one program at a time can make a folder, so the one that made it has the board. */
+const lockBoard = () => {
+  for (const start = Date.now(); ;) {
+    try {
+      return mkdirSync(LOCK)
+    } catch (error) {
+      // Windows says EPERM while the folder is on its way out.
+      if (!['EEXIST', 'EPERM', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '') || Date.now() - start > GIVE_UP_MS) throw error
+      const since = statSync(LOCK, { throwIfNoEntry: false })?.mtimeMs
+      if (since !== undefined && Date.now() - since > LEFT_BEHIND_MS) rmSync(LOCK, { recursive: true, force: true })
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+    }
+  }
+}
+
+/** One at a time, because several jobs can start or end at the same moment. */
+export const changeBoard = (change: (text: string) => string | null) => {
+  makeHome()
+  lockBoard()
+  try {
+    const next = change(readHome('board.md'))
+    if (next !== null) writeFileSync(BOARD, next)
+    return next !== null
+  } finally {
+    rmSync(LOCK, { recursive: true, force: true })
   }
 }
 

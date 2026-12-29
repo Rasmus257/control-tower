@@ -78,6 +78,14 @@ const planOf = async (maker: Maker): Promise<Plan[]> => {
   throw new Stop(`${maker} did not say how much is left of its plan`)
 }
 
+/** What the panel saw last, in words, with how much there is for each day until it resets. Empty when that is too long ago. */
+export const planWords = () => (['claude', 'codex'] as const).flatMap(maker => {
+  const kept = readCache<{ at: number; plan: Plan }>(`plan-${maker}.json`)
+  if (!kept || Date.now() - kept.at > STILL_GOOD_MS) return []
+  const { name, left, resets, others } = kept.plan, days = (Date.parse(resets) - Date.now()) / 864e5
+  return [[`${name} ${left}% left`, days > 0 && `${Math.round(left / Math.max(days, 1))}% for each day until it resets`, ...others.map(other => `${other.name} ${other.left}%`)].filter(Boolean).join(', ')]
+}).join('. ')
+
 /** Of one maker, or of both, and then one that does not answer is left out. */
 export const plans = async (maker?: string): Promise<Plan[]> => {
   if (maker === 'claude' || maker === 'codex') return planOf(maker)

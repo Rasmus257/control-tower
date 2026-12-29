@@ -66,7 +66,7 @@ Workers are told never to merge or message anyone. Want it looser, or stricter? 
 - **About 1 second** for the whole overview of a project. Most of that is GitHub answering.
 - **0 tokens** for the panel. It refreshes every 30 seconds without asking any model.
 - **0 dependencies.** No build step, no install script.
-- **About 3,500 tokens** to start Tower in a chat, once.
+- **About 4,000 tokens** to start Tower in a chat, once.
 
 ## How it works
 
@@ -235,6 +235,13 @@ No. Each one works in its own git worktree, on its own branch. Two jobs that wou
 <br>
 
 Tower is free and open source. The workers use the Claude and ChatGPT plans you already have, like your own chats do. The panel uses no tokens.
+
+What Tower itself adds is small, because a program does the waiting, the board and the hand-over to the reviewer, and the chat only wakes up when there is something to say. In our own test with Opus, counted at API prices:
+
+- **About $0.20 for a job**, from handing it out until you sign it off.
+- **About $0.03 for "status"**.
+
+Each worker is a new chat, so it loads your plugins, connectors and `CLAUDE.md` once more. For a string of tiny fixes, one normal chat is cheaper. Tower pays off when a job is worth a chat of its own.
 
 </details>
 

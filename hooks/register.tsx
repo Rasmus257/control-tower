@@ -3,7 +3,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Overview, Plan, Seen, Tokens } from '../types'
-import { big, linkName, planRows, sections, type Item } from './content'
+import { big, briefly, linkName, planRows, sections, type Item } from './content'
 import { ICON, ORANGE } from './icons'
 
 const PANE = 'tower'
@@ -18,9 +18,11 @@ const plans = atom({ plugin: 'control-tower', key: 'plans' } as const, [] as Pla
 const long = atom({ plugin: 'control-tower', key: 'long' } as const, [] as string[], { shape: 'long-1' })
 // closed: the person closed it, so only a command opens it again.
 const view = atom({ plugin: 'control-tower', key: 'view' } as const, 'new' as 'new' | 'open' | 'closed', { shape: 'view-1' })
+// Only a Tower chat gets the overview along with its messages.
+const isTower = atom({ plugin: 'control-tower', key: 'isTower' } as const, false as boolean, { shape: 'isTower-1' })
 
 const nextLook = { Claude: 0, Codex: 0 }
-let isReading = false, isCounting = false
+let isReading = false, isCounting = false, told = ''
 
 const tower = async ($: EngineInterface, args: string[], timeoutMs?: number) => {
   const { exitCode, stdout, stderr } = await $.process.run(['node', `${$.plugin.root}/tower.mjs`, ...args], { cwd: $.plugin.root, timeoutMs })
@@ -80,6 +82,21 @@ const show = async ($: EngineInterface) => {
   void refresh($)
 }
 
+// Each step of a chat reads the whole chat again, so what is known already goes along with the message instead of costing a step.
+const FOLLOWED = /^([a-z0-9-]+: (still working|working|done|failed|stopped|blocked|not found)|tower: )[^]*/m
+const answerIn = async ($: EngineInterface, notice: string) => {
+  const file = notice.match(/<output-file>([^<]+)<\/output-file>/)?.[1], said = file && (await $.fs.read(file)).match(FOLLOWED)?.[0].trim()
+  return said ? `What that command printed, so there is no need to read its file:\n${said.slice(0, 20_000)}` : ''
+}
+const news = async ($: EngineInterface) => {
+  // With the panel closed nobody has looked for a while.
+  if (Date.now() - (await read($, seen)).at > EVERY * 2) await refresh($)
+  const { data, at } = await read($, seen), now = data && Date.now() - at < EVERY * 2 ? briefly(data, await read($, plans), Date.now()) : told
+  if (now === told) return ''
+  told = now
+  return now && `From Tower's panel and not from the user, how things stand now:\n${now}`
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const tick = async () => {
@@ -93,6 +110,7 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'control-tower:tower' }, async ($, e, next) => {
+    await update($, isTower, () => true)
     await show($)
     return next(e)
   })
@@ -104,11 +122,18 @@ export const register: Register = on => {
 
   // A Tower chat that was closed and opened again has no /tower to hear, but it still runs these.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    const isTower = /\/tower\.mjs"? (status|start|resume)\b/.test(e.command)
-    if (isTower && (await read($, view)) === 'new') await show($)
+    const runsTower = /\/tower\.mjs"? (status|start|resume|row)\b/.test(e.command)
+    if (runsTower) await update($, isTower, () => true)
+    if (runsTower && (await read($, view)) === 'new') await show($)
     const ran = await next(e)
-    if (isTower && (await read($, view)) === 'open') void refresh($)
+    if (runsTower && (await read($, view)) === 'open') void refresh($)
     return ran
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    if (e.command || !(await read($, isTower))) return next(e)
+    const more = await (e.origin.kind === 'task-notification' ? answerIn($, e.text) : news($)).catch(() => '')
+    return next(more ? { ...e, context: [...(e.context ?? []), more] } : e)
   })
 
   on('ui.close', { id: PANE }, async ($, e, next) => {

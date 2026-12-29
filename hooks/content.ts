@@ -64,6 +64,22 @@ const isWaiting = (job: Job) => job.waitingFor !== '' || job.state === 'waiting'
 const waitWords = (job: Job) => job.waitingFor === 'permission prompt' ? 'Asks for permission in its chat'
   : job.waitingFor || job.kind === 'chat' ? 'Waits for your answer in its chat' : 'Waits for your answer'
 
+/** What goes along with a message to Tower, so it does not have to look up what the panel knows already. */
+export const briefly = ({ jobs, prs, board }: Overview, plans: readonly Plan[], now: number) => {
+  const workers = jobs.filter(job => job.kind === 'worker'), onBoard = new Set([...board.needs, ...board.working].map(row => row.job))
+  const about = (job?: Job) => job ? [[job.name, job.state, job.waitingFor, !job.isOpen && 'closed'].filter(Boolean).join(' '), job.state === 'working' && job.now && `now: ${job.now.slice(0, 120)}`] : []
+  const line = (title: string, row: Row) => {
+    const pr = prs.find(pr => pr.url === row.link), job = workers.find(job => job.name === row.job)
+    return [`${title}: ${row.what}`, row.project, ...job ? about(job) : [row.job], row.link && `${row.link}${pr ? ` ${PR[pr.state].words.toLowerCase()}` : ''}`].filter(Boolean).join(' | ')
+  }
+  return [
+    ...board.needs.map(row => line('Needs you', row)), ...board.working.map(row => line('Working', row)),
+    ...workers.filter(job => !onBoard.has(job.name) && (job.isOpen || job.state === 'working')).map(job => [`Not on the board: ${job.project}`, ...about(job)].filter(Boolean).join(' | ')),
+    ...jobs.filter(job => job.kind === 'chat' && isWaiting(job)).map(job => `Waits for the user in the user's own chat: ${job.project} | ${job.name}`),
+    ...plans.filter(plan => Date.parse(plan.resets) > now).map(({ name, left, resets }) => `${name} ${left}% left, ${Math.round(left / Math.max((Date.parse(resets) - now) / 864e5, 1))}% for each day until it resets`),
+  ].filter(Boolean).join('\n')
+}
+
 /** Everything the panel shows, in order. A job sits in one place only. */
 export const sections = ({ scope, jobs, prs, board }: Overview, now: number, sessions: Sessions = {}): Section[] => {
   // The project is named only when there are several.

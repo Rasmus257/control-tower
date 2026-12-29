@@ -2,24 +2,26 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 import { mayBuildIn } from './astra.ts'
-import { isJobName, tooOld } from './board.ts'
+import { isJobName, tooOld, withRow } from './board.ts'
 import { findWorker } from './chats.ts'
 import { KEY, needCodex, serviceAt, withCodex } from './codex.ts'
 import { gptWith, startGpt, stopGpt, tellGpt, wakeGpt } from './gpt.ts'
-import { HOME, makeHome, readHome, REPORTS, slash } from './home.ts'
+import { changeBoard, HOME, makeHome, readHome, REPORTS, slash } from './home.ts'
 import { endOfLog, stepsIn } from './logs.ts'
 import { modelsFor, type Size } from './models.ts'
 import { CMD, findClaude, findCodex, firstLine, run, Stop } from './programs.ts'
-import { changesIn, isInside, originalOf, topOf } from './project.ts'
+import { changesIn, isInside, originalOf, scopeOf, topOf } from './project.ts'
+import { openPrs, WORDS } from './prs.ts'
 
 const TOWER = slash(fileURLToPath(new URL('../tower.mjs', import.meta.url)))
-// Both would stop a worker on a question that can only be answered inside it. They ask through the report instead.
-const NO_DIALOGS = ['--disallowedTools', 'AskUserQuestion,EnterWorktree']
+// The first two stop a worker on a question that can only be answered inside it: they ask through the report instead. One that sets
+// itself an alarm looks finished while it waits, and a workflow starts a crowd of agents for one job.
+const NOT_FOR_WORKERS = ['--disallowedTools', 'AskUserQuestion,EnterWorktree,ScheduleWakeup,CronCreate,Workflow']
 // Windows takes 32,767 letters for a whole command, and a quote can count double.
 const LONG = 12_000
 /** A longer diff would fill most of the room a review has. */
@@ -66,7 +68,7 @@ Nobody sees this chat, so never wait for an answer in it. If you need something 
 
 In a git repo, work in your own worktree and commit there, and open a PR if it is on GitHub. ${role === 'astra' ? '' : 'Make it with git worktree add, in the place this project keeps its worktrees. '}Use its full path in every command and file edit. Never merge. Never send a message to a person. Do only this job.${size === 'easy' || size === 'normal' ? GROWS(size) : ''}
 If the job has UI, look at it running and save screenshots as ${REPORTS}/${name}-<what>.png.
-Report before you wait. When the result can be looked at and what is left takes more than a minute (tests, checks, a push that stands in a queue, the checks of a PR), first write the report with Status: ready to look at, and what is still running. Only then start or wait for it. Nobody can see that you are waiting, and like this the user can look meanwhile. Write the report again when you are done.
+Report before you wait. When the result can be looked at and what is left will take more than five minutes (slow tests, a push that stands in a queue, the checks of a PR), first write the report with Status: ready to look at, and what is still running. Only then start or wait for it. Nobody can see that you are waiting, and like this the user can look meanwhile. Write the report again when you are done.
 Last step, always, also if you are stuck: write ${reportOf(name)} with these lines, short and in plain words: Status (done, ready to look at, stuck or needs a decision), What changed, Where (folder, branch, PR link), How it was tested and what was not, ${role === 'astra' || size === 'easy' ? '' : 'What the review found, '}Screenshots, Needs from the user.
 
 THE JOB:
@@ -106,7 +108,7 @@ const modelFlags = (size: Size) => {
   const [models, effort] = modelsFor(size).claude, [model, ...others] = inOrder(models)
   return ['--model', model!, ...others.length ? ['--fallback-model', others.join()] : [], '--effort', effort]
 }
-const flagsFor = (name: string, size: Size) => [...NO_DIALOGS, ...modelFlags(size), '--name', name]
+const flagsFor = (name: string, size: Size) => [...NOT_FOR_WORKERS, ...modelFlags(size), '--name', name]
 
 const inWords = ([models, effort]: [string, string]) => {
   const [model, ...others] = inOrder(models)
@@ -143,7 +145,8 @@ const withNewReport = async <T>(name: string, begin: () => T | Promise<T>): Prom
   }
 }
 
-export const start = async (dir: string, name: string, builder: string | undefined, size: Size, prompt: string) => {
+/** `what` is its row on the board, in a few words. */
+export const start = async (dir: string, name: string, builder: string | undefined, size: Size, prompt: string, what = '') => {
   checkName(name)
   if (builder !== 'claude' && builder !== 'astra') throw new Stop('builder must be claude or astra')
   if (builder === 'astra') {
@@ -161,14 +164,17 @@ export const start = async (dir: string, name: string, builder: string | undefin
   } catch {
     // Cleaning up must never stop a job.
   }
-  const checks = size === 'easy' ? '' : ' reviews.'
+  const checks = size === 'easy' ? '' : ' reviews.', top = await topOf(dir), project = basename(await originalOf(top) || top || dir)
+  const toBoard = () => what && changeBoard(text => withRow(text, 'working', [what.replaceAll('|', '/'), project, builder, name].join(' | ')))
   if (builder === 'astra') {
     const started = await startGpt(dir, name, size, prompt, tree => instructions(name, 'astra', size, tree) + prompt, begin => withNewReport(name, begin))
+    toBoard()
     return `${started}\nAstra: ${inWords(astra)}.${checks && ` Claude: ${inWords(claude)},${checks}`}`
   }
   const hasAstra = findCodex() !== null
   const started = await withNewReport(name, () =>
     launch(dir, flagsFor(name, size), instructions(name, hasAstra ? 'claude' : 'alone', size) + fitting(name, prompt)))
+  toBoard()
   return `${started}\nClaude: ${inWords(claude)}.${!hasAstra ? ' No Astra on this computer.' : checks && ` Astra: ${inWords(astra)},${checks}`}`
 }
 
@@ -181,6 +187,8 @@ const existing = async (name: string) => {
   return worker
 }
 
+const worksAgain = (name: string) => changeBoard(text => withRow(text, 'working', name))
+
 /** Without a size the same worker goes on with the models it had. With one, Claude Code starts a copy of it. */
 export const resume = async (name: string, size: Size | undefined, prompt: string) => {
   const worker = await existing(name), isGone = !existsSync(worker.cwd)
@@ -188,7 +196,9 @@ export const resume = async (name: string, size: Size | undefined, prompt: strin
   if (isGone) throw new Stop(`the folder ${name} worked in is gone: ${worker.cwd}. Start a new job instead`)
   if (worker.gpt) {
     if (size === 'security') throw new Stop(NO_SECURITY)
-    return tellGpt(worker.gpt, size, prompt, NEW_REPORT(name), begin => withNewReport(name, begin))
+    const said = await tellGpt(worker.gpt, size, prompt, NEW_REPORT(name), begin => withNewReport(name, begin))
+    worksAgain(name)
+    return said
   }
   const flags = size ? flagsFor(name, size) : []
   makeHome()
@@ -199,7 +209,9 @@ export const resume = async (name: string, size: Size | undefined, prompt: strin
   // Resuming a worker that is still open would start a second copy of it.
   if (worker.pid) await stop(name)
   try {
-    return await withNewReport(name, () => launch(worker.cwd, [...flags, '--resume', worker.sessionId], text))
+    const said = await withNewReport(name, () => launch(worker.cwd, [...flags, '--resume', worker.sessionId], text))
+    worksAgain(name)
+    return said
   } catch (error) {
     throw new Stop(`${name} did not go on: ${(error as Error).message}\nIt is closed now, nothing is lost. Run the same resume again.`)
   }
@@ -219,12 +231,13 @@ export const logs = async (name: string) => {
   return steps.slice(-20).map(({ at, text }) => `${new Date(at).toLocaleTimeString('sv', { timeStyle: 'short' })} ${text}`).join('\n') || 'nothing yet'
 }
 
+const NO_CHANGES = 'nothing has changed in git, so there is nothing to review'
 /** Claude looks at what Astra made. It can only read, and starts without your setup, so it costs little. */
 export const review = async (name: string) => {
   const { gpt } = await existing(name)
   if (!gpt) throw new Stop(`${name} is built by Claude, and that one asks Astra for a review itself`)
   const dir = gpt.tree && existsSync(gpt.tree) ? gpt.tree : gpt.cwd, changes = await changesIn(dir)
-  if (!changes) return 'nothing has changed in git, so there is nothing to review'
+  if (!changes) return NO_CHANGES
   const { ok, out, err } = await run(findClaude(), ['-p', ...modelFlags(gpt.size), '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence'], {
     cwd: dir, timeout: 20 * 60_000,
     input: `Another AI made the change below for the job below. Look for real problems only: bugs, parts of the job that are missing or broken, security holes, lost data. You are in its folder and can read the code around it. Leave out taste, style and praise. Answer with one line for each problem, worst first: file:line, what goes wrong and when. If there is none, answer exactly: No problems found.
@@ -260,8 +273,37 @@ export const waitFor = async (name: string, every = 15_000) => {
     // Most stop right after their report, so it gets one more look.
     hasNew = writtenAt(report) > before
   }
-  const written = writtenAt(report), state = worker?.state === 'working' ? 'still working, but it wrote a report' : [worker?.state ?? 'not found', worker?.waitingFor, worker?.gpt?.problem].filter(Boolean).join(' ')
-  return `${name}: ${state}\n${written ? `report, written ${Math.round((Date.now() - written) / 60_000)} min ago: ${report}` : 'no report'}`
+  return worker
+}
+
+const stateIn = (text: string) => text.match(/^\W*status\W+(.+)$/im)?.[1]?.toLowerCase() ?? ''
+const NOTHING = /^\W*no problems found/i
+
+/**
+ * Waits for a worker and does all that needs no thinking, because every step of the Tower chat reads that whole chat again: Claude
+ * looks at what Astra built, its row goes to Needs you, and the answer has all there is to know.
+ */
+export const follow = async (name: string, every?: number): Promise<string> => {
+  let worker = await waitFor(name, every), reviewed = ''
+  const report = reportOf(name), read = () => existsSync(report) ? readFileSync(report, 'utf8').trim() : ''
+  if (worker?.gpt && worker.gpt.size !== 'easy' && worker.state === 'done' && read() && !/^(needs|stuck)/.test(stateIn(read()))) {
+    const found = await review(name).catch((error: Error) => error)
+    reviewed = found instanceof Error ? `not reviewed: ${found.message}` : `Claude's review: ${found}`
+    if (!(found instanceof Error) && !NOTHING.test(found) && found !== NO_CHANGES) {
+      await resume(name, undefined, `From Tower: Claude reviewed your change and found this. Check each one yourself, and fix what is real.\n\n${found}`)
+      reviewed += '\nThat went back to Astra, and the report below is from after it.'
+      worker = await waitFor(name, every)
+    }
+  }
+  const text = read(), isWorking = worker?.state === 'working'
+  const scope = worker && existsSync(worker.cwd) ? await scopeOf(worker.cwd) : undefined
+  const pr = scope && /github\.com\/\S+\/pull\/\d+/.test(text) ? (await openPrs(scope, scope.dir).catch(() => ({ prs: [] }))).prs.find(pr => new RegExp(`${pr.url}(?!\\d)`).test(text)) : undefined
+  const onBoard = text !== '' && changeBoard(board => withRow(board, 'needs', name, { link: pr?.url }))
+  return [
+    `${name}: ${isWorking ? 'still working, but it wrote a report. Wait for it again' : [worker?.state ?? 'not found', worker?.waitingFor, worker?.gpt?.problem].filter(Boolean).join(' ')}`,
+    reviewed, pr && `PR: ${pr.url}, ${WORDS[pr.state]}, ${pr.title}`, onBoard && 'On the board it is under Needs you now.',
+    text ? `Its report, written ${Math.round((Date.now() - writtenAt(report)) / 60_000)} min ago:\n${text}` : 'no report',
+  ].filter(Boolean).join('\n')
 }
 
 const inShell = (part: string) => `'${part.replaceAll("'", `'\\''`)}'`

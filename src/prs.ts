@@ -19,6 +19,10 @@ const QUERY = `query($open: String!, $merged: String!) {
 
 const TESTS: Record<string, PrState> = { SUCCESS: 'pass', FAILURE: 'fail', ERROR: 'fail', PENDING: 'running', EXPECTED: 'running' }
 
+export const WORDS: Record<PrState, string> = {
+  draft: 'not finished', clash: 'clashes with newer code', changes: 'changes asked for', pass: 'tests pass', fail: 'tests fail', running: 'tests running', untested: 'no tests',
+}
+
 /** What stands in the way first, so a PR never looks ready when it is not. */
 export const prState = (pr: Pick<Node, 'isDraft' | 'mergeable' | 'reviewDecision' | 'commits'>): PrState => {
   if (pr.isDraft) return 'draft'

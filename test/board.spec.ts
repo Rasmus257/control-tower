@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { readBoard, tooOld } from '../src/board.ts'
+import { readBoard, tooOld, withRow } from '../src/board.ts'
 
 const ALL = { name: '', dir: '', repo: '' }
 const what = (lines: string) => readBoard(`## Working\n${lines}`, ALL).board.working.map(row => row.what)
@@ -59,4 +59,42 @@ test('a picture that only has the name of a job somewhere in it is not from that
 test('a picture of no known job stays, and so does everything when the board is cut off', () => {
   assert.deepEqual(gone(['holiday.png', 'mod-iconic.png']), [])
   for (const text of ['', '# Board\n## Needs you\n', board.replace('## Dates', '')]) assert.deepEqual(gone(['mod-icon-1.png'], text), [])
+})
+
+const plain = '# Board\n\nMine to keep.\n\n## Needs you\n\n## Working\n\n- 404 page | web | astra | web-404\n  the old one had a joke\n- Nuke | mod | claude | mod-nuke\n\n## Dates\n\n## Done\n\n- Icon | mod | claude | mod-icon | 2026-12-10\n'
+const on = { today: '2026-12-29' }
+
+test('a row moves with its notes, and nothing else on the board changes', () => {
+  const moved = withRow(plain, 'needs', 'web-404', { ...on, note: 'look at it on a phone', link: 'https://github.com/a/b/pull/4' })!
+  assert.equal(moved, '# Board\n\nMine to keep.\n\n## Needs you\n\n- 404 page | web | astra | web-404 | https://github.com/a/b/pull/4\n  the old one had a joke\n  look at it on a phone\n\n## Working\n\n- Nuke | mod | claude | mod-nuke\n\n## Dates\n\n## Done\n\n- Icon | mod | claude | mod-icon | 2026-12-10\n')
+  assert.equal(withRow(plain.replaceAll('\n', '\r\n'), 'needs', 'web-404', on)!.replaceAll('\r\n', '\n'), withRow(plain, 'needs', 'web-404', on))
+})
+
+test('a new wording takes the place of the old row, and a new job gets one of its own', () => {
+  const said = withRow(plain, 'working', 'Funny 404 page | web | astra | web-404', on)!
+  assert.deepEqual([said.match(/web-404/g)!.length, said.includes('- Funny 404 page'), said.includes('had a joke')], [1, true, true])
+  assert.match(withRow(plain, 'working', 'Search | web | claude | web-search', on)!, /## Working\n\n- Search \| web \| claude \| web-search\n- 404 page/)
+  assert.match(withRow(plain, 'dates', 'Demo | web | 2027-01-08', on)!, /## Dates\n\n- Demo \| web \| 2027-01-08\n/)
+  assert.equal(withRow(plain, 'needs', 'web-nothing', on), null)
+  assert.match(withRow('# Board\n', 'needs', 'x | web | web-x', on)!, /## Needs you\n\n- x \| web \| web-x/)
+})
+
+test('done gets the day it was done, cancelled says so, and each project keeps its last ten', () => {
+  const late = withRow(plain, 'dates', 'Nuke | mod | mod-nuke | 2026-12-20', on)!
+  const again = withRow(withRow(late, 'cancelled', 'mod-nuke', on)!, 'working', 'mod-nuke', on)!
+  assert.match(again, /## Working\n\n- Nuke \| mod \| mod-nuke\n/)
+  assert.match(withRow(late, 'done', 'mod-nuke', on)!, /## Done\n\n- Nuke \| mod \| mod-nuke \| 2026-12-29\n/)
+  const dropped = withRow(plain, 'cancelled', 'mod-nuke', on)!
+  assert.match(dropped, /- Nuke \| mod \| claude \| mod-nuke \| 2026-12-29 \| cancelled\n/)
+  assert.doesNotMatch(withRow(dropped, 'done', 'mod-nuke', on)!, /cancelled/)
+  let long = plain
+  for (let n = 1; n <= 12; n++) long = withRow(long, 'done', `Job ${n} | web | web-${n}`, on)!
+  const { done } = readBoard(long, ALL).board
+  assert.deepEqual([done.filter(row => row.project === 'web').map(row => row.job), done.at(-1)!.job], [[12, 11, 10, 9, 8, 7, 6, 5, 4, 3].map(n => `web-${n}`), 'mod-icon'])
+})
+
+test('moving a row around leaves no gaps behind', () => {
+  let board = plain
+  for (let i = 0; i < 5; i++) for (const place of ['needs', 'done', 'working'] as const) board = withRow(board, place, 'web-404', on)!
+  assert.doesNotMatch(board, /\n\n\n/)
 })

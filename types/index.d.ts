@@ -38,6 +38,6 @@ export type Tokens = { today: number; sessions: Sessions }
 
 declare module 'claude-code' {
   interface PluginState {
-    'control-tower': { seen: Shaped<Seen>; view: Shaped<'new' | 'open' | 'closed'>; plans: Shaped<Plan[]>; tokens: Shaped<Tokens>; long: Shaped<string[]> }
+    'control-tower': { seen: Shaped<Seen>; view: Shaped<'new' | 'open' | 'closed'>; plans: Shaped<Plan[]>; tokens: Shaped<Tokens>; long: Shaped<string[]>; isTower: Shaped<boolean> }
   }
 }

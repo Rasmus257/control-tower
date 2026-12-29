@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Overview, Row } from '../types'
-import { ago, big, day, linkName, plain, planRows, sections } from './content'
+import { ago, big, briefly, day, linkName, plain, planRows, sections } from './content'
 
 const now = new Date('2026-12-28T12:00').getTime()
 const row = { project: 'mod', builder: '', date: '', link: '', job: '', isCancelled: false }
@@ -165,4 +165,19 @@ test('a worker that is open without a job is idle, not done and not gone', () =>
   expect(names({ ...base, jobs: [idle], board: { ...base.board, needs: [crash] } })).toEqual(['Needs you: Fix the crash (Astra is done)'])
   expect(names({ ...base, jobs: [{ ...idle, state: 'blocked' }] })).toEqual(['Needs you: mod-spare (Astra · Waits for your answer)'])
   expect(names({ ...base, jobs: [{ ...idle, isOpen: false }] })).toEqual([])
+})
+
+test('what goes along with a message is short, and says what the panel knows', () => {
+  const job = (name: string, state: string, more = {}) => ({ kind: 'worker' as const, name, state, waitingFor: '', project: 'web', started: 0, session: name, isOpen: true, worktree: '', now: 'Runs the tests', builder: 'astra', ...more })
+  const row = (what: string, job: string, link = '') => ({ what, project: 'web', builder: 'astra', date: '', link, job, isCancelled: false })
+  const link = 'https://github.com/me/web/pull/4'
+  const text = briefly({
+    scope: '', repo: '', merged: 0, prs: [{ project: 'web', title: 'x', url: link, state: 'pass', updated: '' }, { project: 'web', title: 'other', url: `${link}2`, state: 'fail', updated: '' }],
+    jobs: [job('web-404', 'working'), job('web-page', 'done', { isOpen: false }), job('web-idle', 'done'), job('web-old', 'done', { isOpen: false }), { ...job('My chat', 'busy'), kind: 'chat' }, { ...job('Other chat', 'waiting'), kind: 'chat' }],
+    board: { needs: [row('New page', 'web-page', link)], working: [row('404 page', 'web-404'), row('Lost one', 'web-lost')], dates: [], done: [row('Finished', 'web-old')] },
+  }, [{ name: 'Claude', left: 64, resets: '2027-01-01T12:00', others: [] }, { name: 'Codex', left: 91, resets: '2026-12-28T20:00', others: [] }, { name: 'Codex', left: 3, resets: '2026-12-28T11:00', others: [] }], now)
+  expect(text.split('\n')).toEqual([
+    `Needs you: New page | web | web-page done closed | ${link} tests pass`, 'Working: 404 page | web | web-404 working | now: Runs the tests', 'Working: Lost one | web | web-lost',
+    'Not on the board: web | web-idle done', "Waits for the user in the user's own chat: web | Other chat", 'Claude 64% left, 16% for each day until it resets', 'Codex 91% left, 91% for each day until it resets',
+  ])
 })

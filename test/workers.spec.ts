@@ -22,7 +22,7 @@ test('a brief arrives letter for letter, whatever is in it', async () => {
   assert.ok(promptOf(call!).endsWith(`THE JOB:\n${brief}`))
   assert.equal(call!.args.at(-2), '--')
   assert.equal(call!.cwd.toLowerCase(), pc.project.toLowerCase())
-  assert.deepEqual([flag(call!, '--name'), flag(call!, '--model'), flag(call!, '--effort'), flag(call!, '--disallowedTools')], ['my-job', 'opus', 'high', 'AskUserQuestion,EnterWorktree'])
+  assert.deepEqual([flag(call!, '--name'), flag(call!, '--model'), flag(call!, '--effort'), flag(call!, '--disallowedTools')], ['my-job', 'opus', 'high', 'AskUserQuestion,EnterWorktree,ScheduleWakeup,CronCreate,Workflow'])
 })
 
 test('a size picks the models, and models.json can name others', async () => {
@@ -158,6 +158,25 @@ test('with a size it goes on with stronger models, under the same name', async (
   assert.match(promptOf(pc.launches()[1]!), /call Astra with security too\.\n/)
 })
 
+test('starting a job puts it on the board, and more work brings its row back under Working', async () => {
+  const pc = computer(), board = () => readFileSync(join(pc.home, 'board.md'), 'utf8')
+  pc.answer({ launch: { err: 'no such model', code: 1 } })
+  assert.equal((await pc.tower(['start', pc.project, 'my-job', 'claude', 'easy', 'Blue | round button'], 'x')).code, 1)
+  assert.doesNotMatch(board(), /my-job/)
+  pc.answer({})
+  await pc.tower(['start', pc.project, 'my-job', 'claude', 'easy', 'Blue | round button'], 'x')
+  assert.match(board(), /## Working\n\n- Blue \/ round button \| my project \| claude \| my-job\n/)
+  assert.equal((await pc.tower(['row', 'needs', 'my-job', 'the user likes it dark'])).code, 0)
+  assert.match(board(), /## Needs you\n\n- Blue .* my-job\n {2}the user likes it dark\n/)
+  pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'done', pc.project)]) } })
+  await pc.tower(['resume', 'my-job'], 'darker')
+  assert.match(board(), /## Working\n\n- Blue .* my-job\n {2}the user likes it dark\n/)
+  await pc.tower(['start', pc.project, 'no-job-yet', 'claude'], 'x')
+  assert.doesNotMatch(board(), /no-job-yet/)
+  assert.match((await pc.tower(['row', 'done', 'no-job-yet'])).err, /has no row on the board yet/)
+  for (const wrong of [['row', 'finished', 'my-job'], ['row', 'done'], ['row', 'done', ' ']]) assert.match((await pc.tower(wrong)).err, /usage: +row/)
+})
+
 test('a worker that cannot go on is not closed first, and if it was, the message says so', async () => {
   const pc = computer(), gone = join(pc.root, 'gone')
   mkdirSync(gone)
@@ -263,7 +282,7 @@ test('a text that is passed on cannot end early and run as commands', async () =
 test('the manager chat may not run Astra without asking', () => {
   const [line] = readFileSync(new URL('../skills/tower/SKILL.md', import.meta.url), 'utf8').match(/^allowed-tools:.*$/m)!
   const commands = [...line!.matchAll(/tower\.mjs" (\S+?)(?: \*)?\)/g)].map(match => match[1])
-  assert.deepEqual(commands.sort(), ['logs', 'open', 'plans', 'resume', 'review', 'start', 'status', 'stop', 'tokens', 'trust', 'wait'])
+  assert.deepEqual(commands.sort(), ['logs', 'open', 'plans', 'resume', 'review', 'row', 'start', 'status', 'stop', 'tokens', 'trust', 'wait'])
 })
 
 test('Astra never builds where programs keep their settings, but does in a worktree', async () => {

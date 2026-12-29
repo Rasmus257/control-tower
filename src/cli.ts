@@ -2,18 +2,21 @@ import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import { astra } from './astra.ts'
+import { isPlace, withRow } from './board.ts'
+import { changeBoard } from './home.ts'
 import { asSize, isSize } from './models.ts'
 import { plans } from './plans.ts'
 import { Stop } from './programs.ts'
 import { status } from './status.ts'
 import { tokens } from './tokens.ts'
-import { askTrust, logs, openChat, resume, review, start, stop, waitFor } from './workers.ts'
+import { askTrust, logs, openChat, follow, resume, review, start, stop } from './workers.ts'
 
 const HELP = `Prompts come in on stdin. A size (easy, normal, hard, security, fable) picks the models, normal when left out.
-  start <project-dir> <job-name> claude|astra [size]   start a background worker, built by Claude or by Astra
+  start <project-dir> <job-name> claude|astra [size] [what]   start a background worker, and put what it does on the board
   resume <job-name> [size]                             give a worker that has stopped an answer, or more to do, and Astra also while it works
   review <job-name>                                    let Claude look for problems in what Astra built, read-only
-  wait <job-name>                                      return when that worker has a new report, or is stuck or gone
+  wait <job-name>                                      wait for its new report, let Claude review what Astra built, and print it all
+  row <place> <job-name or row> [note]                 put a row under needs, working, dates, done or cancelled on the board
   astra <dir> review|build [size] [image ...]          ask Astra one thing in <dir> and print its answer, for Claude's workers
   status [folder] [--json]                             workers, chats, open PRs and the board, for that folder's project
   plans [claude|codex]                                 how much is left of the Claude and the Codex plan
@@ -40,14 +43,20 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
   }
   switch (command) {
     case 'start':
-      usage(args.length === 3 || args.length === 4)
-      return start(folder(args[0]), args[1]!, args[2], asSize(args[3] ?? 'normal'), await readPrompt())
+      usage(args.length >= 3 && args.length <= 5)
+      return start(folder(args[0]), args[1]!, args[2], asSize(args[3] ?? 'normal'), await readPrompt(), args[4])
     case 'resume':
       usage(args.length === 1 || args.length === 2)
       return resume(args[0]!, args[1] === undefined ? undefined : asSize(args[1]), await readPrompt())
     case 'wait':
       usage(args.length === 1)
-      return waitFor(args[0]!)
+      return follow(args[0]!)
+    case 'row': {
+      const [place = '', row = '', note] = args
+      usage(isPlace(place) && row.trim() !== '' && args.length <= 3)
+      if (isPlace(place) && !changeBoard(text => withRow(text, place, row, { note }))) throw new Stop(`${row} has no row on the board yet, so write a whole one: what | project | builder | job name`)
+      return
+    }
     case 'review':
       usage(args.length === 1)
       return review(args[0]!)

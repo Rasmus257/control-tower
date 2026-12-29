@@ -1,43 +1,74 @@
 // On its own: it runs inside this process to look faster than every 15 seconds, so it needs the environment for itself.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { computer, worker } from './helpers.ts'
+import { computer, prs, worker } from './helpers.ts'
+
+const pc = computer(), service = { trusted: [pc.project] }
+Object.assign(process.env, pc.env)
+const { follow } = await import('../src/workers.ts')
 
 test('waiting ends when the worker stops, and gives up when nobody can say how it is doing', async () => {
-  const pc = computer()
-  Object.assign(process.env, pc.env)
-  const { waitFor } = await import('../src/workers.ts')
   pc.report('my-job.md')
   pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'working', pc.project)]) } })
-  const waiting = waitFor('my-job', 5)
+  const waiting = follow('my-job', 5)
   setTimeout(() => pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'blocked', pc.project, { waitingFor: 'permission prompt' })]) } }), 400)
-  assert.match(await waiting, /^my-job: blocked permission prompt\nreport, written 0 min ago: .*reports\/my-job\.md$/)
-  assert.equal(await waitFor('nobody', 5), 'nobody: not found\nno report')
+  assert.match(await waiting, /^my-job: blocked permission prompt\nIts report, written 0 min ago:\nStatus: done$/)
+  assert.equal(await follow('nobody', 5), 'nobody: not found\nno report')
   pc.answer({ agents: { err: 'not logged in', code: 1 } })
-  await assert.rejects(waitFor('my-job', 5), /cannot see how my-job is doing: not logged in/)
+  await assert.rejects(follow('my-job', 5), /cannot see how my-job is doing: not logged in/)
 
   // It has something to show, and goes on with something slow. The old report from before does not count.
   pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'working', pc.project)]) } })
   let isOver = false
-  const early = waitFor('my-job', 5).finally(() => { isOver = true })
+  const early = follow('my-job', 5).finally(() => { isOver = true })
   await new Promise(done => setTimeout(done, 600))
   assert.equal(isOver, false, 'nothing new was written yet')
   pc.report('my-job.md', 'Status: ready to look at')
-  assert.match(await early, /^my-job: still working, but it wrote a report\nreport, written 0 min ago: /)
+  assert.match(await early, /^my-job: still working, but it wrote a report\. Wait for it again\nIts report, written 0 min ago:\nStatus: ready/)
 
   // One of Astra's, that runs into its limit and later is cut off together with its service.
   execFileSync('git', ['init', '-q', pc.project])
-  const service = { trusted: [pc.project] }
   pc.answer({ service })
   assert.equal((await pc.tower(['start', pc.project, 'gpt-job', 'astra'], 'x')).code, 0)
-  const limited = waitFor('gpt-job', 5)
+  const limited = follow('gpt-job', 5)
   setTimeout(() => pc.answer({ service: { ...service, turn: { status: 'failed', error: { message: 'usage limit reached' } } } }), 400)
   assert.equal(await limited, 'gpt-job: failed usage limit reached\nno report')
   pc.answer({ service })
   process.kill(JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/codex.json'), 'utf8')).pid)
-  assert.equal(await waitFor('gpt-job', 5), 'gpt-job: stopped\nno report')
+  assert.equal(await follow('gpt-job', 5), 'gpt-job: stopped\nno report')
+})
+
+test('what needs no thinking is done before Tower hears of it: the review, back to Astra once, and the board', async () => {
+  const url = 'https://github.com/me/web/pull/4', row = () => readFileSync(join(pc.home, 'board.md'), 'utf8').match(/## (.+)\n\n- New page.*/)
+  execFileSync('git', ['-C', pc.project, 'remote', 'add', 'origin', 'https://github.com/me/web.git'])
+  const pr = { title: 'New page', url, isDraft: false, updatedAt: '2026-12-29', mergeable: 'MERGEABLE', reviewDecision: null, repository: { name: 'web' }, commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] } }
+  const isDone = (found: string) => pc.answer({ service: { ...service, turn: { status: 'completed' } }, gh: { out: prs([{ ...pr, url: `${url}2`, title: 'Another' }, pr]) }, '-p': { out: found } })
+  pc.answer({ service })
+  assert.equal((await pc.tower(['start', pc.project, 'new-page', 'astra', 'normal', 'New page'], 'Make a page')).code, 0)
+  assert.deepEqual([row()![1], row()![0].split('- ')[1]], ['Working', 'New page | my project | astra | new-page'])
+  writeFileSync(join(pc.project, 'page.js'), '')
+  isDone('page.js:1, it is empty')
+  pc.report('new-page.md', 'Status: done, first try')
+  const reviewed = follow('new-page', 5), sent = () => pc.calls().filter(call => call.args[0] === 'turn/start').map(call => call.params!.input[0].text as string).filter(text => /Claude reviewed your change[^]*page\.js:1, it is empty/.test(text))
+  while (sent().length === 0) await new Promise(done => setTimeout(done, 50))
+  while (pc.has('new-page.md') || row()![1] !== 'Working') await new Promise(done => setTimeout(done, 20))
+  isDone('still something')
+  pc.report('new-page.md', `Status: done\nWhere: ${url}.`)
+  const answer = await reviewed
+  assert.match(answer, /^new-page: done\nClaude's review: page\.js:1, it is empty\nThat went back to Astra[^\n]+\nPR: https:\/\/github\.com\/me\/web\/pull\/4, tests pass, New page\nOn the board it is under Needs you now\.\nIts report, written 0 min ago:\nStatus: done\n/)
+  assert.deepEqual([row()![1], row()![0].split('- ')[1], sent().length], ['Needs you', `New page | my project | astra | new-page | ${url}`, 1])
+
+  // A question is not a finished job, and nothing to review is no problem.
+  const reviews = () => pc.calls().filter(call => call.args[0] === '-p').length, before = reviews()
+  pc.report('new-page.md', '**Status:** needs a decision')
+  assert.doesNotMatch(await follow('new-page', 5), /review/)
+  assert.equal(reviews(), before)
+  pc.report('new-page.md')
+  isDone('No problems found.')
+  assert.match(await follow('new-page', 5), /Claude's review: No problems found\.\nOn the board/)
+  assert.equal(sent().length, 1)
 })
