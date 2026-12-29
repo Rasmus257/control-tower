@@ -1,12 +1,16 @@
-# Control Tower
+<img src="docs/hero.png" width="100%" alt="Control Tower: one Claude Code chat that runs all the others. Five jobs as strips on a board, built by Claude or GPT, and the one that needs you sticks out.">
 
-**One Claude Code chat that runs all the others.** Say what you want, and it hands each job to its own worker, built by Claude or by GPT.
-
-<img src="docs/panel.png" align="right" width="340" alt="The panel: what is left of both plans, what needs you, running jobs, open PRs, dates and finished work">
+**Say what you want, and it hands each job to its own worker, built by Claude or by GPT.**
 
 Eight sessions open. You switch to one and lose track of the rest. Which one had the login fix? Did it open a PR? Is one still waiting for an answer? So you go through them and ask again.
 
-### Tower keeps track, so you do not have to
+<img src="docs/before-after.png" width="100%" alt="Asking eight chats where they are: 186k tokens read again in each, 1.5 million in all. Looking at the panel: 0 tokens, and it updates itself every 30 seconds.">
+
+<sub>Measured on two weeks of real Claude Code chats, 77 of them. Every new question makes a chat read itself again, and the middle one was 186k tokens long. While a chat is fresh, most of that comes from the cache, which is cheaper.</sub>
+
+## Tower keeps track, so you do not have to
+
+<img src="docs/panel.png" align="right" width="340" alt="The panel: what is left of both plans, what needs you, running jobs, open PRs, dates and finished work">
 
 **See each session clearly**<br>
 What it is doing, its PR and worktree, and if it needs you, live beside the chat.
@@ -42,6 +46,8 @@ Workers are told never to merge or message anyone. Want it looser, or stricter? 
 - **About 3,500 tokens** to start Tower in a chat, once.
 
 ## How it works
+
+<img src="docs/how-it-works.png" width="100%" alt="You ask for three things at once. Each one gets its own worker at the same time: one AI builds, the other reviews, and a PR comes out. Then Tower asks if it can be merged.">
 
 1. **Type** `/tower`. That chat is now your manager, and shows what is going on.
 2. **Say what you want done**, like "remake the 404 page, and fix the login crash".
