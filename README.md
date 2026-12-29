@@ -103,7 +103,7 @@ In Claude Code, in a terminal:
 /plugin install control-tower --marketplace Rasmus257/control-tower
 ```
 
-Then type `/tower`.
+Then type `/tower`. If it does not show up, type `/reload-plugins` first.
 
 > [!TIP]
 > Workers use your own permission mode, and run best in auto. In the default mode they stop at every command that needs an OK.
