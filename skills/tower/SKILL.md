@@ -59,7 +59,7 @@ One yes covers one message. "Answer Sam" is not a yes, it asks for the text. If 
 
 ## "What's up?"
 
-The overview at the end of these instructions is fresh when this chat starts. Later, run `tower status "<folder this chat was opened in>"` again. This chat is in the list too, skip it. That is all you need, so it takes seconds. Look closer at a single PR or chat only when asked.
+The overview at the end of these instructions is fresh when this chat starts. Later, run `tower status "<folder this chat was opened in>"` again. This chat is in the list too, skip it. `now:` is what a worker did last, say it in everyday words. That is all you need, so it takes seconds. Look closer at a single PR or chat only when asked.
 
 Fix the board where it is wrong, then answer with at most five lines in total: first what needs the user, then what workers are doing, then dates within two weeks. The user's own busy chats are left out unless they ask. For example:
 
@@ -92,7 +92,9 @@ More than that: the most important ones, then one line like "9 older PRs are als
 
    Job name: project first, short, unique, lowercase with dashes, like `webshop-login-fix`.
 5. Write it on the board under Working straight away, with its job name.
-6. Run `tower wait <job-name>` with `run_in_background: true`. It ends when the worker is finished or stuck, and that wakes you up. Tell the user in one line that the job started, and stop. Do the same after every message you send a worker. Do not use idle notices: workers also go idle while they wait for Astra.
+6. Run `tower wait <job-name>` with `run_in_background: true`. It ends when the worker wrote a report or is stuck, and that wakes you up. Tell the user in one line that the job started, and stop. Do the same after every message you send a worker. Do not use idle notices: workers also go idle while they wait for Astra.
+
+**A worker without a job.** When the user asks for one and does not say what for, do not make up a job. Start it with a brief that says: no job yet, read the project's rules, write no report, stop. It is not on the board, the panel shows it as idle. Say in one line that it is ready and ask what it should do. The next job that fits goes to it with SendMessage: a worker that is already open and idle comes before a new one, when it is the right builder and size.
 
 If start says "Workspace not trusted", the user has to approve that folder once: open it in VS Code or a terminal, start a Claude chat there and accept. Never edit the trust setting yourself.
 
@@ -102,10 +104,12 @@ Slow is not stuck. A real job often takes 10 to 60 minutes, so do not stop or re
 
 ## When a worker finishes or gets stuck
 
-1. Read its report and look at its screenshots yourself. Check the claim against the real thing: the diff, the PR, the files. No report means it is not done: ask the worker for one.
+1. Read its report and look at its screenshots yourself. Check the claim against the real thing: the diff, the PR, the files. No report means it is not done: ask the worker for one, unless it had no job yet.
 2. If it falls short of the brief, send it back before you bother the user, one size up if the job was harder than it looked. After two failed rounds, tell the user what is really wrong.
-3. Move it to Needs you, or to the top of Done with the date. Keep the last ten under Done, the panel shows the three newest from the last week. A finished job's pictures and videos in `HOME/reports` are deleted seven days after its report, unless it is still on the board outside Done. So as long as someone needs them, keep a row with that job name.
+3. Move it to Needs you, or to the top of Done with the date. Keep the last ten under Done, the panel shows the three newest from the last week. A job that was dropped, like when the user closes its PR without merging, goes there too, with the word `cancelled` as one more part of its row: `| cancelled`. The panel then does not show it as done. A finished job's pictures and videos in `HOME/reports` are deleted seven days after its report, unless it is still on the board outside Done. So as long as someone needs them, keep a row with that job name.
 4. Tell the user in two to four short lines: what is done, what was not tested, links to the PR and the screenshots, and the one thing you need from them.
+
+**It wrote a report and is still working** (Status: ready to look at). The user can look now, only something slow is left. Do the steps above right away, say in a few words what is still running, and wait again like in step 6 above. When the last report comes, say only what is new.
 
 **A worker has a question** (Status: needs a decision). The user answers it here and never has to open the worker. Ask with AskUserQuestion: what the worker wants to do and why in everyday words, the choices, the recommended one first. Then pass the answer on, and wait again like in step 6 above:
 

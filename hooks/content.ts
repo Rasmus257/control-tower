@@ -4,7 +4,7 @@ import { AMBER, BLUE, calendar, GRAY, ICON, logo, ORANGE, RED, ring, spinner } f
 
 const LOW = 20
 
-export type Item = { icon: string; alt: string; title: string; sub: string; where?: string; right?: string; link?: string; chat?: string }
+export type Item = { icon: string; alt: string; title: string; sub: string; now?: string; where?: string; right?: string; link?: string; chat?: string }
 export type Section = { name: string; items: Item[]; max: number; count: string }
 
 /** "fix(billing): pay credits" reads better as "Pay credits". */
@@ -76,6 +76,8 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
   const dates = board.dates.map(row => ({ row, ...day(row.date, now) })).sort((a, b) => a.days - b.days)
   /** The model when it is known. An Astra job has a Claude chat too, the one that checks it, but that is not who builds. */
   const maker = (builder: string, job?: Job) => (who(builder) === 'Claude' && job && sessions[job.session]?.model) || who(builder)
+  /** Astra has no chat of its own. The Chat button opens the one of the Claude that briefs and checks it, so that one is named too. */
+  const checker = (builder: string, job?: Job) => (who(builder) === 'Astra' && job && sessions[job.session]?.model ? `${sessions[job.session]!.model} checks` : '')
   const needsYou = { icon: ICON.bell, alt: 'Needs you' }
 
   const dueItem = ({ row, words }: (typeof dates)[number]): Item => ({ ...needsYou, title: row.what, sub: sub(row.project, words), link: row.link })
@@ -85,17 +87,19 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
   }
   const needItem = (row: Row): Item => {
     const job = waits.find(job => job.name === row.job), worker = job ?? workers.find(job => job.name === row.job), from = maker(row.builder || (worker?.builder ?? ''), worker)
-    return { ...needsYou, title: row.what, ...about(row.project, worker, ...job ? [from, waitWords(job)] : [row.builder && `${from} is done`]), link: row.link, chat: job?.session }
+    const runs = !job && worker?.state === 'working'
+    return { ...needsYou, title: row.what, ...about(row.project, worker, ...job ? [from, waitWords(job)] : [row.builder && `${from} is ${runs ? 'still working' : 'done'}`]), now: runs ? worker.now : '', link: row.link, chat: (runs ? worker : job)?.session }
   }
   const workItem = (row: Row): Item => {
     const job = workers.find(job => job.name === row.job), runs = job?.state === 'working'
     const used = job && who(row.builder) === 'Claude' ? sessions[job.session] : undefined
     return {
-      icon: builderLogo(row.builder, runs), alt: runs ? 'Working' : 'Stopped', title: row.what, link: row.link, chat: job?.session,
-      ...about(row.project, job, maker(row.builder, job), runs ? ago(now - job.started) : 'Tower is checking it', used ? `${big(used.tokens)} tokens` : ''),
+      icon: builderLogo(row.builder, runs), alt: runs ? 'Working' : 'Stopped', title: row.what, link: row.link, chat: job?.session, now: runs ? job.now : '',
+      ...about(row.project, job, maker(row.builder, job), checker(row.builder, job), runs ? ago(now - job.started) : 'Tower is checking it', used ? `${big(used.tokens)} tokens` : ''),
     }
   }
-  const looseItem = (job: Job): Item => ({ icon: builderLogo(job.builder, true), alt: 'Working', title: job.name, ...about(job.project, job, job.kind === 'worker' ? who(job.builder) : '', ago(now - job.started)), chat: job.session })
+  const looseItem = (job: Job): Item => ({ icon: builderLogo(job.builder, true), alt: 'Working', title: job.name, ...about(job.project, job, ...job.kind === 'worker' ? [maker(job.builder, job), checker(job.builder, job)] : [], ago(now - job.started)), now: job.now, chat: job.session })
+  const idleItem = (job: Job): Item => ({ icon: builderLogo(job.builder, false), alt: 'Idle', title: job.name, ...about(job.project, job, maker(job.builder, job), 'Ready for a job'), chat: job.session })
 
   const live = workers.filter(job => job.state === 'working' && !job.waitingFor)
   const needs = [
@@ -107,18 +111,22 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
     ...board.working.filter(row => !waits.some(job => job.name === row.job)).map(workItem),
     ...live.filter(job => !onBoard.has(job.name)).map(looseItem),
   ]
+  const idle = workers.filter(job => job.isOpen && job.state === 'done' && !job.waitingFor && !onBoard.has(job.name)).map(idleItem)
   const open = prs.filter(pr => !links.has(pr.url)).sort((a, b) => PR[a.state].rank - PR[b.state].rank)
     .map(pr => ({ icon: PR[pr.state].icon, alt: PR[pr.state].words, title: plain(pr.title), sub: sub(pr.project, PR[pr.state].words), link: pr.url }))
   const coming = dates.filter(({ days }) => days > 0 && days <= 14)
     .map(({ row, days, words }) => ({ icon: calendar(days === 1 ? AMBER : BLUE), alt: 'Date', title: row.what, sub: sub(row.project), right: words, link: row.link }))
-  const done = board.done.filter(row => !row.date || day(row.date, now).days >= -7).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3)
-    .map(row => ({ icon: ICON.check, alt: 'Done', title: row.what, sub: sub(row.project), right: row.builder && who(row.builder), link: row.link }))
+  const closed = (name: 'Done' | 'Cancelled', icon: string) => board.done
+    .filter(row => !!row.isCancelled === (name === 'Cancelled') && (!row.date || day(row.date, now).days >= -7)).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3)
+    .map(row => ({ icon, alt: name, title: row.what, sub: sub(row.project), right: row.builder && who(row.builder), link: row.link }))
 
   return [
     { name: 'Needs you', items: needs, max: 6, count: String(needs.length) },
     { name: 'Working', items: working, max: 6, count: live.length > 0 ? `${live.length} live` : '' },
+    { name: 'Idle', items: idle, max: 3, count: '' },
     { name: 'Open PRs', items: open, max: 4, count: String(open.length) },
     { name: 'Coming up', items: coming, max: 3, count: '' },
-    { name: 'Done', items: done, max: 3, count: '' },
+    { name: 'Done', items: closed('Done', ICON.check), max: 3, count: '' },
+    { name: 'Cancelled', items: closed('Cancelled', ICON.stopped), max: 3, count: '' },
   ].filter(section => section.items.length > 0)
 }

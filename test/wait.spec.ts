@@ -12,8 +12,17 @@ test('waiting ends when the worker stops, and gives up when nobody can say how i
   pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'working', pc.project)]) } })
   const waiting = waitFor('my-job', 5)
   setTimeout(() => pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'blocked', pc.project, { waitingFor: 'permission prompt' })]) } }), 400)
-  assert.match(await waiting, /^my-job: blocked permission prompt\nreport: .*reports\/my-job\.md$/)
+  assert.match(await waiting, /^my-job: blocked permission prompt\nreport, written 0 min ago: .*reports\/my-job\.md$/)
   assert.equal(await waitFor('nobody', 5), 'nobody: not found\nno report')
   pc.answer({ agents: { err: 'not logged in', code: 1 } })
   await assert.rejects(waitFor('my-job', 5), /cannot see how my-job is doing: not logged in/)
+
+  // It has something to show, and goes on with something slow. The old report from before does not count.
+  pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'working', pc.project)]) } })
+  let isOver = false
+  const early = waitFor('my-job', 5).finally(() => { isOver = true })
+  await new Promise(done => setTimeout(done, 600))
+  assert.equal(isOver, false, 'nothing new was written yet')
+  pc.report('my-job.md', 'Status: ready to look at')
+  assert.match(await early, /^my-job: still working, but it wrote a report\nreport, written 0 min ago: /)
 })

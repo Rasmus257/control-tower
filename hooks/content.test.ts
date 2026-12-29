@@ -4,10 +4,10 @@ import type { Overview, Row } from '../types'
 import { ago, big, day, linkName, plain, planRows, sections } from './content'
 
 const now = new Date('2026-12-28T12:00').getTime()
-const row = { project: 'mod', builder: '', date: '', link: '', job: '' }
-const job = { kind: 'worker' as const, waitingFor: '', project: 'mod', started: now - 12 * 60_000, session: '', worktree: '', builder: '', isOpen: true }
+const row = { project: 'mod', builder: '', date: '', link: '', job: '', isCancelled: false }
+const job = { kind: 'worker' as const, waitingFor: '', project: 'mod', started: now - 12 * 60_000, session: '', worktree: '', now: '', builder: '', isOpen: true }
 const base: Overview = { scope: 'mod', repo: '', merged: 0, jobs: [], prs: [], board: { needs: [], working: [], dates: [], done: [] } }
-const names = (data: Overview) => sections(data, now).map(part => `${part.name}: ${part.items.map(item => `${item.title} (${[item.sub, item.where, item.right].filter(Boolean).join(' | ')})`).join(', ')}`)
+const names = (data: Overview) => sections(data, now).map(part => `${part.name}: ${part.items.map(item => `${item.title} (${[item.sub, item.now, item.where, item.right].filter(Boolean).join(' | ')})`).join(', ')}`)
 
 test('words are plain', () => {
   expect(plain('fix(billing)!: pay credits')).toBe('Pay credits')
@@ -107,7 +107,7 @@ test('a job says which model works on it and what it has used, and opens its cha
   const jobs = [{ ...job, name: 'mod-a', state: 'working', session: 'aaa' }, { ...job, name: 'mod-b', state: 'working', session: 'bbb' }]
   const [part] = sections({ ...base, jobs, board: { ...base.board, working } }, now, { aaa: { model: 'Mythos', tokens: 1_610_288 }, bbb: { model: 'Opus', tokens: 5000 } })
   // The tokens of an Astra job are not Astra's but those of the Claude chat that checks it, so they are left out.
-  expect(part!.items.map(item => item.sub)).toEqual(['Mythos · 12 min · 1.6M tokens', 'Astra · 12 min'])
+  expect(part!.items.map(item => item.sub)).toEqual(['Mythos · 12 min · 1.6M tokens', 'Astra · Opus checks · 12 min'])
   expect(part!.items.map(item => [item.link, item.chat])).toEqual([['', 'aaa'], ['https://github.com/a/mod/pull/2', 'bbb']])
 })
 
@@ -134,10 +134,36 @@ test('Done shows the three newest from the last week, so it never piles up', () 
   expect(titles(done.slice(0, 1))).toEqual([])
 })
 
+test('a cancelled job is never shown as done', () => {
+  const done = [{ ...row, what: '404 page', date: '2026-12-28', isCancelled: true }, { ...row, what: 'Dark mode', date: '2026-12-27' }, { ...row, what: 'Old idea', date: '2026-12-20', isCancelled: true }]
+  expect(names({ ...base, board: { ...base.board, done } })).toEqual(['Done: Dark mode ()', 'Cancelled: 404 page ()'])
+  expect(sections({ ...base, board: { ...base.board, done } }, now).map(part => part.items[0]!.alt)).toEqual(['Done', 'Cancelled'])
+})
+
 test('a job says which worktree it is in, after its project when there are several', () => {
   const data = { ...base, jobs: [{ ...job, name: 'mod-crash', state: 'working', worktree: 'fix-crash' }], board: { ...base.board, working: [{ ...row, what: 'Fix the crash', builder: 'claude', job: 'mod-crash' }] } }
   expect(names(data)).toEqual(['Working: Fix the crash (Claude · 12 min | fix-crash)'])
   expect(names({ ...data, scope: '' })).toEqual(['Working: Fix the crash (Claude · 12 min | mod / fix-crash)'])
   const needs = [{ ...row, what: 'Look at the fix', builder: 'claude', job: 'mod-crash' }]
   expect(names({ ...data, jobs: [{ ...data.jobs[0]!, state: 'done' }], board: { ...base.board, needs } })).toEqual(['Needs you: Look at the fix (Claude is done | fix-crash)'])
+})
+
+test('a running job says what it is doing, also when you can look at it already', () => {
+  const running = { ...job, name: 'mod-crash', state: 'working', now: 'Wait for the PR checks', worktree: 'fix-crash' }, crash = { ...row, what: 'Fix the crash', builder: 'claude', job: 'mod-crash' }
+  expect(names({ ...base, jobs: [running], board: { ...base.board, working: [crash] } })).toEqual(['Working: Fix the crash (Claude · 12 min | Wait for the PR checks | fix-crash)'])
+  expect(names({ ...base, jobs: [{ ...running, name: 'new-job' }] })).toEqual(['Working: new-job (Claude · 12 min | Wait for the PR checks | fix-crash)'])
+  expect(names({ ...base, jobs: [running], board: { ...base.board, needs: [crash] } })).toEqual(['Needs you: Fix the crash (Claude is still working | Wait for the PR checks | fix-crash)'])
+  expect(names({ ...base, jobs: [{ ...running, state: 'done' }], board: { ...base.board, working: [crash] } })).toEqual(['Working: Fix the crash (Claude · Tower is checking it | fix-crash)'])
+})
+
+test('a worker that is open without a job is idle, not done and not gone', () => {
+  const idle = { ...job, name: 'mod-spare', state: 'done', builder: 'astra' }, crash = { ...row, what: 'Fix the crash', builder: 'astra', job: 'mod-spare' }
+  expect(names({ ...base, jobs: [idle] })).toEqual(['Idle: mod-spare (Astra · Ready for a job)'])
+  expect(names({ ...base, scope: '', jobs: [{ ...idle, worktree: 'spare' }] })).toEqual(['Idle: mod-spare (Astra · Ready for a job | mod / spare)'])
+  expect(sections({ ...base, jobs: [{ ...idle, session: 'abc' }] }, now)[0]!.items[0]!.chat).toBe('abc')
+  // Its last job is still on the board, it waits for an answer, or it was closed.
+  expect(names({ ...base, jobs: [idle], board: { ...base.board, working: [crash] } })).toEqual(['Working: Fix the crash (Astra · Tower is checking it)'])
+  expect(names({ ...base, jobs: [idle], board: { ...base.board, needs: [crash] } })).toEqual(['Needs you: Fix the crash (Astra is done)'])
+  expect(names({ ...base, jobs: [{ ...idle, state: 'blocked' }] })).toEqual(['Needs you: mod-spare (Astra · Waits for your answer)'])
+  expect(names({ ...base, jobs: [{ ...idle, isOpen: false }] })).toEqual([])
 })

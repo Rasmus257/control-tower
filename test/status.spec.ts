@@ -154,20 +154,26 @@ test('a PR never looks ready when it is not', () => {
   assert.equal(prState({ ...pr, commits: { nodes: [] } }), 'untested')
 })
 
-test('a worker is shown with the worktree it works in, and never with one it only looked at', async () => {
+test('a worker is shown with what it does and the worktree it works in, never with one that others work in', async () => {
   const pc = computer(), web = join(pc.root, 'web'), trees = ['fix', 'fix-2', 'old'].map(name => join(pc.root, 'trees', name)), [fix, fix2] = trees as [string, string]
   repo(web, 'https://github.com/me/web')
   git(web, '-c', 'user.name=a', '-c', 'user.email=a@b.c', 'commit', '--allow-empty', '-m', 'x')
   for (const tree of trees) git(web, 'worktree', 'add', tree)
   const slashes = (path: string) => path.replaceAll('\\', '/'), logs = join(pc.root, '.claude/projects/some-project')
   mkdirSync(logs, { recursive: true })
-  const list = trees.map(slashes).join('\n'), log = (name: string, ...texts: string[]) => writeFileSync(join(logs, `session-of-${name}.jsonl`), texts.map(text => `${JSON.stringify({ cwd: web, text })}\n`).join(''))
+  const list = trees.map(slashes).join('\n'), log = (name: string, ...lines: object[]) => writeFileSync(join(logs, `session-of-${name}.jsonl`), lines.map(line => `${JSON.stringify(line)}\n`).join(''))
+  const got = (content: string) => ({ type: 'user', message: { content: [{ type: 'tool_result', content }] } })
+  const ran = (command: string, description = 'Run the tests') => ({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command, description } }] } })
   // A program, a shell and Git Bash each write a path in their own way.
   const ways = [fix2, slashes(fix2), slashes(fix2).replace(/^(\w):/, (_, drive: string) => `/${drive.toLowerCase()}`)]
-  log('busy', list, ...ways, ...ways, `${fix}/a.ts`)
-  log('looking', list, list)
+  log('busy', got(list), ...ways.map(way => ran(way)), ran('cd ~/trees/fix-2'), ran('cd ~/trees/fix-2 && git push', 'Push the branch'), ran(`cat ${fix}/a.ts`),
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'It waits for its turn to push.\n\nMore.' }] } },
+    // Another worker holds the line, and is named again and again. One picture is bigger than half a megabyte.
+    ...Array.from({ length: 30 }, () => got(`still waiting for ${fix}`)), got('x'.repeat(700_000)))
+  log('looking', got(list), got(list), ran('git worktree list'))
   const names = ['busy', 'looking', 'new']
   pc.answer({ agents: { out: JSON.stringify(names.map(name => worker(name, 'working', web))) } })
   assert.deepEqual((await look(pc, web)).jobs.map(job => [job.name, job.worktree]), [['busy', 'fix-2'], ['looking', ''], ['new', '']])
-  assert.match((await pc.tower(['status', web])).out, /worker \| busy \| working \| closed \| web \| worktree fix-2\n/)
+  assert.deepEqual((await look(pc, web)).jobs.map(job => job.now), ['It waits for its turn to push.', 'Run the tests', ''])
+  assert.match((await pc.tower(['status', web])).out, /worker \| busy \| working \| closed \| web \| worktree fix-2 \| now: It waits for its turn to push\.\n/)
 })

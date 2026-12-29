@@ -5,11 +5,11 @@ import { existsSync, readdirSync, realpathSync, renameSync, rmSync, statSync, wr
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { stripVTControlCharacters } from 'node:util'
 
 import { isJobName, tooOld } from './board.ts'
 import { findWorker, keepBuilder } from './chats.ts'
 import { HOME, makeHome, readHome, REPORTS, slash } from './home.ts'
+import { endOfLog, stepsIn } from './logs.ts'
 import { modelsFor, type Size } from './models.ts'
 import { CMD, findClaude, findCodex, run, Stop } from './programs.ts'
 import { isInside } from './project.ts'
@@ -53,7 +53,8 @@ Nobody sees this chat, so never wait for an answer in it. If you need something 
 
 In a git repo, work in your own worktree and commit there, and open a PR if it is on GitHub. Make it with git worktree add, in the place this project keeps its worktrees, and use its full path in every command and file edit. Never merge. Never send a message to a person. Do only this job.${size === 'easy' || size === 'normal' ? GROWS(size) : ''}
 If the job has UI, look at it running and save screenshots as ${REPORTS}/${name}-<what>.png.
-Last step, always, also if you are stuck: write ${reportOf(name)} with these lines, short and in plain words: Status (done, stuck or needs a decision), What changed, Where (folder, branch, PR link), How it was tested and what was not, What the review found, Screenshots, Needs from the user.
+Report before you wait. When the result can be looked at and what is left takes more than a minute (tests, checks, a push that stands in a queue, the checks of a PR), first write the report with Status: ready to look at, and what is still running. Only then start or wait for it. Nobody can see that you are waiting, and like this the user can look meanwhile. Write the report again when you are done.
+Last step, always, also if you are stuck: write ${reportOf(name)} with these lines, short and in plain words: Status (done, ready to look at, stuck or needs a decision), What changed, Where (folder, branch, PR link), How it was tested and what was not, What the review found, Screenshots, Needs from the user.
 
 THE JOB:
 `
@@ -182,17 +183,18 @@ export const stop = async (name: string) => {
 }
 
 export const logs = async (name: string) => {
-  const { ok, out, err } = await run(findClaude(), ['logs', (await existing(name)).id])
-  if (!ok) throw new Stop(err)
-  // It is a picture of the worker's screen, colours and all.
-  return stripVTControlCharacters(out).replace(/[^\S\n]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim()
+  const steps = stepsIn(endOfLog((await existing(name)).sessionId)).slice(-20)
+  return steps.map(({ at, text }) => `${new Date(at).toLocaleTimeString('sv', { timeStyle: 'short' })} ${text}`).join('\n') || 'nothing yet'
 }
 
-/** Watches the state, not idle notices: a worker also goes idle while it waits for Astra. */
+const writtenAt = (file: string) => statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
+
+/** Ends when the worker stops or writes a new report. Not on idle notices: a worker also goes idle while it waits for Astra. */
 export const waitFor = async (name: string, every = 15_000) => {
   checkName(name)
+  const report = reportOf(name), before = writtenAt(report)
   let worker: Awaited<ReturnType<typeof findWorker>>
-  for (let misses = 0; ;) {
+  for (let misses = 0, hasNew = false; ;) {
     await sleep(every)
     try {
       worker = await findWorker(name)
@@ -202,10 +204,12 @@ export const waitFor = async (name: string, every = 15_000) => {
       if (++misses === 20) throw new Stop(`cannot see how ${name} is doing: ${(error as Error).message}`)
       continue
     }
-    if (worker?.state !== 'working') break
+    if (worker?.state !== 'working' || hasNew) break
+    // Most stop right after their report, so it gets one more look.
+    hasNew = writtenAt(report) > before
   }
-  const report = reportOf(name)
-  return [`${name}: ${worker?.state ?? 'not found'} ${worker?.waitingFor ?? ''}`.trim(), existsSync(report) ? `report: ${report}` : 'no report'].join('\n')
+  const written = writtenAt(report), state = worker?.state === 'working' ? 'still working, but it wrote a report' : `${worker?.state ?? 'not found'} ${worker?.waitingFor ?? ''}`.trim()
+  return `${name}: ${state}\n${written ? `report, written ${Math.round((Date.now() - written) / 60_000)} min ago: ${report}` : 'no report'}`
 }
 
 /** In a terminal window of its own. A VS Code tab would start a second Claude on the same chat instead of joining it. */

@@ -3,10 +3,13 @@ import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-export const CHAT_LOGS = join(homedir(), '.claude/projects')
-const END = 1 << 19
+import { firstLine, parse } from './programs.ts'
 
-/** The last half megabyte of a chat's log, empty when there is none. */
+export const CHAT_LOGS = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects')
+// One picture that a chat looked at can be a megabyte.
+const END = 1 << 22
+
+/** The last part of a chat's log, empty when there is none. */
 export const endOfLog = (session: string): string => {
   const file = existsSync(CHAT_LOGS) && readdirSync(CHAT_LOGS).map(dir => join(CHAT_LOGS, dir, `${session}.jsonl`)).find(path => existsSync(path))
   if (!file) return ''
@@ -17,3 +20,16 @@ export const endOfLog = (session: string): string => {
     closeSync(open)
   }
 }
+
+type Part = { text?: string; input?: { description?: string } }
+type Line = { type: string; timestamp?: string; message?: { content?: Part[] } }
+
+/** What a chat wrote itself. What its commands answered is left out, that is full of what others do. */
+export const ownParts = (log: string) => log.split('\n').flatMap(raw => {
+  const line = raw.includes('"type":"assistant"') ? parse<Line>(raw) : null
+  return line?.type === 'assistant' ? (line.message?.content ?? []).map(part => ({ part, at: line.timestamp ?? '' })) : []
+})
+
+/** What it did, in its own words: what it said, and what it called its commands. */
+export const stepsIn = (log: string) => ownParts(log)
+  .map(({ part, at }) => ({ at, text: firstLine(part.text ?? part.input?.description ?? '').slice(0, 200) })).filter(step => step.text !== '')

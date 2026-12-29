@@ -3,7 +3,7 @@ import { basename } from 'node:path'
 
 import type { Job } from '../types/index.d.ts'
 import { readCache, saveCache, slash } from './home.ts'
-import { endOfLog } from './logs.ts'
+import { endOfLog, ownParts, stepsIn } from './logs.ts'
 import { findClaude, parse, run, Stop } from './programs.ts'
 import { belongs, type Scope, worktreeOf } from './project.ts'
 
@@ -39,11 +39,12 @@ export const findWorker = async (name: string): Promise<Chat | undefined> => {
 /** Claude Code only starts a worker in a folder the user has trusted. */
 export const workerFolders = async () => (await allChats()).filter(isWorker).map(chat => chat.cwd)
 
-const worktreeIn = async (worker: Chat) => {
+const fromLog = async (worker: Chat) => {
   try {
-    return await worktreeOf(worker.cwd, endOfLog(worker.sessionId))
+    const log = endOfLog(worker.sessionId)
+    return { worktree: await worktreeOf(worker.cwd, JSON.stringify(ownParts(log))), now: stepsIn(log).at(-1)?.text ?? '' }
   } catch {
-    return '' // Its log is locked or just went away. The next look gets it.
+    return { worktree: '', now: '' } // Its log is locked or just went away. The next look gets it.
   }
 }
 
@@ -60,6 +61,6 @@ export const openJobs = async (scope: Scope): Promise<Job[]> => {
   return Promise.all(chats.filter((_, index) => mine[index]).map(async chat => ({
     kind: isWorker(chat) ? 'worker' : 'chat', name: chat.name ?? 'Chat', state: chat.state ?? chat.status ?? '', waitingFor: chat.waitingFor ?? '',
     project: basename(slash(chat.cwd)), started: chat.startedAt, session: chat.sessionId ?? '', isOpen: chat.pid !== undefined,
-    ...(isWorker(chat) ? { worktree: await worktreeIn(chat), builder: builtBy[chat.name ?? ''] ?? '' } : { worktree: '', builder: '' }),
+    ...(isWorker(chat) ? { ...await fromLog(chat), builder: builtBy[chat.name ?? ''] ?? '' } : { worktree: '', now: '', builder: '' }),
   })))
 }

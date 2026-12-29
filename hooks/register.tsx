@@ -156,6 +156,7 @@ export const register: Register = on => {
         <Box flexDirection="column" flexGrow={1} flexShrink={1}>
           <Text maxLines={maxLines}>{item.title}</Text>
           {item.sub !== '' && <Text dimColor maxLines={1}>{item.sub}</Text>}
+          {item.now && <Text dimColor maxLines={1}>{item.now}</Text>}
           {item.where && <Box flexWrap="nowrap" columnGap={0.5} alignItems="center"><Box flexShrink={0}>{icon(ICON.branch, 'Worktree', 12)}</Box><Text dimColor maxLines={1}>{item.where}</Text></Box>}
         </Box>
         {item.right && <Box flexShrink={0}><Text dimColor>{item.right}</Text></Box>}

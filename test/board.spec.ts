@@ -7,7 +7,7 @@ const ALL = { name: '', dir: '', repo: '' }
 const what = (lines: string) => readBoard(`## Working\n${lines}`, ALL).board.working.map(row => row.what)
 
 test('a row is read whatever order the rest is in', () => {
-  const row = { what: 'Bigger nuke', project: 'mod', builder: 'claude', date: '2026-12-28', link: 'https://github.com/a/b/pull/1', job: 'mod-nuke' }
+  const row = { what: 'Bigger nuke', project: 'mod', builder: 'claude', date: '2026-12-28', link: 'https://github.com/a/b/pull/1', job: 'mod-nuke', isCancelled: false }
   for (const line of [
     '- Bigger nuke | mod | claude | mod-nuke | 2026-12-28 | https://github.com/a/b/pull/1',
     '* Bigger nuke|mod|https://github.com/a/b/pull/1|2026-12-28|mod-nuke|claude',
@@ -16,6 +16,8 @@ test('a row is read whatever order the rest is in', () => {
   const [short] = readBoard('### Dates\n- Demo | 2027-01-08\n- x | web | fix\n', ALL).board.dates
   assert.deepEqual([short!.project, short!.date], ['', '2027-01-08'])
   assert.equal(readBoard('## Working\n- x | web | fix', ALL).board.working[0]!.job, 'fix')
+  const { done } = readBoard('## Done\n- 404 page | web | claude | Cancelled | web-404\n- x | web | canceled\n- Cancelled orders page | web', ALL).board
+  assert.deepEqual(done.map(row => [row.job, row.isCancelled]), [['web-404', true], ['', true], ['', false]])
 })
 
 test('what cannot be shown is named, never dropped in silence', () => {

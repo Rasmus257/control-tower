@@ -12,10 +12,11 @@ const isDate = (text: string) => {
   return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(text)
 }
 const isBuilder = (text: string) => /^(claude|astra)$/i.test(text)
-export const isJobName = (text: string) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(text) && !isBuilder(text) && !/^[\d-]+$/.test(text)
+const isCancelled = (text: string) => /^cancell?ed$/i.test(text)
+export const isJobName = (text: string) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(text) && !isBuilder(text) && !isCancelled(text) && !/^[\d-]+$/.test(text)
 const linkIn = (text = '') => text.match(/https:\/\/[^\s)>\]]+/)?.[0] ?? ''
 
-/** "what | project", then in any order: builder, job name, date, link. */
+/** "what | project", then in any order: builder, job name, date, link, and the word cancelled. */
 const readRow = (text: string): Row => {
   const [what = '', ...rest] = text.split('|').map(part => part.trim())
   const project = rest[0] && !isDate(rest[0]) && !isBuilder(rest[0]) && !linkIn(rest[0]) ? rest.shift()! : ''
@@ -24,6 +25,7 @@ const readRow = (text: string): Row => {
     what, project, builder: pick(isBuilder), date: pick(isDate), link: linkIn(rest.find(linkIn)),
     // A word like "approved" could be a job's name too, so one with a dash goes first.
     job: pick(part => isJobName(part) && part.includes('-')) || pick(isJobName),
+    isCancelled: rest.some(isCancelled),
   }
 }
 

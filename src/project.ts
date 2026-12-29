@@ -51,12 +51,13 @@ const timesIn = (text: string, path: string) => {
 
 const LOOKED = 4
 /**
- * The name of the worktree a worker is in, from its log. Claude Code does not say, but workers write its full path in all they do.
- * Empty when it is not clear: one that only looked at the list has named each of them a few times.
+ * The name of the worktree a worker is in, from what it wrote. Claude Code does not say, but workers use its full path in all they do.
+ * Empty when it is not clear: one that only looked around has named others too.
  */
-export const worktreeOf = async (dir: string, log: string) => {
-  // A log has C:\\wt\\fix, C:/wt/fix and /c/wt/fix for the same folder, so the drive is left out.
-  const text = log.replace(/\\+/g, '/').toLowerCase()
+export const worktreeOf = async (dir: string, written: string) => {
+  // It writes C:\\wt\\fix, C:/wt/fix, /c/wt/fix or ~/wt/fix for the same folder, so the drive is left out.
+  const home = slash(homedir()).toLowerCase().replace(/^[a-z]:/, '')
+  const text = written.replace(/\\+/g, '/').toLowerCase().replace(/(~|\$home)\//g, `${home}/`)
   const [most, next] = (await checkoutsOf(dir)).slice(1)
     .map(path => ({ name: basename(path), times: timesIn(text, path.toLowerCase().replace(/^[a-z]:/, '')) })).sort((a, b) => b.times - a.times)
   return most && most.times - (next?.times ?? 0) >= LOOKED ? most.name : ''

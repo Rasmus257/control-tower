@@ -165,7 +165,7 @@ In `models.json`, name only what you want to change:
 
 The second word is how hard it thinks. For Claude you can name more models with commas: the next one takes over when you do not have the first, or it is busy.
 
-Tower calls the GPT builder Astra, after its model.
+Tower calls the GPT builder Astra, after its model. Astra works inside a Claude session: Claude writes the brief, runs Astra and checks what it made. That session is what the Chat button opens.
 
 </details>
 

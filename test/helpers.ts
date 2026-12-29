@@ -43,7 +43,7 @@ export const computer = () => {
   chmodSync(join(bin, 'gh'), 0o755)
   const env = {
     ...process.env, PATH: bin + delimiter + process.env.PATH, STAND_IN: root, TOWER_HOME: home, TOWER_CLAUDE: STAND_IN, TOWER_CODEX: STAND_IN,
-    HOME: root, USERPROFILE: root, TMP: root, TEMP: root, TMPDIR: root, OPENAI_API_KEY: 'secret', CODEX_API_KEY: 'secret',
+    HOME: root, USERPROFILE: root, TMP: root, TEMP: root, TMPDIR: root, OPENAI_API_KEY: 'secret', CODEX_API_KEY: 'secret', CLAUDE_CONFIG_DIR: '',
   }
   const answer = (answers: Record<string, Answer | object>) => writeFileSync(join(root, 'answers.json'), JSON.stringify({
     agents: { out: '[]' }, launch: { out: 'started abc123' }, gh: { out: prs() }, ...answers,

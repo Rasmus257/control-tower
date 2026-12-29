@@ -203,10 +203,18 @@ test('cleaning up never follows a link out of the reports folder', async () => {
 
 test('a worker is closed and looked at by its name', async () => {
   const pc = computer()
-  pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'working', pc.project)]) }, stop: { out: 'stopped' }, logs: { out: '\u001b[38;5;108mbusy with tests\u001b[0m   \n\n\n\n' } })
-  assert.equal((await pc.tower(['logs', 'my-job'])).out, 'busy with tests')
+  pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'working', pc.project)]) }, stop: { out: 'stopped' } })
+  assert.equal((await pc.tower(['logs', 'my-job'])).out, 'nothing yet')
+  const logs = join(pc.root, '.claude/projects/some-project'), at = new Date(2026, 11, 29, 14, 5).toISOString()
+  mkdirSync(logs, { recursive: true })
+  writeFileSync(join(logs, 'session-of-my-job.jsonl'), [
+    { type: 'user', message: { content: 'the job' } },
+    { type: 'assistant', timestamp: at, message: { content: [{ type: 'thinking', thinking: 'hm' }, { type: 'text', text: 'The PR is open.\nMore about it.' }, { type: 'tool_use', name: 'Read', input: { file_path: 'x' } }] } },
+    { type: 'assistant', timestamp: at, message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'gh pr checks', description: 'Wait for the PR checks' } }] } },
+  ].map(line => JSON.stringify(line)).join('\n') + '\n{"type":"assistant","mess')
+  assert.equal((await pc.tower(['logs', 'my-job'])).out, '14:05 The PR is open.\n14:05 Wait for the PR checks')
   assert.equal((await pc.tower(['stop', 'my-job'])).out, 'stopped')
-  assert.deepEqual(pc.calls().filter(call => call.args[0] !== 'agents').map(call => call.args), [['logs', 'id-of-my-job'], ['stop', 'id-of-my-job']])
+  assert.deepEqual(pc.calls().filter(call => call.args[0] !== 'agents').map(call => call.args), [['stop', 'id-of-my-job']])
 })
 
 test('Astra gets the prompt, the pictures and the right rights, never an API key', async () => {

@@ -9,7 +9,7 @@ const settle = () => new Promise(done => setTimeout(done, 50))
 
 const overview: Overview = {
   scope: 'mod', repo: 'me/mod', merged: 2, jobs: [], prs: [],
-  board: { needs: [{ what: 'Try the nuke', project: 'mod', builder: 'claude', date: '', link: 'https://github.com/me/mod/pull/410', job: 'mod-nuke' }], working: [], dates: [], done: [] },
+  board: { needs: [{ what: 'Try the nuke', project: 'mod', builder: 'claude', date: '', link: 'https://github.com/me/mod/pull/410', job: 'mod-nuke', isCancelled: false }], working: [], dates: [], done: [] },
 }
 
 /** Claude Code around the panel, with an answer for every command it runs. */

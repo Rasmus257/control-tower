@@ -12,7 +12,7 @@ import { logs, openChat, resume, start, stop, waitFor } from './workers.ts'
 const HELP = `Prompts come in on stdin. A size (easy, normal, hard, security, fable) picks the models, normal when left out.
   start <project-dir> <job-name> claude|astra [size]   start a background worker, built by Claude or by Astra
   resume <job-name> [size]                             give a worker that has stopped an answer, or more to do
-  wait <job-name>                                      return when that worker is finished, stuck or gone
+  wait <job-name>                                      return when that worker has a new report, or is stuck or gone
   astra <dir> review|build [size] [image ...]          run Astra in <dir> and print its answer
   status [folder] [--json]                             workers, chats, open PRs and the board, for that folder's project
   plans [claude|codex]                                 how much is left of the Claude and the Codex plan
