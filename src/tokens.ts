@@ -18,15 +18,16 @@ type Kept = { midnight: number; files: Record<string, Log>; repos: Record<string
 type Line = {
   type: string; timestamp: string; cwd?: string
   message?: { id: string; model?: string; usage?: { input_tokens?: number; cache_creation_input_tokens?: number; output_tokens?: number } }
-  payload?: { type?: string; cwd?: string; info?: { total_token_usage: { total_tokens: number }; last_token_usage: { input_tokens: number; cached_input_tokens: number; output_tokens: number } } | null }
+  payload?: { type?: string; cwd?: string; model?: string; info?: { total_token_usage: { total_tokens: number }; last_token_usage: { input_tokens: number; cached_input_tokens: number; output_tokens: number } } | null }
 }
 
 const CACHE = 'tokens.json'
 const PART = 1 << 25
 const WEEK = 7 * 864e5
 
+/** claude-opus-5-6 is Opus, gpt-6-luna is Luna. */
 export const modelName = (id = '') => {
-  const name = /^claude-([a-z]+)/.exec(id)?.[1]
+  const name = /^(?:claude|gpt-[\d.]+)-([a-z]+)/.exec(id)?.[1]
   return name ? name[0]!.toUpperCase() + name.slice(1) : ''
 }
 
@@ -45,11 +46,12 @@ export const readMore = (file: string, before: Log | undefined, today: Today, mi
   if (size === log.at) return log
 
   const add = (raw: string) => {
-    if (!/"type":"(assistant|session_meta|token_count)"/.test(raw)) return
+    if (!/"type":"(assistant|session_meta|turn_context|token_count)"/.test(raw)) return
     const line = parse<Line>(Buffer.from(raw, 'latin1').toString())
     if (!line) return
     log.cwd = (line.type === 'session_meta' ? line.payload?.cwd : line.cwd) ?? log.cwd
-    if (modelName(line.message?.model)) log.model = line.message!.model
+    const model = line.message?.model ?? line.payload?.model
+    if (modelName(model)) log.model = model
     const [key, tokens] = answerIn(line, file) ?? []
     // One answer is spread over several lines that all carry its count.
     if (!key || !tokens || key === log.last) return
@@ -104,7 +106,7 @@ export const tokens = async (folder: string): Promise<Tokens> => {
     const session = file.startsWith(CHAT_LOGS) ? relative(CHAT_LOGS, file).split(sep)[1]!.replace('.jsonl', '') : file.slice(-42, -6)
     const one = sessions[session] ??= { model: '', tokens: 0 }
     one.tokens += files[file].total
-    if (basename(file) === `${session}.jsonl`) one.model = modelName(files[file].model)
+    if (file.endsWith(`${session}.jsonl`)) one.model = modelName(files[file].model)
   }
   const scope = await scopeOf(folder), repo = async (dir: string) => repos[dir] ??= await repoOf(dir)
   let sum = 0

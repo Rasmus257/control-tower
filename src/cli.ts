@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { astra } from './astra.ts'
 import { isPlace, withRow } from './board.ts'
 import { changeBoard } from './home.ts'
-import { asSize, isSize } from './models.ts'
+import { asWanted, isSize } from './models.ts'
 import { plans } from './plans.ts'
 import { Stop } from './programs.ts'
 import { status } from './status.ts'
@@ -12,8 +12,9 @@ import { tokens } from './tokens.ts'
 import { askTrust, logs, openChat, follow, resume, review, start, stop } from './workers.ts'
 
 const HELP = `Prompts come in on stdin. A size (easy, normal, hard, security, fable) picks the models, normal when left out.
-  start <project-dir> <job-name> claude|astra [size] [what]   start a background worker, and put what it does on the board
-  resume <job-name> [size]                             give a worker that has stopped an answer, or more to do, and Astra also while it works
+With a colon behind it you pick the builder's model yourself: easy:luna, easy:haiku, normal:gpt-6.2-astra.
+  start <project-dir> <job-name> claude|astra [size[:model]] [what]   start a background worker, and put what it does on the board
+  resume <job-name> [size[:model]]                     give a worker that has stopped an answer, or more to do, and Astra also while it works
   review <job-name>                                    let Claude look for problems in what Astra built, read-only
   wait <job-name>                                      wait for its new report, let Claude review what Astra built, and print it all
   row <place> <job-name or row> [note]                 put a row under needs, working, dates, done or cancelled on the board
@@ -44,10 +45,10 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
   switch (command) {
     case 'start':
       usage(args.length >= 3 && args.length <= 5)
-      return start(folder(args[0]), args[1]!, args[2], asSize(args[3] ?? 'normal'), await readPrompt(), args[4])
+      return start(folder(args[0]), args[1]!, args[2], asWanted(args[3] ?? 'normal'), await readPrompt(), args[4])
     case 'resume':
       usage(args.length === 1 || args.length === 2)
-      return resume(args[0]!, args[1] === undefined ? undefined : asSize(args[1]), await readPrompt())
+      return resume(args[0]!, args[1] === undefined ? undefined : asWanted(args[1]), await readPrompt())
     case 'wait':
       usage(args.length === 1)
       return follow(args[0]!)

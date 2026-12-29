@@ -42,6 +42,22 @@ test("Astra's job is a session of its own in Codex, and no Claude is started for
   assert.match(asked(pc, 'turn/start')[1]!.input[0].text, /do not ask for a review/)
 })
 
+test('any model Codex has can be named, short or in full, and keeps the effort of the size', async () => {
+  const { pc, service } = withCodex(), last = () => { const turn = asked(pc, 'turn/start').at(-1)!; return [turn.model, turn.effort] }
+  assert.match((await start(pc, 'my-job', 'easy:Luna')).out, /\nAstra: gpt-6-luna, medium effort\.$/)
+  assert.deepEqual([asked(pc, 'thread/start')[0]!.model, ...last()], ['gpt-6-luna', 'gpt-6-luna', 'medium'])
+  // While it works it cannot change, and later it can.
+  assert.match((await pc.tower(['resume', 'my-job', 'easy:sol'], 'x')).err, /only gets another size or model when it has stopped/)
+  service({ turn: { status: 'completed' } })
+  assert.equal((await pc.tower(['resume', 'my-job', 'hard:gpt-5.6-luna'], 'x')).code, 0)
+  assert.deepEqual(last(), ['gpt-5.6-luna', 'xhigh'])
+  const before = asked(pc, 'thread/start').length
+  for (const model of ['haiku', 'una', 'gpt-7']) assert.match((await start(pc, 'other', `easy:${model}`)).err, new RegExp(`no model called ${model} here\\. It has: gpt-6\\.3-astra, .*gpt-6-luna`))
+  assert.match((await start(pc, 'other', 'easy:')).err, /no model after the colon/)
+  assert.match((await start(pc, 'other', 'security:luna')).err, /security work is for Claude/)
+  assert.equal(asked(pc, 'thread/start').length, before)
+})
+
 test('two that start at the same moment share one service, and none is lost', async () => {
   const { pc, service } = withCodex()
   service({ slowToStart: 1500 })
@@ -109,7 +125,7 @@ test('it gets a message while it works, and more to do when it is done', async (
   pc.report('my-job.md', 'first')
   assert.match((await resume()).out, /still working and has it now/)
   assert.deepEqual(asked(pc, 'turn/steer').map(call => [call.expectedTurnId, call.input[0].text]), [['turn-1', 'Use blue']])
-  assert.match((await resume('hard')).err, /only gets another size when it has stopped/)
+  assert.match((await resume('hard')).err, /only gets another size or model when it has stopped/)
   assert.match((await resume('normal')).out, /still working and has it now/)
   assert.equal(pc.has('my-job.md'), true)
 

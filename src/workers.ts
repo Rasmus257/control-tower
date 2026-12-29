@@ -13,7 +13,7 @@ import { KEY, needCodex, serviceAt, withCodex } from './codex.ts'
 import { gptWith, startGpt, stopGpt, tellGpt, wakeGpt } from './gpt.ts'
 import { changeBoard, HOME, makeHome, readHome, REPORTS, slash } from './home.ts'
 import { endOfLog, stepsIn } from './logs.ts'
-import { modelsFor, type Size } from './models.ts'
+import { type Choice, modelsFor, type Size, type Wanted } from './models.ts'
 import { CMD, findClaude, findCodex, firstLine, run, Stop } from './programs.ts'
 import { changesIn, isInside, originalOf, scopeOf, topOf } from './project.ts'
 import { openPrs, WORDS } from './prs.ts'
@@ -104,13 +104,20 @@ const launch = (dir: string, args: string[], prompt: string): string => {
 
 const inOrder = (models: string) => models.split(/\s*,\s*/)
 
-const modelFlags = (size: Size) => {
-  const [models, effort] = modelsFor(size).claude, [model, ...others] = inOrder(models)
+/** Claude Code takes any name and only fails once the worker runs, so a name of the other AI is caught here. */
+const claudeFor = ({ size, model }: Wanted): Choice => {
+  const [usual, effort] = modelsFor(size).claude
+  if (model && !/^(best|fable|opus|sonnet|haiku|claude-)/.test(model)) throw new Stop(`Claude has no model called ${model}. It has haiku, sonnet, opus, fable, and full names like claude-mythos-5-2. A GPT model is for astra`)
+  return [model || usual, effort]
+}
+
+const modelFlags = ([models, effort]: Choice) => {
+  const [model, ...others] = inOrder(models)
   return ['--model', model!, ...others.length ? ['--fallback-model', others.join()] : [], '--effort', effort]
 }
-const flagsFor = (name: string, size: Size) => [...NOT_FOR_WORKERS, ...modelFlags(size), '--name', name]
+const flagsFor = (name: string, choice: Choice) => [...NOT_FOR_WORKERS, ...modelFlags(choice), '--name', name]
 
-const inWords = ([models, effort]: [string, string]) => {
+const inWords = ([models, effort]: Choice) => {
   const [model, ...others] = inOrder(models)
   return `${model}${others.length ? ` (or ${others.join(' or ')}, if this account does not have it)` : ''}, ${effort} effort`
 }
@@ -146,7 +153,8 @@ const withNewReport = async <T>(name: string, begin: () => T | Promise<T>): Prom
 }
 
 /** `what` is its row on the board, in a few words. */
-export const start = async (dir: string, name: string, builder: string | undefined, size: Size, prompt: string, what = '') => {
+export const start = async (dir: string, name: string, builder: string | undefined, wanted: Wanted, prompt: string, what = '') => {
+  const { size } = wanted
   checkName(name)
   if (builder !== 'claude' && builder !== 'astra') throw new Stop('builder must be claude or astra')
   if (builder === 'astra') {
@@ -154,7 +162,7 @@ export const start = async (dir: string, name: string, builder: string | undefin
     if (size === 'security') throw new Stop(NO_SECURITY)
     if (!await mayBuildIn(dir, true)) throw new Stop(`Astra only builds inside one project, not in ${dir}`)
   }
-  const { claude, astra } = modelsFor(size)
+  const { claude, astra } = modelsFor(size), mine = builder === 'claude' ? claudeFor(wanted) : claude
   const same = await findWorker(name)
   if (same?.state === 'working' || same?.state === 'blocked') throw new Stop(`${name} is not finished yet. Send it the extra work, or pick another name for a new job`)
   if (same && !isInside(same.cwd, dir)) throw new Stop(`there is a worker called ${name} in ${same.cwd} already. Pick another name`)
@@ -167,15 +175,15 @@ export const start = async (dir: string, name: string, builder: string | undefin
   const checks = size === 'easy' ? '' : ' reviews.', top = await topOf(dir), project = basename(await originalOf(top) || top || dir)
   const toBoard = () => what && changeBoard(text => withRow(text, 'working', [what.replaceAll('|', '/'), project, builder, name].join(' | ')))
   if (builder === 'astra') {
-    const started = await startGpt(dir, name, size, prompt, tree => instructions(name, 'astra', size, tree) + prompt, begin => withNewReport(name, begin))
+    const { id, choice } = await startGpt(dir, name, wanted, prompt, tree => instructions(name, 'astra', size, tree) + prompt, begin => withNewReport(name, begin))
     toBoard()
-    return `${started}\nAstra: ${inWords(astra)}.${checks && ` Claude: ${inWords(claude)},${checks}`}`
+    return `started ${id}\nAstra: ${inWords(choice)}.${checks && ` Claude: ${inWords(claude)},${checks}`}`
   }
   const hasAstra = findCodex() !== null
   const started = await withNewReport(name, () =>
-    launch(dir, flagsFor(name, size), instructions(name, hasAstra ? 'claude' : 'alone', size) + fitting(name, prompt)))
+    launch(dir, flagsFor(name, mine), instructions(name, hasAstra ? 'claude' : 'alone', size) + fitting(name, prompt)))
   toBoard()
-  return `${started}\nClaude: ${inWords(claude)}.${!hasAstra ? ' No Astra on this computer.' : checks && ` Astra: ${inWords(astra)},${checks}`}`
+  return `${started}\nClaude: ${inWords(mine)}.${!hasAstra ? ' No Astra on this computer.' : checks && ` Astra: ${inWords(astra)},${checks}`}`
 }
 
 const NEW_REPORT = (name: string) => `\n\nFrom Tower: when you are done, write a new report. The last one is ${name}.old.md now.`
@@ -190,17 +198,17 @@ const existing = async (name: string) => {
 const worksAgain = (name: string) => changeBoard(text => withRow(text, 'working', name))
 
 /** Without a size the same worker goes on with the models it had. With one, Claude Code starts a copy of it. */
-export const resume = async (name: string, size: Size | undefined, prompt: string) => {
-  const worker = await existing(name), isGone = !existsSync(worker.cwd)
+export const resume = async (name: string, wanted: Wanted | undefined, prompt: string) => {
+  const size = wanted?.size, worker = await existing(name), isGone = !existsSync(worker.cwd)
   if (worker.state === 'working' && !worker.gpt) throw new Stop(`${name} is still working: use SendMessage, or wait until it stops`)
   if (isGone) throw new Stop(`the folder ${name} worked in is gone: ${worker.cwd}. Start a new job instead`)
   if (worker.gpt) {
     if (size === 'security') throw new Stop(NO_SECURITY)
-    const said = await tellGpt(worker.gpt, size, prompt, NEW_REPORT(name), begin => withNewReport(name, begin))
+    const said = await tellGpt(worker.gpt, wanted, prompt, NEW_REPORT(name), begin => withNewReport(name, begin))
     worksAgain(name)
     return said
   }
-  const flags = size ? flagsFor(name, size) : []
+  const flags = wanted ? flagsFor(name, claudeFor(wanted)) : []
   makeHome()
   const text = [
     fitting(name, prompt),
@@ -226,8 +234,9 @@ export const stop = async (name: string) => {
   return out
 }
 
+const stepsOf = ({ gpt, sessionId }: Awaited<ReturnType<typeof existing>>) => gpt?.steps ?? stepsIn(endOfLog(sessionId))
 export const logs = async (name: string) => {
-  const { sessionId, gpt } = await existing(name), steps = gpt?.steps ?? stepsIn(endOfLog(sessionId))
+  const steps = stepsOf(await existing(name))
   return steps.slice(-20).map(({ at, text }) => `${new Date(at).toLocaleTimeString('sv', { timeStyle: 'short' })} ${text}`).join('\n') || 'nothing yet'
 }
 
@@ -238,7 +247,7 @@ export const review = async (name: string) => {
   if (!gpt) throw new Stop(`${name} is built by Claude, and that one asks Astra for a review itself`)
   const dir = gpt.tree && existsSync(gpt.tree) ? gpt.tree : gpt.cwd, changes = await changesIn(dir)
   if (!changes) return NO_CHANGES
-  const { ok, out, err } = await run(findClaude(), ['-p', ...modelFlags(gpt.size), '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence'], {
+  const { ok, out, err } = await run(findClaude(), ['-p', ...modelFlags(modelsFor(gpt.size).claude), '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence'], {
     cwd: dir, timeout: 20 * 60_000,
     input: `Another AI made the change below for the job below. Look for real problems only: bugs, parts of the job that are missing or broken, security holes, lost data. You are in its folder and can read the code around it. Leave out taste, style and praise. Answer with one line for each problem, worst first: file:line, what goes wrong and when. If there is none, answer exactly: No problems found.
 
@@ -295,14 +304,14 @@ export const follow = async (name: string, every?: number): Promise<string> => {
       worker = await waitFor(name, every)
     }
   }
-  const text = read(), isWorking = worker?.state === 'working'
+  const text = read(), isWorking = worker?.state === 'working', last = worker && !text && stepsOf(worker).at(-1)?.text
   const scope = worker && existsSync(worker.cwd) ? await scopeOf(worker.cwd) : undefined
   const pr = scope && /github\.com\/\S+\/pull\/\d+/.test(text) ? (await openPrs(scope, scope.dir).catch(() => ({ prs: [] }))).prs.find(pr => new RegExp(`${pr.url}(?!\\d)`).test(text)) : undefined
   const onBoard = text !== '' && changeBoard(board => withRow(board, 'needs', name, { link: pr?.url }))
   return [
     `${name}: ${isWorking ? 'still working, but it wrote a report. Wait for it again' : [worker?.state ?? 'not found', worker?.waitingFor, worker?.gpt?.problem].filter(Boolean).join(' ')}`,
     reviewed, pr && `PR: ${pr.url}, ${WORDS[pr.state]}, ${pr.title}`, onBoard && 'On the board it is under Needs you now.',
-    text ? `Its report, written ${Math.round((Date.now() - writtenAt(report)) / 60_000)} min ago:\n${text}` : 'no report',
+    text ? `Its report, written ${Math.round((Date.now() - writtenAt(report)) / 60_000)} min ago:\n${text}` : `no report${last ? `. The last thing it did: ${last}` : ''}`,
   ].filter(Boolean).join('\n')
 }
 

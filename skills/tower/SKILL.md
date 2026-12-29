@@ -90,6 +90,8 @@ One job, one worker. Split unrelated things.
 - `security`: looking for holes, checking how safe something is, fixing a hole, and changing how logins, permissions, secrets or access to people's data work. In doubt between this and `hard`: this. A job that only sits near them, like a new colour on the login page, goes by its own size. Claude builds these, on Mythos if the account has it and otherwise on Opus. Astra only reviews.
 - `fable`: only when the user asks for Fable. It has a limit of its own. If a Fable or Mythos worker stops on its limit, say so and offer to go on as `hard`.
 
+**A model by name.** The user can have any model their plans have, like Luna or Haiku. Put it behind the size with a colon, `easy:luna`: it is for the builder, so a GPT model goes with `astra` and a Claude one with `claude`. A GPT name can be short or in full, and a wrong one answers with the list of what there is. The size still goes by the job. Do not swap a model they named for another one without asking, also when the job grows. "Something cheap" without a name is `easy`.
+
 **Builder.** The user's choice wins. Otherwise both are equally able: the plan with the most left for each day until it resets builds, the other one reviews. Images are always Astra. No Codex plan in the overview: `tower plans` says if there is Astra here at all, without it Claude builds everything. "Both" on UI is two workers with the same brief, names ending in `-claude` and `-astra`: show both screenshots and let the user pick.
 
 **Brief:** what the user said in their own words, what is there today, what done looks like, what to leave alone, and anything you know that the worker does not. Mark what you filled in yourself, so the worker can tell it from what the user asked for. It already knows the project's rules and how to report. Big, or mostly a matter of taste: it says to stop after a short plan or a rough sketch and report, and the user sees that before anything is built. Remaking one small page is normal, a new feature is big.
@@ -97,7 +99,7 @@ One job, one worker. Split unrelated things.
 **Start it** with this one command and `run_in_background: true`. It puts the job on the board and wakes you when the worker is finished or stuck:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/tower.mjs" start "<project folder>" <job-name> claude|astra easy|normal|hard|security "<what, for the board>" <<'P-${CLAUDE_SESSION_ID}' && node "${CLAUDE_PLUGIN_ROOT}/tower.mjs" wait <job-name>
+node "${CLAUDE_PLUGIN_ROOT}/tower.mjs" start "<project folder>" <job-name> claude|astra <size> "<what, for the board>" <<'P-${CLAUDE_SESSION_ID}' && node "${CLAUDE_PLUGIN_ROOT}/tower.mjs" wait <job-name>
 <brief>
 P-${CLAUDE_SESSION_ID}
 ```
@@ -136,7 +138,7 @@ The worker takes this as the user's own yes. So send only what they really said 
 
 **More changes to a job** go to the same worker, it knows the background. The same `resume` command, for Astra also while it works. A Claude worker that is still working gets them with SendMessage, and the `wait` you started goes on. If the words are yours and not the user's, start them with "From Tower:". Something else than its job: a new worker, a long chat costs more for every step.
 
-**A job grows.** Pick the size again every time the user adds something, or a report says Status: needs a bigger size. The same thing, only bigger: `resume <job-name> <new size>`, and it keeps all it knows. If it is still working, let it finish the small part first. If it turns into security work it goes to `security`, and from an Astra worker to a new Claude one. Only ever go up, and up to `hard` or to `security` you do not ask, you say it in one line: "The colour change turned into a new checkout, so I moved it to a stronger model."
+**A job grows.** Pick the size again every time the user adds something, or a report says Status: needs a bigger size. The same thing, only bigger: `resume <job-name> <new size>` (or `<size>:<model>`), and it keeps all it knows. If it is still working, let it finish the small part first. If it turns into security work it goes to `security`, and from an Astra worker to a new Claude one. Only ever go up, and up to `hard` or to `security` you do not ask, you say it in one line: "The colour change turned into a new checkout, so I moved it to a stronger model."
 
 **A permission prompt** (`blocked` with `permission prompt`) can only be answered inside the worker. Say what it wants to do, and that the Chat button on its row in the panel opens it. Without the panel, run `tower open <session-id>`, the id is in `tower status --json`. Never approve or work around it.
 

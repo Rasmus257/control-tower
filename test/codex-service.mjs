@@ -37,6 +37,7 @@ export const serve = (address, keyFile, answers, log) => {
         threads.set(id, { turns: [] })
         return { thread: { id } }
       }
+      case 'model/list': return { data: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-5.6-luna'].map(id => ({ id })) }
       case 'turn/start': thread.turns.push({ id: `turn-${thread.turns.length + 1}`, status: 'inProgress', items: [] }); return {}
       case 'thread/loaded/list': return { data: isLoaded ? [...threads.keys()] : [] }
       case 'thread/read': return { thread: { status: last?.status === 'inProgress' ? { type: 'active', activeFlags: flags } : { type: isLoaded ? 'idle' : 'notLoaded' } } }

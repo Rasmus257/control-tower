@@ -3,7 +3,7 @@ import { HOME, readHome } from './home.ts'
 import { parse, Stop } from './programs.ts'
 
 /** Claude can have more models, with commas: the next one takes over when the account does not have the first, or it is busy. */
-type Choice = [model: string, effort: string]
+export type Choice = [model: string, effort: string]
 type Models = { claude: Choice; astra: Choice }
 
 const SIZES = {
@@ -20,6 +20,15 @@ export const isSize = (text: string | undefined): text is Size => text !== undef
 export const asSize = (text: string): Size => {
   if (!isSize(text)) throw new Stop(`size must be one of: ${Object.keys(SIZES).join(', ')}`)
   return text
+}
+
+/** What a job gets: a size, and after a colon the model for the AI that builds, when the user named one: easy:luna. */
+export type Wanted = { size: Size; model: string }
+
+export const asWanted = (text: string): Wanted => {
+  const [, size = '', model] = /^([^:]*)(?::(.*))?$/s.exec(text)!
+  if (model === '') throw new Stop('there is no model after the colon, write it like easy:luna')
+  return { size: asSize(size), model: model?.toLowerCase() ?? '' }
 }
 
 /** models.json in Tower's folder can name other ones, for example { "hard": { "claude": ["fable", "high"] } }. */

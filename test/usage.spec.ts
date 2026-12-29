@@ -94,9 +94,10 @@ test('a copied chat does not count its old answers twice today', () => {
 })
 
 test("Astra's steps count once, without what was read again", () => {
-  const today = {}, meta = `${JSON.stringify({ type: 'session_meta', payload: { type: 'x', cwd: 'C:\\wt\\web' } })}\n`
+  const today = {}, meta = `${JSON.stringify({ type: 'session_meta', payload: { type: 'x', cwd: 'C:\\wt\\web' } })}\n${JSON.stringify({ type: 'turn_context', payload: { cwd: 'C:\\wt\\web', model: 'gpt-6-luna' } })}\n`
   const path = file('f.jsonl', meta + codex('2026-12-29T01:00:00Z', 1000, 990, 900, 10).repeat(2) + codex('2026-12-29T01:02:00Z', 2500, 1450, 1000, 50))
-  assert.equal(readMore(path, undefined, today, midnight).total, 600)
+  const { total, model } = readMore(path, undefined, today, midnight)
+  assert.deepEqual([total, model], [600, 'gpt-6-luna'])
   assert.deepEqual([sum(today), Object.keys(today)], [600, ['C:\\wt\\web']])
 })
 
@@ -107,7 +108,7 @@ test('letters outside English and a broken line do not move the place in the fil
 })
 
 test('a model is called by its short name', () => {
-  assert.deepEqual(['claude-opus-5-6', 'claude-haiku-5-5-20260101', '<synthetic>', undefined].map(modelName), ['Opus', 'Haiku', '', ''])
+  assert.deepEqual(['claude-opus-5-6', 'claude-haiku-5-5-20260101', 'gpt-6-luna', 'gpt-6.3-astra', '<synthetic>', undefined].map(modelName), ['Opus', 'Haiku', 'Luna', 'Astra', '', ''])
 })
 
 test('the whole count: helpers belong to their chat, and a broken memory of last time is no problem', async () => {
@@ -118,7 +119,10 @@ test('the whole count: helpers belong to their chat, and a broken memory of last
   writeFileSync(join(logs, 'chat-1/subagents/one.jsonl'), line('b', 20))
   writeFileSync(join(logs, 'chat-2.jsonl'), line('c', 5, join(pc.root, 'elsewhere')))
   const count = async () => JSON.parse((await pc.tower(['tokens', pc.project])).out)
-  const right = { today: 120, sessions: { 'chat-1': { model: 'Opus', tokens: 120 }, 'chat-2': { model: 'Opus', tokens: 5 } } }
+  const thread = '01a2c2d6-f22c-75c3-8491-beb19569a815', codexLogs = join(pc.root, '.codex/sessions/2026/12/29')
+  mkdirSync(codexLogs, { recursive: true })
+  writeFileSync(join(codexLogs, `rollout-2026-12-29T18-26-36-${thread}.jsonl`), `${JSON.stringify({ type: 'turn_context', payload: { cwd: pc.project, model: 'gpt-6-luna' } })}\n`)
+  const right = { today: 120, sessions: { [thread]: { model: 'Luna', tokens: 0 }, 'chat-1': { model: 'Opus', tokens: 120 }, 'chat-2': { model: 'Opus', tokens: 5 } } }
   assert.deepEqual(await count(), right)
   assert.deepEqual(await count(), right)
   // A job that waits since yesterday still says which model it runs on.

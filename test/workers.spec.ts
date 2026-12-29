@@ -36,6 +36,16 @@ test('a size picks the models, and models.json can name others', async () => {
   assert.match((await pc.tower(['start', pc.project, 'three', 'claude', 'easy'], 'x')).err, /models\.json is not valid JSON/)
 })
 
+test('a Claude model can be named for one job, and a GPT one is not taken for it', async () => {
+  const pc = computer(), models = () => { const call = pc.launches().at(-1)!; return [flag(call, '--model'), flag(call, '--effort'), call.args.includes('--fallback-model')] }
+  assert.match((await pc.tower(['start', pc.project, 'one', 'claude', 'normal:Haiku'], 'x')).out, /\nClaude: haiku, high effort\. Astra: gpt-6\.3-astra, high effort, reviews\.$/)
+  assert.deepEqual(models(), ['haiku', 'high', false])
+  await pc.tower(['start', pc.project, 'two', 'claude', 'security:claude-opus-5-6'], 'x')
+  assert.deepEqual(models(), ['claude-opus-5-6', 'xhigh', false])
+  for (const model of ['luna', 'gpt-6-luna', '--help']) assert.match((await pc.tower(['start', pc.project, 'three', 'claude', `easy:${model}`], 'x')).err, /Claude has no model called .* A GPT model is for astra/)
+  assert.equal(pc.launches().length, 2)
+})
+
 test('security goes to Mythos, and to Opus for people who do not have it', async () => {
   const pc = computer(), models = () => { const call = pc.launches().at(-1)!; return [flag(call, '--model'), call.args.includes('--fallback-model') && flag(call, '--fallback-model')] }
   const { out } = await pc.tower(['start', pc.project, 'one', 'claude', 'security'], 'x')

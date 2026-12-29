@@ -1,7 +1,7 @@
 // On its own: it runs inside this process to look faster than every 15 seconds, so it needs the environment for itself.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -18,6 +18,12 @@ test('waiting ends when the worker stops, and gives up when nobody can say how i
   setTimeout(() => pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'blocked', pc.project, { waitingFor: 'permission prompt' })]) } }), 400)
   assert.match(await waiting, /^my-job: blocked permission prompt\nIts report, written 0 min ago:\nStatus: done$/)
   assert.equal(await follow('nobody', 5), 'nobody: not found\nno report')
+  // Without a report, what it said last is all there is to go by.
+  const logs = join(pc.root, '.claude/projects/some-project'), says = (text: string) => `${JSON.stringify({ type: 'assistant', timestamp: '2026-12-29T01:00:00Z', message: { content: [{ text }] } })}\n`
+  mkdirSync(logs, { recursive: true })
+  writeFileSync(join(logs, 'session-of-no-model.jsonl'), says('Looking') + says('There is an issue with the selected model'))
+  pc.answer({ agents: { out: JSON.stringify([worker('no-model', 'failed', pc.project)]) } })
+  assert.equal(await follow('no-model', 5), 'no-model: failed\nno report. The last thing it did: There is an issue with the selected model')
   pc.answer({ agents: { err: 'not logged in', code: 1 } })
   await assert.rejects(follow('my-job', 5), /cannot see how my-job is doing: not logged in/)
 

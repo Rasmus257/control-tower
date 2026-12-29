@@ -4,7 +4,7 @@ import { basename } from 'node:path'
 
 import { type Codex, lookAtCodex, withCodex } from './codex.ts'
 import { CACHE, REPORTS, slash } from './home.ts'
-import { modelsFor, type Size } from './models.ts'
+import { type Choice, modelsFor, type Size, type Wanted } from './models.ts'
 import { firstLine, parse, Stop } from './programs.ts'
 import { originalOf, topOf, treePlace } from './project.ts'
 
@@ -85,41 +85,51 @@ const settings = (worker: Pick<Gpt, 'tree'>, docs: string[] = []) => ({
   },
 })
 
-const say = (codex: Codex, thread: string, size: Size | undefined, text: string) => {
-  const [model, effort] = size ? modelsFor(size).astra : []
-  return codex.call('turn/start', { threadId: thread, input: [{ type: 'text', text }], ...size ? { model, effort } : {} })
+/** People say "luna", Codex wants "gpt-6-luna". Its list starts with the newest, so that one wins. */
+const choiceFor = async (codex: Codex, { size, model }: Wanted): Promise<Choice> => {
+  const [usual, effort] = modelsFor(size).astra
+  if (!model) return [usual, effort]
+  const ids = (await codex.call<{ data: { id: string }[] }>('model/list', {})).data.map(({ id }) => id)
+  const found = ids.find(id => id === model) ?? ids.find(id => id.endsWith(`-${model}`))
+  if (!found) throw new Stop(`Codex has no model called ${model} here. It has: ${ids.join(', ')}`)
+  return [found, effort]
 }
 
+const say = (codex: Codex, thread: string, choice: Choice | undefined, text: string) =>
+  codex.call('turn/start', { threadId: thread, input: [{ type: 'text', text }], ...choice && { model: choice[0], effort: choice[1] } })
+
 /** Starts one. The prompt gets the place for its worktree, empty when it does not need one. */
-export const startGpt = async (dir: string, name: string, size: Size, brief: string, prompt: (tree: string) => string, begin: Begin) => {
+export const startGpt = async (dir: string, name: string, wanted: Wanted, brief: string, prompt: (tree: string) => string, begin: Begin) => {
   const top = await topOf(dir), original = await originalOf(top)
   return withCodex(async codex => {
     const { project_doc_fallback_filenames: docs } = await checkTrust(codex, dir, top, original)
+    const choice = await choiceFor(codex, wanted)
     const tree = top && !original ? await treePlace(top, name) : ''
     const { thread } = await begin(async () => {
-      const started = await codex.call<{ thread: { id: string } }>('thread/start', { cwd: dir, model: modelsFor(size).astra[0], ...settings({ tree }, docs ?? []) })
-      keepGpt({ name, thread: started.thread.id, cwd: slash(dir), tree, size, brief, started: Date.now() })
+      const started = await codex.call<{ thread: { id: string } }>('thread/start', { cwd: dir, model: choice[0], ...settings({ tree }, docs ?? []) })
+      keepGpt({ name, thread: started.thread.id, cwd: slash(dir), tree, size: wanted.size, brief, started: Date.now() })
       await codex.call('thread/name/set', { threadId: started.thread.id, name })
-      await say(codex, started.thread.id, size, prompt(tree))
+      await say(codex, started.thread.id, choice, prompt(tree))
       return started
     })
-    return `started ${thread.id}`
+    return { id: thread.id, choice }
   })
 }
 
 /** Gives it an answer or more to do. One that is still working reads it right away and goes on. */
-export const tellGpt = async (worker: Gpt, size: Size | undefined, text: string, whenStopped: string, begin: Begin) => withCodex(async codex => {
+export const tellGpt = async (worker: Gpt, wanted: Wanted | undefined, text: string, whenStopped: string, begin: Begin) => withCodex(async codex => {
   const { state, turn } = await stateIn(codex, worker, [])
   if (state === 'working' || state === 'blocked') {
-    if (size && size !== worker.size) throw new Stop(`${worker.name} is still working, and only gets another size when it has stopped`)
+    if (wanted && (wanted.model || wanted.size !== worker.size)) throw new Stop(`${worker.name} is still working, and only gets another size or model when it has stopped`)
     await codex.call('turn/steer', { threadId: worker.thread, expectedTurnId: turn, input: [{ type: 'text', text }] })
     return `${worker.name} is still working and has it now`
   }
+  const choice = wanted && await choiceFor(codex, wanted)
   await begin(async () => {
     await codex.call('thread/resume', { threadId: worker.thread, ...settings(worker) })
-    await say(codex, worker.thread, size, text + whenStopped)
+    await say(codex, worker.thread, choice, text + whenStopped)
   })
-  keepGpt({ ...worker, size: size ?? worker.size, isClosed: false })
+  keepGpt({ ...worker, size: wanted?.size ?? worker.size, isClosed: false })
   return `${worker.name} goes on`
 })
 
