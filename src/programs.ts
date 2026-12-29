@@ -62,10 +62,20 @@ const fromSettings = (variable: string): Program | null => {
   return file ? asProgram(file) : null
 }
 
+// VS Code updates its own Claude Code, so the one in the terminal can be much older.
+const newestClaude = (): Program | null => {
+  const mine = onPath('claude'), inVsCode = claudeInVsCode()
+  if (!mine || !inVsCode) return mine ?? inVsCode
+  const [file, ...before] = mine, version = (text: string) => text.match(/\d+\.\d+\.\d+/)?.[0] ?? ''
+  const { stdout } = spawnSync(file, [...before, '--version'], { encoding: 'utf8', windowsHide: true, timeout: 5000 })
+  return version(inVsCode[0].split('claude-code-').at(-1)!).localeCompare(version(stdout ?? ''), 'en', { numeric: true }) > 0 ? inVsCode : mine
+}
+
+let claude: Program | null = null
 export const findClaude = (): Program => {
-  const program = fromSettings('TOWER_CLAUDE') ?? onPath('claude') ?? claudeInVsCode()
-  if (!program) throw new Stop('Claude Code not found')
-  return program
+  claude ??= fromSettings('TOWER_CLAUDE') ?? newestClaude()
+  if (!claude) throw new Stop('Claude Code not found')
+  return claude
 }
 export const findCodex = () => fromSettings('TOWER_CODEX') ?? onPath('codex') ?? codexFromStore()
 export const findGh = () => onPath('gh')

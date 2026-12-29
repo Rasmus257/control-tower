@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { test } from 'node:test'
 
@@ -99,6 +99,24 @@ test('when one part fails, the rest is still there and says which part it was', 
     assert.deepEqual([seen.jobs.length, seen.prs.length], [jobError ? 0 : 1, prError ? 0 : 1])
     assert.equal((await pc.tower(['status', web])).code, 0)
   }
+})
+
+test('VS Code can have a newer Claude Code than the terminal, and the newest is used', { skip: process.platform === 'win32' && 'needs a real claude.exe' }, async () => {
+  const pc = computer(), usesOne = async () => (await look(pc, pc.home, { TOWER_CLAUDE: '' })).jobs[0]?.name
+  const install = (file: string, version: string, name: string) => {
+    mkdirSync(join(pc.root, file, '..'), { recursive: true })
+    writeFileSync(join(pc.root, file), `#!${process.execPath}\nconsole.log(process.argv[2] === '--version' ? '${version} (Claude Code)' : '${JSON.stringify([worker(name, 'working', pc.project)])}')\n`)
+    chmodSync(join(pc.root, file), 0o755)
+  }
+  const inCode = (version: string) => install(`.vscode/extensions/anthropic.claude-code-${version}-darwin-arm64/resources/native-binary/claude`, version, `code-${version}`)
+  install('bin/claude', '2.1.316', 'terminal')
+  assert.equal(await usesOne(), 'terminal')
+  inCode('2.1.99')
+  assert.equal(await usesOne(), 'terminal')
+  inCode('2.1.358')
+  assert.equal(await usesOne(), 'code-2.1.358')
+  install('bin/claude', '2.1.358', 'terminal')
+  assert.equal(await usesOne(), 'terminal', 'the same version, so the one you installed yourself')
 })
 
 test('in one project Tower is not even told about the others', async () => {
