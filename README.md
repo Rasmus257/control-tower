@@ -11,7 +11,7 @@
 
 - **One chat, every project.** Stop hunting through tabs for the session that needs you.
 - **Two AIs, two plans.** One builds, the other one reviews. Uses the Claude and ChatGPT plans you already pay for.
-- **Made for Claude Code, nicer with Codex.** Codex is an extra that both sides share. Image generation, for example: Claude asks, GPT makes the picture, and Claude builds with it.
+- **Made for Claude Code.** Codex is a nice to have, for things like generating images that Claude can use too.
 - **The right model for every job.** Picked for you, by how hard the job is. [See how](#the-right-model-for-every-job).
 - **You stay in charge.** Workers are told never to merge or message anyone. Their questions come to you in one place.
 - **Everything at a glance.** Jobs, PRs, dates and what is left of your plans, live beside the chat.
@@ -43,10 +43,10 @@ You do not have to pick a model. Tower looks at how hard the job is and picks fo
 | A text, a colour, a small fix | Sonnet | Sol |
 | Most jobs | Opus | Astra |
 | Strange bugs, expensive mistakes | Opus, thinking harder | Astra, thinking harder |
-| **Security** | **Mythos**, or Opus if you do not have it | Astra, only to review |
+| Security | Mythos, or Opus if you do not have it | Astra, only to review |
 | When you ask for the big one | Fable | Astra, thinking harder |
 
-**A job that grows moves up.** The same worker gets a stronger model and keeps everything it knows.
+If a job turns into something bigger, the same worker can move up to a stronger model and keep everything it knows. That happens rarely.
 
 ## Install
 
