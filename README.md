@@ -65,7 +65,7 @@ Workers are told never to merge or message anyone. Want it looser, or stricter? 
 
 - **About 1 second** for the whole overview of a project. Most of that is GitHub answering.
 - **0 tokens** for the panel. It refreshes every 30 seconds without asking any model.
-- **0 dependencies.** No server, no build step, no install script.
+- **0 dependencies.** No build step, no install script.
 - **About 3,500 tokens** to start Tower in a chat, once.
 
 ## How it works
@@ -74,8 +74,8 @@ Workers are told never to merge or message anyone. Want it looser, or stricter? 
 
 1. **Type** `/tower`. That chat is now your manager, and shows what is going on.
 2. **Say what you want done**, like "remake the 404 page, and fix the login crash".
-3. **Tower starts a worker for each job.** It writes the brief, picks the model, and runs a normal Claude Code session in the background.
-4. **The worker builds** in its own git worktree, tests it, has the other AI review it, and opens a PR.
+3. **Tower starts a worker for each job.** It writes the brief, picks the model, and runs a normal Claude Code or Codex session in the background.
+4. **The worker builds** in its own git worktree, tests it and opens a PR. The other AI reviews it.
 5. **Tower checks the result** and comes back with what is done and the one thing it needs from you.
 
 Or just `/tower fix the login crash` to start the job right away.
@@ -111,7 +111,7 @@ Then type `/tower`. If it does not show up, type `/reload-plugins` first.
 > Workers use your own permission mode, and run best in auto. In the default mode they stop at every command that needs an OK.
 
 > [!NOTE]
-> Every worker is a full Claude session on your plan. Tower asks before it runs more than four at once.
+> Every worker is a full session on your Claude or ChatGPT plan. Tower asks before it runs more than four at once.
 
 ## Use
 
@@ -125,7 +125,7 @@ Then type `/tower`. If it does not show up, type `/reload-plugins` first.
 
 Open the chat **in a project** and it only handles that one. Open it **in the folder your projects are in** and it handles all of them, with your PRs from the GitHub accounts those projects come from.
 
-The first job in a new folder may be told that the folder is not trusted. Start a Claude chat there once and accept.
+The first job in a new folder may be told that the folder is not trusted. Start a Claude chat there once and accept. For a GPT job, Tower opens the window where Codex asks you.
 
 ## Make it yours
 
@@ -165,7 +165,7 @@ In `models.json`, name only what you want to change:
 
 The second word is how hard it thinks. For Claude you can name more models with commas: the next one takes over when you do not have the first, or it is busy.
 
-Tower calls the GPT builder Astra, after its model. Astra works inside a Claude session: Claude writes the brief, runs Astra and checks what it made. That session is what the Chat button opens.
+Tower calls the GPT builder Astra, after its model. A job for Astra is a session of its own in Codex, and the Chat button opens it. When it is done, Claude reads the diff and looks for problems. Small jobs skip that.
 
 </details>
 
@@ -190,7 +190,9 @@ In `~/.claude/settings.json`, under `"env"`:
 
 Tower reads Claude Code's list of sessions, your open PRs through `gh`, what is left of your plans, and the token counts in the logs Claude Code and Codex keep on your computer. The overview goes into your Tower chat and nowhere else. Workers are Claude Code and Codex, and treat your code like your own chats do.
 
-GPT reviews are read-only. When GPT builds, it can change files in the project it works in and use the internet, without asking at every step. It only builds in a git project, a worktree of one, or a folder where you had Tower start a job. Never where programs keep their settings, like `~/.ssh`, except in the worktrees some of them keep there, like in `~/.codex/worktrees`.
+Reviews are read-only, both ways. A GPT job only starts in a project you have told Codex you trust, and never in your whole home folder or where programs keep their settings, like `~/.ssh`. In that project it changes files and uses the internet without asking. A step outside it, and every commit and push, goes to Codex's own automatic reviewer, which says yes or no for you. If the job itself asks for a file somewhere else, that is usually a yes.
+
+GPT sessions run in Codex's own background service. Tower starts it for the first GPT job, and stops it when it has nothing open any more. Only programs on your computer can reach it, and only with a key that lies in your own user folder.
 
 `OPENAI_API_KEY` and `CODEX_API_KEY` are taken away before Codex starts, so a key on your computer is never billed. It uses what you signed in to Codex with.
 
@@ -205,7 +207,7 @@ Made and used every day on Windows, in VS Code. The tests pass on Mac and Linux 
 
 <br>
 
-No. Jobs are background sessions of Claude Code and run without a window. Shutting the computer down stops them, and Tower can pick them up again.
+No. Jobs are background sessions of Claude Code and Codex, and run without a window. Shutting the computer down stops them, and Tower can pick them up again.
 
 </details>
 

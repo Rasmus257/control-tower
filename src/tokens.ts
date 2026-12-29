@@ -1,4 +1,4 @@
-// How many tokens went into a project today, and into each open Claude chat, from the logs both programs keep.
+// How many tokens went into a project today, and into each open chat, from the logs both programs keep.
 // Only new tokens: what a model reads again from its cache is over 90% of the raw number and says nothing.
 import { closeSync, openSync, readdirSync, readSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -100,9 +100,8 @@ export const tokens = async (folder: string): Promise<Tokens> => {
     } catch {
       continue // It is gone or locked, the next look gets it.
     }
-    if (!file.startsWith(CHAT_LOGS)) continue
-    // <project>/<session>.jsonl, and <project>/<session>/subagents/... for its helpers
-    const session = relative(CHAT_LOGS, file).split(sep)[1]!.replace('.jsonl', '')
+    // <project>/<session>.jsonl, and <project>/<session>/subagents/... for its helpers. Codex ends the name of the file with the session.
+    const session = file.startsWith(CHAT_LOGS) ? relative(CHAT_LOGS, file).split(sep)[1]!.replace('.jsonl', '') : file.slice(-42, -6)
     const one = sessions[session] ??= { model: '', tokens: 0 }
     one.tokens += files[file].total
     if (basename(file) === `${session}.jsonl`) one.model = modelName(files[file].model)

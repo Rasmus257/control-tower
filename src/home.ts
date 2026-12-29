@@ -27,7 +27,7 @@ export const makeHome = () => {
 }
 
 // Not the shared temp folder: on Linux other people could read it there.
-const CACHE = join(homedir(), '.cache/control-tower')
+export const CACHE = join(homedir(), '.cache/control-tower')
 
 /** What was saved last time, or null when there is nothing or it is broken. */
 export const readCache = <T>(name: string): T | null => {

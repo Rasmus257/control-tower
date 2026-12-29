@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { after } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url))
@@ -28,13 +29,22 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\stan
 `
 
 type Answer = { out?: string; err?: string; code?: number; trusts?: string }
-type Call = { me: string; args: string[]; input: string; cwd: string; key: string }
+type Call = { me: string; args: string[]; input: string; cwd: string; key: string; params?: Record<string, any> }
 
 /** An empty computer: a Tower folder, a project, and stand-ins for claude, codex and gh. */
 export const computer = () => {
   // The real path, because the Mac's temp folder is a link and Windows can shorten its name.
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'tower test åäö '))), home = join(root, 'tower'), project = join(root, 'my project'), bin = join(root, 'bin')
-  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }))
+  after(async () => {
+    const file = join(root, '.cache/control-tower/codex.json'), { pid } = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
+    // It is gone when killing it fails. Before that Windows keeps the folder.
+    try {
+      for (; pid; await sleep(50)) process.kill(pid)
+    } catch {
+      // Gone.
+    }
+    rmSync(root, { recursive: true, force: true, maxRetries: 8 })
+  })
   for (const dir of [join(home, 'reports'), project, bin]) mkdirSync(dir, { recursive: true })
   // As npm installs a program: a .cmd file on Windows, a script everywhere else.
   writeFileSync(join(bin, 'stand-in.mjs'), `import ${JSON.stringify(new URL('./stand-in.mjs', import.meta.url).href)}`)

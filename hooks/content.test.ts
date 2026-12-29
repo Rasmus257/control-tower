@@ -105,15 +105,14 @@ test('big numbers are short', () => {
 test('a job says which model works on it and what it has used, and opens its chat', () => {
   const working = [{ ...row, what: 'Fix the crash', builder: 'claude', job: 'mod-a' }, { ...row, what: 'New icon', builder: 'astra', job: 'mod-b', link: 'https://github.com/a/mod/pull/2' }]
   const jobs = [{ ...job, name: 'mod-a', state: 'working', session: 'aaa' }, { ...job, name: 'mod-b', state: 'working', session: 'bbb' }]
-  const [part] = sections({ ...base, jobs, board: { ...base.board, working } }, now, { aaa: { model: 'Mythos', tokens: 1_610_288 }, bbb: { model: 'Opus', tokens: 5000 } })
-  // The tokens of an Astra job are not Astra's but those of the Claude chat that checks it, so they are left out.
-  expect(part!.items.map(item => item.sub)).toEqual(['Mythos · 12 min · 1.6M tokens', 'Astra · Opus checks · 12 min'])
+  const [part] = sections({ ...base, jobs, board: { ...base.board, working } }, now, { aaa: { model: 'Mythos', tokens: 1_610_288 }, bbb: { model: '', tokens: 5000 } })
+  expect(part!.items.map(item => item.sub)).toEqual(['Mythos · 12 min · 1.6M tokens', 'Astra · 12 min · 5k tokens'])
   expect(part!.items.map(item => [item.link, item.chat])).toEqual([['', 'aaa'], ['https://github.com/a/mod/pull/2', 'bbb']])
 })
 
 test('what needs you says which model it comes from', () => {
-  const sessions = { aaa: { model: 'Mythos', tokens: 5 }, bbb: { model: 'Opus', tokens: 5 }, ccc: { model: 'Sonnet', tokens: 5 } }
-  const jobs = [{ ...job, name: 'mod-a', state: 'blocked', session: 'aaa' }, { ...job, name: 'mod-b', state: 'blocked', session: 'bbb', builder: 'astra' }, { ...job, name: 'mod-c', state: 'done', session: 'ccc' }, { ...job, kind: 'chat' as const, name: 'My chat', state: 'waiting', session: 'bbb' }]
+  const sessions = { aaa: { model: 'Mythos', tokens: 5 }, bbb: { model: 'Opus', tokens: 5 }, ccc: { model: 'Sonnet', tokens: 5 }, ddd: { model: '', tokens: 5 } }
+  const jobs = [{ ...job, name: 'mod-a', state: 'blocked', session: 'aaa' }, { ...job, name: 'mod-b', state: 'blocked', session: 'ddd', builder: 'astra' }, { ...job, name: 'mod-c', state: 'done', session: 'ccc' }, { ...job, kind: 'chat' as const, name: 'My chat', state: 'waiting', session: 'bbb' }]
   const needs = [{ ...row, what: 'Merge it?', builder: 'claude', job: 'mod-a' }, { ...row, what: 'Look at it', builder: 'claude', job: 'mod-c' }, { ...row, what: 'Pay the bill' }]
   expect(sections({ ...base, jobs, board: { ...base.board, needs } }, now, sessions)[0]!.items.map(item => `${item.title}: ${item.sub}`)).toEqual([
     'mod-b: Astra · Waits for your answer', 'My chat: Opus · Waits for your answer in its chat', 'Merge it?: Mythos · Waits for your answer', 'Look at it: Sonnet is done', 'Pay the bill: ',

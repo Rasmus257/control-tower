@@ -74,10 +74,8 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
   const workers = jobs.filter(job => job.kind === 'worker'), waits = jobs.filter(isWaiting)
   const rows = [...board.working, ...board.needs], onBoard = new Set(rows.map(row => row.job)), links = new Set(rows.map(row => row.link))
   const dates = board.dates.map(row => ({ row, ...day(row.date, now) })).sort((a, b) => a.days - b.days)
-  /** The model when it is known. An Astra job has a Claude chat too, the one that checks it, but that is not who builds. */
-  const maker = (builder: string, job?: Job) => (who(builder) === 'Claude' && job && sessions[job.session]?.model) || who(builder)
-  /** Astra has no chat of its own. The Chat button opens the one of the Claude that briefs and checks it, so that one is named too. */
-  const checker = (builder: string, job?: Job) => (who(builder) === 'Astra' && job && sessions[job.session]?.model ? `${sessions[job.session]!.model} checks` : '')
+  /** The model when it is known. */
+  const maker = (builder: string, job?: Job) => (job && sessions[job.session]?.model) || who(builder)
   const needsYou = { icon: ICON.bell, alt: 'Needs you' }
 
   const dueItem = ({ row, words }: (typeof dates)[number]): Item => ({ ...needsYou, title: row.what, sub: sub(row.project, words), link: row.link })
@@ -92,13 +90,13 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
   }
   const workItem = (row: Row): Item => {
     const job = workers.find(job => job.name === row.job), runs = job?.state === 'working'
-    const used = job && who(row.builder) === 'Claude' ? sessions[job.session] : undefined
+    const used = job && sessions[job.session]
     return {
       icon: builderLogo(row.builder, runs), alt: runs ? 'Working' : 'Stopped', title: row.what, link: row.link, chat: job?.session, now: runs ? job.now : '',
-      ...about(row.project, job, maker(row.builder, job), checker(row.builder, job), runs ? ago(now - job.started) : 'Tower is checking it', used ? `${big(used.tokens)} tokens` : ''),
+      ...about(row.project, job, maker(row.builder, job), runs ? ago(now - job.started) : 'Tower is checking it', used ? `${big(used.tokens)} tokens` : ''),
     }
   }
-  const looseItem = (job: Job): Item => ({ icon: builderLogo(job.builder, true), alt: 'Working', title: job.name, ...about(job.project, job, ...job.kind === 'worker' ? [maker(job.builder, job), checker(job.builder, job)] : [], ago(now - job.started)), now: job.now, chat: job.session })
+  const looseItem = (job: Job): Item => ({ icon: builderLogo(job.builder, true), alt: 'Working', title: job.name, ...about(job.project, job, ...job.kind === 'worker' ? [maker(job.builder, job)] : [], ago(now - job.started)), now: job.now, chat: job.session })
   const idleItem = (job: Job): Item => ({ icon: builderLogo(job.builder, false), alt: 'Idle', title: job.name, ...about(job.project, job, maker(job.builder, job), 'Ready for a job'), chat: job.session })
 
   const live = workers.filter(job => job.state === 'working' && !job.waitingFor)

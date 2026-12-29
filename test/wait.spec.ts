@@ -1,5 +1,8 @@
 // On its own: it runs inside this process to look faster than every 15 seconds, so it needs the environment for itself.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { computer, worker } from './helpers.ts'
@@ -25,4 +28,16 @@ test('waiting ends when the worker stops, and gives up when nobody can say how i
   assert.equal(isOver, false, 'nothing new was written yet')
   pc.report('my-job.md', 'Status: ready to look at')
   assert.match(await early, /^my-job: still working, but it wrote a report\nreport, written 0 min ago: /)
+
+  // One of Astra's, that runs into its limit and later is cut off together with its service.
+  execFileSync('git', ['init', '-q', pc.project])
+  const service = { trusted: [pc.project] }
+  pc.answer({ service })
+  assert.equal((await pc.tower(['start', pc.project, 'gpt-job', 'astra'], 'x')).code, 0)
+  const limited = waitFor('gpt-job', 5)
+  setTimeout(() => pc.answer({ service: { ...service, turn: { status: 'failed', error: { message: 'usage limit reached' } } } }), 400)
+  assert.equal(await limited, 'gpt-job: failed usage limit reached\nno report')
+  pc.answer({ service })
+  process.kill(JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/codex.json'), 'utf8')).pid)
+  assert.equal(await waitFor('gpt-job', 5), 'gpt-job: stopped\nno report')
 })

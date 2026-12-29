@@ -82,11 +82,11 @@ export const findGh = () => onPath('gh')
 export const findGit = () => onPath('git')
 
 /** Runs a program to its end. Never throws, so one that fails cannot take the rest down with it. */
-export const run = ([file, ...before]: Program, args: string[], options: { cwd?: string; timeout?: number; env?: NodeJS.ProcessEnv } = {}) =>
+export const run = ([file, ...before]: Program, args: string[], { input = '', ...options }: { cwd?: string; timeout?: number; env?: NodeJS.ProcessEnv; input?: string } = {}) =>
   new Promise<Ran>(done => {
     const child = execFile(file, [...before, ...args], { encoding: 'utf8', maxBuffer: 1 << 26, windowsHide: true, timeout: 25_000, ...options },
       (error, stdout, stderr) => done({ ok: !error, out: stdout.trim(), err: firstLine(stderr) || firstLine(error?.message ?? '') }))
-    child.stdin?.on('error', () => {}).end()
+    child.stdin?.on('error', () => {}).end(input)
   })
 
 export const firstLine = (text: string) => text.trim().split(/\r?\n/)[0]!

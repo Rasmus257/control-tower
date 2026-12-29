@@ -7,17 +7,19 @@ import { plans } from './plans.ts'
 import { Stop } from './programs.ts'
 import { status } from './status.ts'
 import { tokens } from './tokens.ts'
-import { logs, openChat, resume, start, stop, waitFor } from './workers.ts'
+import { askTrust, logs, openChat, resume, review, start, stop, waitFor } from './workers.ts'
 
 const HELP = `Prompts come in on stdin. A size (easy, normal, hard, security, fable) picks the models, normal when left out.
   start <project-dir> <job-name> claude|astra [size]   start a background worker, built by Claude or by Astra
-  resume <job-name> [size]                             give a worker that has stopped an answer, or more to do
+  resume <job-name> [size]                             give a worker that has stopped an answer, or more to do, and Astra also while it works
+  review <job-name>                                    let Claude look for problems in what Astra built, read-only
   wait <job-name>                                      return when that worker has a new report, or is stuck or gone
-  astra <dir> review|build [size] [image ...]          run Astra in <dir> and print its answer
+  astra <dir> review|build [size] [image ...]          ask Astra one thing in <dir> and print its answer, for Claude's workers
   status [folder] [--json]                             workers, chats, open PRs and the board, for that folder's project
   plans [claude|codex]                                 how much is left of the Claude and the Codex plan
   tokens [folder]                                      new tokens today in that project, and per open Claude chat
   open <session-id>                                    open that worker in a terminal window
+  trust <project-dir>                                  open a window where Codex asks the user if they trust that project
   logs <job-name>                                      the last things that worker did
   stop <job-name>                                      close that worker, resume opens it again`
 
@@ -46,6 +48,9 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
     case 'wait':
       usage(args.length === 1)
       return waitFor(args[0]!)
+    case 'review':
+      usage(args.length === 1)
+      return review(args[0]!)
     case 'astra': {
       usage(args.length >= 2)
       const [dir, mode, size, ...images] = args
@@ -59,6 +64,8 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
       return JSON.stringify(await tokens(folder(args[0])))
     case 'open':
       return openChat(args[0] ?? '')
+    case 'trust':
+      return askTrust(folder(args[0]))
     case 'logs':
       usage(args.length === 1)
       return logs(args[0]!)

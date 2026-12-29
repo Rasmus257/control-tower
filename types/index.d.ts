@@ -32,7 +32,7 @@ export type Seen = { at: number; data: Overview | null; error: string }
 /** What `plans` prints, one for each plan that answered: percent left, when it fills up again, and limits for single models. */
 export type Plan = { name: 'Claude' | 'Codex'; left: number; resets: string; others: { name: string; left: number }[] }
 
-/** What `tokens <folder>` prints: new tokens today in this scope, and model and tokens of each Claude chat it has seen running in the last week. */
+/** What `tokens <folder>` prints: new tokens today in this scope, and model and tokens of each chat it has seen running in the last week. Astra's model stays empty, it goes by its name. */
 export type Sessions = Record<string, { model: string; tokens: number }>
 export type Tokens = { today: number; sessions: Sessions }
 

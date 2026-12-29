@@ -17,7 +17,7 @@ test('a brief arrives letter for letter, whatever is in it', async () => {
   const pc = computer(), brief = '--help me: "quotes" \'single\' $HOME `ls` 100% C:\\temp\\\n\n- list ^& | < > åäö 🚀 !'
   const { code, out } = await pc.tower(['start', pc.project, 'my-job', 'claude'], brief)
   assert.equal(code, 0)
-  assert.match(out, /started abc123\nClaude: opus, high effort\. Astra: gpt-6\.3-astra, high effort\./)
+  assert.match(out, /started abc123\nClaude: opus, high effort\. Astra: gpt-6\.3-astra, high effort, reviews\./)
   const [call] = pc.launches()
   assert.ok(promptOf(call!).endsWith(`THE JOB:\n${brief}`))
   assert.equal(call!.args.at(-2), '--')
@@ -31,7 +31,7 @@ test('a size picks the models, and models.json can name others', async () => {
   assert.deepEqual([flag(pc.launches()[0]!, '--model'), flag(pc.launches()[0]!, '--effort')], ['sonnet', 'medium'])
   pc.report('../models.json', '{ "easy": { "claude": ["haiku", "low"] } }')
   const { out } = await pc.tower(['start', pc.project, 'two', 'claude', 'easy'], 'x')
-  assert.match(out, /Claude: haiku, low effort\. Astra: gpt-6\.2-sol, medium effort/)
+  assert.match(out, /Claude: haiku, low effort\.$/)
   pc.report('../models.json', '{ easy')
   assert.match((await pc.tower(['start', pc.project, 'three', 'claude', 'easy'], 'x')).err, /models\.json is not valid JSON/)
 })
@@ -121,14 +121,6 @@ test('a wrong start says what is wrong and starts nothing', async () => {
   assert.equal(pc.launches().length, 0)
 })
 
-test('who builds a job is known from the start, before it is on the board', async () => {
-  const pc = computer()
-  for (const builder of ['astra', 'claude']) assert.equal((await pc.tower(['start', pc.project, `mod-${builder}`, builder], 'x')).code, 0)
-  pc.answer({ agents: { out: JSON.stringify(['mod-astra', 'mod-claude', 'mod-other'].map(name => worker(name, 'working', pc.project))) } })
-  const { jobs } = JSON.parse((await pc.tower(['status', pc.project, '--json'])).out)
-  assert.deepEqual(jobs.map((job: { builder: string }) => job.builder), ['astra', 'claude', ''])
-})
-
 test('without Codex Claude still builds, and is not told to call Astra', { skip: process.platform === 'win32' && 'the Codex app from the Store may be here' }, async () => {
   const pc = computer(), without = { TOWER_CODEX: '', PATH: join(pc.root, 'bin') }
   assert.equal((await pc.tower(['start', pc.project, 'my-job', 'claude'], 'x', without)).code, 0)
@@ -163,7 +155,7 @@ test('with a size it goes on with stronger models, under the same name', async (
   assert.deepEqual([flag(call!, '--model'), flag(call!, '--effort'), flag(call!, '--name'), pc.calls().some(call => call.args[0] === 'stop')], ['opus', 'xhigh', 'my-job', false])
   assert.match(promptOf(call!), /^x\n\nFrom Tower: this is a hard job now, so call Astra with hard too\.\n/)
   await pc.tower(['resume', 'my-job', 'security'], 'x')
-  assert.match(promptOf(pc.launches()[1]!), /call Astra with security too\. From here on you build it yourself, Astra only reviews\./)
+  assert.match(promptOf(pc.launches()[1]!), /call Astra with security too\.\n/)
 })
 
 test('a worker that cannot go on is not closed first, and if it was, the message says so', async () => {
@@ -271,7 +263,7 @@ test('a text that is passed on cannot end early and run as commands', async () =
 test('the manager chat may not run Astra without asking', () => {
   const [line] = readFileSync(new URL('../skills/tower/SKILL.md', import.meta.url), 'utf8').match(/^allowed-tools:.*$/m)!
   const commands = [...line!.matchAll(/tower\.mjs" (\S+?)(?: \*)?\)/g)].map(match => match[1])
-  assert.deepEqual(commands.sort(), ['logs', 'open', 'plans', 'resume', 'start', 'status', 'stop', 'tokens', 'wait'])
+  assert.deepEqual(commands.sort(), ['logs', 'open', 'plans', 'resume', 'review', 'start', 'status', 'stop', 'tokens', 'trust', 'wait'])
 })
 
 test('Astra never builds where programs keep their settings, but does in a worktree', async () => {
@@ -347,7 +339,7 @@ test('Astra builds in a git project or where Tower has a worker, and nowhere els
 })
 
 test("workers follow the user's own rules, and without any never merge or message", async () => {
-  const pc = computer(), start = async (name: string) => { await pc.tower(['start', pc.project, name, 'claude'], 'x'); return promptOf(pc.launches().at(-1)!) }
+  const pc = computer(), start = async (name: string) => { assert.equal((await pc.tower(['start', pc.project, name, 'claude'], 'x')).err, ''); return promptOf(pc.launches().at(-1)!) }
   const before = await start('one')
   assert.ok(!before.includes('AGENTS.md'))
   assert.match(before, /Never merge\. Never send a message to a person\./)

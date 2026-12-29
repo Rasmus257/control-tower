@@ -29,15 +29,15 @@ const isSettings = (dir: string) => {
   return isInside(path, home) && /^(\.|(AppData|Library)([\\/]|$))/i.test(relative(home, path)) || programs().some(own => isInside(path, own))
 }
 
-/** A build writes without asking and has internet, so it stays inside a git project or a folder Tower has a worker in. */
-const mayBuildIn = async (dir: string) => {
+/** A build has internet and is not watched, so it stays inside a git project, a folder Tower has a worker in, or one that Codex may work in. */
+export const mayBuildIn = async (dir: string, isTrusted = false) => {
   const isFine = (path: string) => path !== '' && !holdsMore(path) && !isSettings(path)
   const holds = (project: string) => isFine(project) && isInside(real(dir), real(project))
   const top = await topOf(dir)
   // Only where programs keep worktrees: ~/.codex/worktrees or ~/.config/superpowers/worktrees. Anywhere else in there, what Astra writes could be loaded as settings.
   const isPlaced = !isSettings(top) || /^\.(\w[^\\/]*|config[\\/][^\\/]+)[\\/]worktrees[\\/]/i.test(relative(real(homedir()), real(top)))
   const isWorktree = top !== '' && isPlaced && !holdsMore(top) && isInside(real(dir), real(top)) && isFine(await originalOf(top))
-  return isWorktree || isFine(dir) && (holds(top) || (await workerFolders()).some(holds))
+  return isWorktree || isFine(dir) && (isTrusted || holds(top) || (await workerFolders()).some(holds))
 }
 
 export const astra = async (dir: string, mode: string | undefined, size: Size, images: string[], prompt: string) => {

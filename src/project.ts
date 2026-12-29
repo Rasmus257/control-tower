@@ -49,6 +49,30 @@ const timesIn = (text: string, path: string) => {
   return times
 }
 
+/** Where a new worktree goes: in the folder the project has most of them in, or in one next to it. */
+export const treePlace = async (project: string, job: string) => {
+  const parents = (await checkoutsOf(project)).slice(1).map(tree => slash(dirname(tree))).filter(dir => isInside(dir, project) || !dir.includes('/.'))
+  const times = (dir: string) => parents.filter(one => one === dir).length
+  const place = `${parents.sort((a, b) => times(b) - times(a))[0] ?? `${project}-worktrees`}/${job}`
+  let free = place
+  for (let n = 2; existsSync(free); n++) free = `${place}-${n}`
+  return free
+}
+
+const NOT_WRITTEN = ['*.lock', '*package-lock.json', '*pnpm-lock.yaml'].map(name => `:(exclude)${name}`)
+/** All that is different from the main branch, committed or not. */
+export const changesIn = async (dir: string) => {
+  let base = 'HEAD'
+  for (const main of ['origin/HEAD', 'origin/main', 'origin/master', 'main', 'master']) {
+    const { ok, out } = await git(dir, 'merge-base', 'HEAD', main)
+    if (!ok) continue
+    base = out
+    break
+  }
+  const [diff, added] = await Promise.all([git(dir, 'diff', base, '--', '.', ...NOT_WRITTEN), git(dir, 'ls-files', '--others', '--exclude-standard')])
+  return [diff.out, added.out && `New files that are not in git yet:\n${added.out}`].filter(Boolean).join('\n\n')
+}
+
 const LOOKED = 4
 /**
  * The name of the worktree a worker is in, from what it wrote. Claude Code does not say, but workers use its full path in all they do.
