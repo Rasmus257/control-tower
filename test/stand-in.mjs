@@ -19,7 +19,7 @@ keep({
   args,
   input,
   cwd: process.cwd(),
-  key: (process.env.OPENAI_API_KEY ?? '') + (process.env.CODEX_API_KEY ?? ''),
+  key: ['OPENAI_API_KEY', 'CODEX_API_KEY', 'PGPASSWORD'].map(name => process.env[name] ?? '').join(''),
 })
 
 if (args.includes('--listen')) {
@@ -37,7 +37,9 @@ if (args[0] === 'app-server') {
   for await (const line of createInterface({ input: process.stdin })) {
     const { id, method } = JSON.parse(line)
     if (method === 'account/rateLimits/read' && !answers.limits) process.exit(1)
-    if (id)
+    if (method === 'permissionProfile/list' && answers.service?.isOld)
+      console.log(JSON.stringify({ id, error: { message: 'unknown method' } }))
+    else if (id)
       console.log(JSON.stringify({ id, result: { rateLimits: answers.limits, config: configOf(answers.service) } }))
   }
   process.exit(0)

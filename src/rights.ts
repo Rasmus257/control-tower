@@ -34,25 +34,36 @@ const CLOSED = [
 export const canClose = (windows?: Windows) =>
   process.platform !== 'win32' || ['elevated', 'mxc'].includes(windows?.sandbox ?? '')
 export const CANNOT_CLOSE =
-  'Codex\'s sandbox on this computer is the simple one, so a job for Astra can also read your keys and sign-ins. Its stronger one keeps them closed: sandbox = "elevated" under [windows] in Codex\'s config.toml'
+  "Codex's sandbox on this computer is the simple one, so a job for Astra can also read your keys and sign-ins, and with Tower's own key get out of the sandbox. Its stronger one keeps them closed: sandbox = \"elevated\" under [windows] in Codex's config.toml"
+
+export const TOO_OLD = 'this Codex is too old to keep your keys closed to a job. Update it, and try again'
+
+/** Codex hands all of your environment to what a job runs, unless it is told to leave out names with KEY, SECRET or TOKEN in them. */
+const ENVIRONMENT = { shell_environment_policy: { ignore_default_excludes: false } }
 
 /** As settings for Codex: a build writes in its own folder and in `more`, and has internet. A review only reads. */
 export const rights = (mode: 'review' | 'build', isStrong: boolean, more: string[] = []) => {
   const isBuild = mode === 'build'
   if (!isStrong)
     return {
+      ...ENVIRONMENT,
       sandbox_mode: isBuild ? 'workspace-write' : 'read-only',
       sandbox_workspace_write: { network_access: true, writable_roots: more },
     }
   const closed = CLOSED.filter(path => existsSync(path)).flatMap(path => [path, real(path)])
   return {
+    ...ENVIRONMENT,
     default_permissions: PROFILE,
     permissions: {
       [PROFILE]: {
         extends: isBuild ? ':workspace' : ':read-only',
         network: { enabled: isBuild },
         workspace_roots: Object.fromEntries(more.map(dir => [dir, true])),
-        filesystem: Object.fromEntries(closed.map(path => [path, 'deny'])),
+        filesystem: {
+          // A hook left in .claude would run without a sandbox, the next time Claude is opened there.
+          ...(isBuild && { ':workspace_roots': { '.': 'write', '.claude': 'read' } }),
+          ...Object.fromEntries(closed.map(path => [path, 'deny'])),
+        },
       },
     },
   }

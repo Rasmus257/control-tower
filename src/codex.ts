@@ -28,12 +28,14 @@ const CLIENT = { clientInfo: { name: 'control-tower', title: 'Tower', version: '
 const addressOf = (port?: number) => `ws://127.0.0.1:${port}`
 
 /**
- * Without the API keys all of it comes from the plan, and a key lying around is never billed. Without what a Claude chat sets,
- * because the service goes on when that chat is long gone.
+ * Without the API keys all of it comes from the plan, and a key lying around is never billed. Without passwords, because a job
+ * could read them. Without what a Claude chat sets, because the service goes on when that chat is long gone.
  */
 export const codexEnv = () =>
   Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !/^(OPENAI_API_KEY$|CODEX_API_KEY$|CLAUDE)/i.test(name)),
+    Object.entries(process.env).filter(
+      ([name]) => !/^(OPENAI_API_KEY$|CODEX_API_KEY$|CLAUDE)|PASS|CREDENTIAL|_PAT$/i.test(name),
+    ),
   )
 
 const connect = (port: number) =>

@@ -10,7 +10,7 @@ import { HOME, real } from './home.ts'
 import { modelsFor, type Size } from './models.ts'
 import { type Program, Stop } from './programs.ts'
 import { isInside, originalOf, topOf } from './project.ts'
-import { asFlags, canClose, rights, type Windows } from './rights.ts'
+import { asFlags, canClose, rights, TOO_OLD, type Windows } from './rights.ts'
 
 const programs = () =>
   [process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME].filter(own => !!own).map(own => real(own!))
@@ -68,7 +68,10 @@ export const astra = async (dir: string, mode: string | undefined, size: Size, i
   if (missing) throw new Stop(`no such image: ${missing}`)
   const codex = needCodex()
   const [file, ...before] = codex
-  const may = rights(mode, await isStrong(codex, dir))
+  const isClosed = await isStrong(codex, dir)
+  // An older Codex skips settings it does not know, and would give it more.
+  if (isClosed && !(await askOnce(codex, 'permissionProfile/list', { cwd: dir }))) throw new Stop(TOO_OLD)
+  const may = rights(mode, isClosed)
   const [model, effort] = modelsFor(size).astra
   const own = mkdtempSync(join(tmpdir(), 'tower-'))
   const answer = join(own, 'answer')

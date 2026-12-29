@@ -101,7 +101,7 @@ test('git settings that a worker made itself are never used', async () => {
   assert.equal(existsSync(mark), false)
 })
 
-test('Astra can write in its own two folders only, and cannot read your keys, sign-ins or chats', async () => {
+test('Astra can write in its own two folders only, and cannot get at your keys, sign-ins or chats', async () => {
   const pc = computer()
   repo(pc.project)
   const secrets = ['.ssh', '.aws', '.claude/projects', '.codex/sessions', 'Library/Keychains']
@@ -119,7 +119,11 @@ test('Astra can write in its own two folders only, and cannot read your keys, si
     slash(join(pc.home, 'reports/my-job')),
     `${slash(pc.project)}-worktrees/my-job`,
   ])
-  assert.deepEqual([...new Set(Object.values(filesystem))], ['deny'])
+  // In .claude it could leave a hook, which the next Claude there runs without any sandbox.
+  const { ':workspace_roots': own, ...closed } = filesystem
+  assert.deepEqual(own, { '.': 'write', '.claude': 'read' })
+  assert.deepEqual([...new Set(Object.values(closed))], ['deny'])
+  assert.deepEqual(config.shell_environment_policy, { ignore_default_excludes: false })
   // The first one holds the key to Codex's service, which would start a session that may do everything.
   for (const path of ['.cache/control-tower', ...secrets, '.codex/auth.json', '.claude/.credentials.json', '.npmrc'])
     assert.ok(filesystem[join(pc.root, path)], path)
@@ -136,7 +140,13 @@ test('Astra can write in its own two folders only, and cannot read your keys, si
   assert.ok(review!.includes('default_permissions="tower"') && !review!.includes('--sandbox'))
   assert.match(review!, /permissions=\{"tower"=\{"extends"=":read-only","network"=\{"enabled"=false\}/)
   assert.match(build!, /permissions=\{"tower"=\{"extends"=":workspace","network"=\{"enabled"=true\}/)
-  for (const args of [review, build]) assert.ok(args!.includes(`${JSON.stringify(join(pc.root, '.ssh'))}="deny"`))
+  assert.ok(!review!.includes('"write"'))
+  for (const args of [review, build]) {
+    assert.ok(args!.includes(`${JSON.stringify(join(pc.root, '.ssh'))}="deny"`))
+    assert.ok(args!.includes('shell_environment_policy={"ignore_default_excludes"=false}'))
+  }
+  const withKeys = pc.calls().filter(call => call.me === 'codex' && call.key)
+  assert.deepEqual(withKeys, [])
 })
 
 test('a Codex that is too old for that gets no job, and one that cannot do it on Windows says so', async () => {
@@ -145,6 +155,8 @@ test('a Codex that is too old for that gets no job, and one that cannot do it on
   pc.answer({ service: { trusted: [pc.project], isOld: true } })
   assert.match((await start(pc)).err, /Codex is too old/)
   assert.deepEqual(asked(pc, 'turn/start'), [])
+  assert.match((await pc.tower(['astra', pc.project, 'review'], 'x')).err, /Codex is too old/)
+  assert.ok(!pc.calls().some(call => call.args[0] === 'exec'))
   pc.answer({ service: { trusted: [pc.project], sandbox: 'unelevated' } })
   const { out } = await start(pc)
   const { config } = asked(pc, 'thread/start').at(-1)!
@@ -152,6 +164,7 @@ test('a Codex that is too old for that gets no job, and one that cannot do it on
     [/can also read your keys/.test(out), config.sandbox_mode, config.default_permissions],
     WINDOWS ? [true, 'workspace-write', undefined] : [false, undefined, 'tower'],
   )
+  assert.deepEqual(config.shell_environment_policy, { ignore_default_excludes: false })
   pc.answer({ service: { sandbox: null }, codex: { out: 'fine' } })
   await pc.tower(['astra', pc.project, 'review'], 'x')
   const { args } = pc.calls().find(call => call.args[0] === 'exec')!

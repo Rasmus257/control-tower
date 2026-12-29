@@ -7,7 +7,7 @@ import { CACHE, folderOf, slash } from './home.ts'
 import { type Choice, modelsFor, type Size, type Wanted } from './models.ts'
 import { firstLine, parse, Stop } from './programs.ts'
 import { isSame, originalOf, topOf, treePlace } from './project.ts'
-import { CANNOT_CLOSE, canClose, PROFILE, rights, type Windows } from './rights.ts'
+import { CANNOT_CLOSE, canClose, PROFILE, rights, TOO_OLD, type Windows } from './rights.ts'
 import { WEEK } from './shared.ts'
 
 /** What Tower remembers of one. All the rest is in Codex. */
@@ -153,8 +153,7 @@ type Opened = { thread: { id: string }; activePermissionProfile?: { id: string }
 /** Starts a session or opens it again, with its rights. An older Codex skips settings it does not know, and would give it more. */
 const open = async (codex: Codex, method: 'thread/start' | 'thread/resume', params: object, config: Config) => {
   const opened = await codex.call<Opened>(method, params)
-  if (canClose(config.windows) && opened.activePermissionProfile?.id !== PROFILE)
-    throw new Stop('this Codex is too old to keep your keys closed to a job. Update it, and try again')
+  if (canClose(config.windows) && opened.activePermissionProfile?.id !== PROFILE) throw new Stop(TOO_OLD)
   return opened
 }
 

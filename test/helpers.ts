@@ -18,6 +18,11 @@ import { fileURLToPath } from 'node:url'
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 const STAND_IN = at('./stand-in.mjs')
 
+// A test says that something started an hour ago, and GitHub's computers were only just turned on.
+const ON_FOR_DAYS = `--import data:text/javascript,${encodeURIComponent(
+  "import os from 'node:os'; import { syncBuiltinESMExports } from 'node:module'; os.uptime = () => 1e6; syncBuiltinESMExports()",
+)}`
+
 const NPM_CMD = `@ECHO off
 GOTO start
 :find_dp0
@@ -87,7 +92,9 @@ export const computer = () => {
     TMPDIR: root,
     OPENAI_API_KEY: 'secret',
     CODEX_API_KEY: 'secret',
+    PGPASSWORD: 'secret',
     CLAUDE_CONFIG_DIR: '',
+    NODE_OPTIONS: ON_FOR_DAYS,
   }
   const answer = (answers: Record<string, Answer | object>) =>
     writeFileSync(

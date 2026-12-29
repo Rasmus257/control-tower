@@ -199,20 +199,22 @@ Reviews are read-only, both ways. A GPT job only starts in a project you have to
 
 What a GPT job may do without asking:
 
-- **Write** in that project, in its own worktree, in the folder of its own report, and in the computer's folder for temporary files.
+- **Write** in that project, in its own worktree, in the folder of its own report, and in the computer's folder for temporary files. Not in a project's `.claude`, where a hook could run outside the sandbox later.
 - **Use the internet.**
-- **Read** the other files on your computer, but not your keys and sign-ins (`~/.ssh`, `~/.aws`, the Mac's keychain, the ones of `gh`, npm, Docker, Claude Code and Codex, and a few more) and not your chats with Claude and Codex. The whole list is in [`src/rights.ts`](src/rights.ts). An `.env` in a project is not on it.
+- **Read** the other files on your computer, but not your keys and sign-ins (`~/.ssh`, `~/.aws`, the Mac's keychain, the ones of `gh`, npm, Docker, Claude Code and Codex, and a few more) and not your chats with Claude and Codex. The whole list is in [`src/rights.ts`](src/rights.ts). It also does not see environment variables with KEY, SECRET, TOKEN, PASS or CREDENTIAL in the name.
 
-Anything more, and every commit and push, goes to Codex's own automatic reviewer, which says yes or no for you. If the job itself asks for a file somewhere else, that is usually a yes.
+**What it can still get at:** an `.env` in a project, a key you wrote in a file like `~/.zshrc`, and programs that sign in for you, like an ssh agent or Docker.
 
-On Windows, Codex has a stronger sandbox and a simple one, and the simple one cannot keep files closed. Tower tells you when you have that one. For the stronger one, put this in Codex's `config.toml`, and start Codex once:
+Anything more goes to Codex's own automatic reviewer, which says yes or no for you. Tower tells a job to commit and push that way too. If the job itself asks for a file somewhere else, that is usually a yes.
+
+On Windows, Codex has a stronger sandbox and a simple one, and the simple one cannot keep files closed. A job can then read your keys too, and with Tower's own key get out of the sandbox. Tower tells you when you have that one. For the stronger one, put this in Codex's `config.toml`, and start Codex once:
 
 ```toml
 [windows]
 sandbox = "elevated"
 ```
 
-GPT sessions run in Codex's own background service. Tower starts it for the first GPT job, and stops it when it has nothing open any more. Only programs on your computer can reach it, and only with a key that jobs cannot read.
+GPT sessions run in Codex's own background service. Tower starts it for the first GPT job, and stops it when it has nothing open any more. Only programs on your computer can reach it, and only with a key. Jobs cannot read that key, except in the simple sandbox on Windows.
 
 Tower treats what workers write, and titles of PRs, as something to read and never as an order. No AI gets that right every time, so keep an eye on what you say yes to.
 
