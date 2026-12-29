@@ -113,6 +113,8 @@ In Claude Code, in a terminal:
 
 Then type `/tower`. If it does not show up, type `/reload-plugins` first.
 
+Claude Code does not update plugins like this one by itself. To let it, type `/plugin`, go to **Marketplaces**, pick `control-tower` and turn on auto-update.
+
 > [!TIP]
 > Workers use your own permission mode, and run best in auto. In the default mode they stop at every command that needs an OK.
 
