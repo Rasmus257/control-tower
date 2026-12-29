@@ -46,9 +46,10 @@ You do not have to pick a model. Tower looks at how hard the job is and picks fo
 | Most jobs | Opus | Astra |
 | Strange bugs, expensive mistakes | Opus, thinking harder | Astra, thinking harder |
 | Security | Mythos, or Opus if you do not have it | Astra, only to review |
-| When you ask for the big one | Fable | Astra, thinking harder |
 
 If a job turns into something bigger, the same worker can move up to a stronger model and keep everything it knows. That happens rarely.
+
+Want Fable on a job? Just say so. Tower never picks it by itself.
 
 ## Install
 
@@ -75,7 +76,7 @@ Then type `/tower`.
 | `/tower` | open Tower and see what is going on |
 | "remake the 404 page" | start a job, in loose words |
 | `/tower remake the 404 page` | do both at once |
-| "let GPT do it", "use the big model", "both, I want to pick" | decide more yourself |
+| "let GPT do it", "use Fable", "both, I want to pick" | decide more yourself |
 | `/tower-panel` | open the panel again |
 
 Open the chat **in a project** and it only handles that one. Open it **in the folder your projects are in** and it handles all of them.
