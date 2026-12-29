@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { test } from 'node:test'
+import { basename, join, parse, resolve } from 'node:path'
+import { after, test } from 'node:test'
 
 import { computer, worker } from './helpers.ts'
 
@@ -203,4 +203,35 @@ test('when Astra fails, its last words are shown', async () => {
   assert.deepEqual([code, err], [1, 'tower: Astra failed\nYou have hit your usage limit'])
   assert.match((await pc.tower(['astra', pc.project, 'review', 'nope.png'], 'x')).err, /no such image: nope\.png/)
   assert.match((await pc.tower(['astra', pc.project, 'delete'], 'x')).err, /mode must be/)
+})
+
+test('Astra never builds in a folder that holds more than a project', async () => {
+  const pc = computer(), link = join(pc.root, '..', `${basename(pc.root)}-link`)
+  symlinkSync(pc.root, link, 'junction')
+  after(() => rmSync(link, { force: true }))
+  for (const dir of [pc.root, join(pc.root, '..'), parse(pc.root).root, pc.home, join(pc.home, 'reports'), link]) {
+    const { code, err } = await pc.tower(['astra', dir, 'build'], 'x')
+    assert.deepEqual([dir, code, /only builds in a project's own folder/.test(err)], [dir, 1, true])
+  }
+  assert.deepEqual(pc.calls(), [])
+})
+
+test('a text that is passed on cannot end early and run as commands', async () => {
+  const pc = computer(), marks: string[] = []
+  for (const name of ['one', 'two']) await pc.tower(['start', pc.project, name, 'claude'], 'x')
+  for (const call of pc.launches()) {
+    const found = [...promptOf(call).matchAll(/<<'([^']*)' \.\.\. (\S+)/g)]
+    assert.equal(found.length, 2)
+    for (const [, begin, end] of found) assert.deepEqual([begin, /^P-[0-9a-f]{16}$/.test(begin!)], [end, true])
+    marks.push(found[0]![1]!)
+  }
+  assert.notEqual(marks[0], marks[1])
+  const skill = readFileSync(new URL('../skills/tower/SKILL.md', import.meta.url), 'utf8')
+  assert.deepEqual([...new Set(skill.match(/<<\S+/g))], ["<<'P-${CLAUDE_SESSION_ID}'"])
+})
+
+test('the manager chat may not run Astra without asking', () => {
+  const [line] = readFileSync(new URL('../skills/tower/SKILL.md', import.meta.url), 'utf8').match(/^allowed-tools:.*$/m)!
+  const commands = [...line!.matchAll(/tower\.mjs" (\S+?)(?: \*)?\)/g)].map(match => match[1])
+  assert.deepEqual(commands.sort(), ['logs', 'open', 'plans', 'resume', 'start', 'status', 'stop', 'tokens', 'wait'])
 })

@@ -1,16 +1,27 @@
 // Astra: a GPT model, run through OpenAI's own program Codex on the user's own plan.
 import { spawnSync } from 'node:child_process'
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join, parse, resolve } from 'node:path'
 
+import { HOME } from './home.ts'
 import { modelsFor, type Size } from './models.ts'
 import { findCodex, Stop } from './programs.ts'
+import { isInside } from './project.ts'
 
 const SANDBOX = { review: 'read-only', build: 'workspace-write' }
 
+const real = (path: string) => existsSync(path) ? realpathSync.native(path) : path
+
+/** A build writes there without asking and has internet, so never where your whole home or Tower's own rules lie. */
+const tooWide = (dir: string) => {
+  const path = real(dir), tower = real(HOME)
+  return path === parse(path).root || isInside(real(homedir()), path) || isInside(tower, path) || isInside(path, tower)
+}
+
 export const astra = (dir: string, mode: string | undefined, size: Size, images: string[], prompt: string) => {
   if (mode !== 'review' && mode !== 'build') throw new Stop('mode must be review or build')
+  if (mode === 'build' && tooWide(dir)) throw new Stop(`Astra only builds in a project's own folder, not in ${dir}`)
   const missing = images.find(image => !existsSync(image))
   if (missing) throw new Stop(`no such image: ${missing}`)
   const codex = findCodex()

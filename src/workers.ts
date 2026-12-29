@@ -1,5 +1,6 @@
 // Starting workers, giving them answers, and waiting for them. A worker is a Claude Code chat that runs in the background.
 import { spawn, spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { existsSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -27,10 +28,11 @@ const ROLES = {
   alone: 'You build this. Before you finish, have a fresh subagent review your diff, check each finding yourself and fix what is real.',
 }
 
-const astraHelp = (size: Size) => `
-Calling Astra (GPT), always from the folder you are working in, with the prompt on stdin:
-- Review, read-only: node "${TOWER}" astra . review ${size} <<'P' ... P
-- Build or edit files: node "${TOWER}" astra . build ${size} <<'P' ... P
+// The end mark cannot be guessed, so a text with a line like it in a prompt never ends it and runs as commands.
+const astraHelp = (size: Size, end = `P-${randomBytes(8).toString('hex')}`) => `
+Calling Astra (GPT), always from the folder you are working in, with the prompt on stdin and exactly this end mark:
+- Review, read-only: node "${TOWER}" astra . review ${size} <<'${end}' ... ${end}
+- Build or edit files: node "${TOWER}" astra . build ${size} <<'${end}' ... ${end}
 - Images: a build prompt that says $imagegen and which file to save. Add image paths after ${size} to show Astra pictures.
 - ${size} decides how strong a model Astra gets: easy, normal or hard. Go one up if a step turns out harder than the job looked.
 Astra has web search and, in build mode, internet in the shell. It does not see this conversation, so put what it needs in the prompt. It cannot use the browser tools, and git is your job: you look at the UI, commit and push. It can take many minutes: run it in the background and wait for it. If its usage limit is reached, do its part yourself (for a review, use a fresh subagent) and say so in the report.
