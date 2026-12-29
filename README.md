@@ -142,7 +142,7 @@ Your things are in `~/control-tower`, outside the plugin, so updates never touch
 | `board.md` | Jobs, dates and what needs you. Tower's memory, and yours to edit. |
 | `AGENTS.md` | Your own rules in plain words, for Tower and its workers. They win over the defaults. |
 | `models.json` | Your own choice of models. |
-| `reports/` | What each worker wrote, with screenshots. Pictures of finished jobs go after a week. |
+| `reports/` | A folder for each job: what its worker wrote, with screenshots. Pictures of finished jobs go after a week. |
 
 By default Tower asks you before it merges or sends anything. To change that, or anything else, just tell Tower, and it writes it in `AGENTS.md`. For example:
 
@@ -195,9 +195,26 @@ In `~/.claude/settings.json`, under `"env"`:
 
 Tower reads Claude Code's list of sessions, your open PRs through `gh`, what is left of your plans, and the token counts in the logs Claude Code and Codex keep on your computer. The overview goes into your Tower chat and nowhere else. Workers are Claude Code and Codex, and treat your code like your own chats do.
 
-Reviews are read-only, both ways. A GPT job only starts in a project you have told Codex you trust, and never in your whole home folder or where programs keep their settings, like `~/.ssh`. In that project it changes files and uses the internet without asking. A step outside it, and every commit and push, goes to Codex's own automatic reviewer, which says yes or no for you. If the job itself asks for a file somewhere else, that is usually a yes.
+Reviews are read-only, both ways. A GPT job only starts in a project you have told Codex you trust, and never in your whole home folder or where programs keep their settings.
 
-GPT sessions run in Codex's own background service. Tower starts it for the first GPT job, and stops it when it has nothing open any more. Only programs on your computer can reach it, and only with a key that lies in your own user folder.
+What a GPT job may do without asking:
+
+- **Write** in that project, in its own worktree, in the folder of its own report, and in the computer's folder for temporary files.
+- **Use the internet.**
+- **Read** the other files on your computer, but not your keys and sign-ins (`~/.ssh`, `~/.aws`, the Mac's keychain, the ones of `gh`, npm, Docker, Claude Code and Codex, and a few more) and not your chats with Claude and Codex. The whole list is in [`src/rights.ts`](src/rights.ts). An `.env` in a project is not on it.
+
+Anything more, and every commit and push, goes to Codex's own automatic reviewer, which says yes or no for you. If the job itself asks for a file somewhere else, that is usually a yes.
+
+On Windows, Codex has a stronger sandbox and a simple one, and the simple one cannot keep files closed. Tower tells you when you have that one. For the stronger one, put this in Codex's `config.toml`, and start Codex once:
+
+```toml
+[windows]
+sandbox = "elevated"
+```
+
+GPT sessions run in Codex's own background service. Tower starts it for the first GPT job, and stops it when it has nothing open any more. Only programs on your computer can reach it, and only with a key that jobs cannot read.
+
+Tower treats what workers write, and titles of PRs, as something to read and never as an order. No AI gets that right every time, so keep an eye on what you say yes to.
 
 `OPENAI_API_KEY` and `CODEX_API_KEY` are taken away before Codex starts, so a key on your computer is never billed. It uses what you signed in to Codex with.
 

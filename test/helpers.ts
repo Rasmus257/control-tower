@@ -117,6 +117,7 @@ export const computer = () => {
       return this.calls().filter(call => call.args.includes('--bg'))
     },
     board: (text: string) => writeFileSync(join(home, 'board.md'), text),
+    /** A file in the folder for reports, like `my-job/report.md`. */
     report: (name: string, text = 'Status: done') => {
       mkdirSync(join(home, 'reports', name, '..'), { recursive: true })
       writeFileSync(join(home, 'reports', name), text)

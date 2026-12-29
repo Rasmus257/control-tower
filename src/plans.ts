@@ -1,10 +1,8 @@
 // What is left of the Claude and the Codex plan. Both makers' own programs answer this for free, without a model.
-import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { createInterface } from 'node:readline'
 
 import type { Plan } from '../types/index.d.ts'
-import { CLIENT, codexEnv } from './codex.ts'
+import { ANSWER_MS, askOnce } from './codex.ts'
 import { readCache, saveCache } from './home.ts'
 import { findClaude, findCodex, parse, run, Stop, type Program } from './programs.ts'
 import { planWords } from './shared.ts'
@@ -61,9 +59,6 @@ export const codexPlan = (limits: CodexLimits | null | undefined) =>
       .map(limit => ({ used: limit.usedPercent, resets: isoDate((limit.resetsAt ?? 0) * 1000) })),
   )
 
-// On a computer busy with tests this took 40 seconds.
-const SLOW_MS = 2 * 60_000
-
 // Without settings, so none of the user's plugins, hooks or servers start for this.
 const askClaude = async (claude: Program) => {
   const { out } = await run(
@@ -81,45 +76,18 @@ const askClaude = async (claude: Program) => {
       '--setting-sources',
       '',
     ],
-    { cwd: tmpdir(), timeout: SLOW_MS },
+    { cwd: tmpdir(), timeout: ANSWER_MS },
   )
   const report = out.split('\n').find(line => line.includes('"usage_report"')) ?? ''
   return parse<{ usage_report?: { rate_limits?: { limits?: ClaudeLimit[] } } }>(report)?.usage_report?.rate_limits
     ?.limits
 }
 
-const askCodex = ([file, ...before]: Program) =>
-  new Promise<CodexLimits | undefined>(done => {
-    const child = spawn(file, [...before, 'app-server'], {
-      cwd: tmpdir(),
-      env: codexEnv(),
-      windowsHide: true,
-      stdio: ['pipe', 'pipe', 'ignore'],
-    })
-    const say = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`)
-    const end = (answer?: CodexLimits) => {
-      clearTimeout(timer)
-      child.kill()
-      done(answer)
-    }
-    const timer = setTimeout(end, SLOW_MS)
-    child.on('error', () => end()).on('exit', () => end())
-    child.stdin.on('error', () => end())
-    createInterface({ input: child.stdout }).on('line', line => {
-      const got = parse<{ id?: number; result?: { rateLimits?: CodexLimits } }>(line)
-      if (got?.id === 1) {
-        say({ method: 'initialized' })
-        say({ id: 2, method: 'account/rateLimits/read' })
-      }
-      if (got?.id === 2) end(got.result?.rateLimits)
-    })
-    say({ id: 1, method: 'initialize', params: CLIENT })
-  })
-
 const ask = async (maker: Maker): Promise<Plan | null> => {
   if (maker === 'claude') return claudePlan(await askClaude(findClaude()))
   const codex = findCodex()
-  return codex && codexPlan(await askCodex(codex))
+  const answer = codex && (await askOnce<{ rateLimits?: CodexLimits }>(codex, 'account/rateLimits/read'))
+  return answer ? codexPlan(answer.rateLimits) : null
 }
 
 const planOf = async (maker: Maker): Promise<Plan[]> => {

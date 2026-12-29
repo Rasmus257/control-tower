@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
-import { serve } from './codex-service.mjs'
+import { configOf, serve } from './codex-service.mjs'
 
 const dir = process.env.STAND_IN
 const args = process.argv.slice(2)
@@ -34,10 +34,11 @@ if (args.includes('--listen')) {
 
 // Codex answers questions one line at a time, and stays open until it is stopped.
 if (args[0] === 'app-server') {
-  if (!answers.limits) process.exit(1)
   for await (const line of createInterface({ input: process.stdin })) {
-    const { id } = JSON.parse(line)
-    if (id) console.log(JSON.stringify({ id, result: { rateLimits: answers.limits } }))
+    const { id, method } = JSON.parse(line)
+    if (method === 'account/rateLimits/read' && !answers.limits) process.exit(1)
+    if (id)
+      console.log(JSON.stringify({ id, result: { rateLimits: answers.limits, config: configOf(answers.service) } }))
   }
   process.exit(0)
 }

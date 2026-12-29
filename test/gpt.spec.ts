@@ -37,21 +37,9 @@ test("Astra's job is a session of its own in Codex, and no Claude is started for
   const [turn] = asked(pc, 'turn/start')
   const text = turn!.input[0].text
   assert.deepEqual(
-    [
-      slash(thread!.cwd),
-      thread!.model,
-      turn!.effort,
-      thread!.sandbox,
-      thread!.approvalPolicy,
-      thread!.approvalsReviewer,
-    ],
-    [slash(pc.project), 'gpt-6.3-astra', 'high', 'workspace-write', 'on-request', 'auto_review'],
+    [slash(thread!.cwd), thread!.model, turn!.effort, thread!.approvalPolicy, thread!.approvalsReviewer],
+    [slash(pc.project), 'gpt-6.3-astra', 'high', 'on-request', 'auto_review'],
   )
-  // Outside the project it may only write its report and its own worktree.
-  assert.deepEqual(thread!.config.sandbox_workspace_write.writable_roots.map(slash), [
-    slash(join(pc.home, 'reports')),
-    tree,
-  ])
   assert.ok(text.endsWith('THE JOB:\nFix "it" åäö 🚀'))
   assert.ok(text.includes(`git worktree add "${tree}"`))
   assert.match(text, /Never merge\. Never send a message to a person\./)
@@ -180,7 +168,7 @@ test('it gets a message while it works, and more to do when it is done', async (
   const { pc, service } = withCodex()
   const resume = (...size: string[]) => pc.tower(['resume', 'my-job', ...size], 'Use blue')
   await start(pc)
-  pc.report('my-job.md', 'first')
+  pc.report('my-job/report.md', 'first')
   assert.match((await resume()).out, /still working and has it now/)
   assert.deepEqual(
     asked(pc, 'turn/steer').map(call => [call.expectedTurnId, call.input[0].text]),
@@ -188,14 +176,14 @@ test('it gets a message while it works, and more to do when it is done', async (
   )
   assert.match((await resume('hard')).err, /only gets another size or model when it has stopped/)
   assert.match((await resume('normal')).out, /still working and has it now/)
-  assert.equal(pc.has('my-job.md'), true)
+  assert.equal(pc.has('my-job/report.md'), true)
 
   service({ turn: { status: 'completed' }, fails: { 'turn/start': 'usage limit' } })
   assert.match((await resume()).err, /usage limit/)
-  assert.equal(readFileSync(join(pc.home, 'reports/my-job.md'), 'utf8'), 'first')
+  assert.equal(readFileSync(join(pc.home, 'reports/my-job/report.md'), 'utf8'), 'first')
   service({ turn: { status: 'completed' }, isLoaded: false })
   assert.equal((await resume('hard')).code, 0)
-  assert.deepEqual([pc.has('my-job.md'), pc.has('my-job.old.md')], [false, true])
+  assert.deepEqual([pc.has('my-job/report.md'), pc.has('my-job/report.old.md')], [false, true])
   const again = asked(pc, 'thread/resume').at(-1)!
   const turn = asked(pc, 'turn/start').at(-1)!
   // Codex forgets these when it puts a session away.
@@ -204,7 +192,10 @@ test('it gets a message while it works, and more to do when it is done', async (
     [asked(pc, 'thread/start')[0]!.approvalsReviewer, asked(pc, 'thread/start')[0]!.config],
   )
   assert.equal(turn.effort, 'xhigh')
-  assert.match(turn.input[0].text, /^Use blue\n\nFrom Tower: when you are done, write a new report/)
+  assert.match(
+    turn.input[0].text,
+    /^Use blue\n\nFrom Tower: when you are done, write a new report, as .*\/reports\/my-job\/report\.md\./,
+  )
 })
 
 test('it is stopped by its name, and a name that works is not used twice', async () => {

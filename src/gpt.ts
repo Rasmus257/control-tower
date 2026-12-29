@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { basename } from 'node:path'
 
 import { type Codex, loadedIn, lookAtCodex, withCodex } from './codex.ts'
-import { CACHE, real, REPORTS, slash } from './home.ts'
+import { CACHE, folderOf, slash } from './home.ts'
 import { type Choice, modelsFor, type Size, type Wanted } from './models.ts'
 import { firstLine, parse, Stop } from './programs.ts'
-import { originalOf, topOf, treePlace } from './project.ts'
+import { isSame, originalOf, topOf, treePlace } from './project.ts'
+import { CANNOT_CLOSE, canClose, PROFILE, rights, type Windows } from './rights.ts'
 import { WEEK } from './shared.ts'
 
 /** What Tower remembers of one. All the rest is in Codex. */
@@ -14,6 +15,8 @@ export type Gpt = {
   name: string
   thread: string
   cwd: string
+  /** The git project it was started in, empty when it was in none. */
+  project?: string
   tree: string
   size: Size
   brief: string
@@ -43,9 +46,9 @@ const HOUR = 60 * 60_000
 const fileOf = (name: string) => `${DIR}/${name}.json`
 
 /** A file for each, so two that start at the same moment never lose each other. */
-const keepGpt = ({ name, thread, cwd, tree, size, brief, started, isClosed }: Gpt) => {
+const keepGpt = ({ name, thread, cwd, project, tree, size, brief, started, isClosed }: Gpt) => {
   mkdirSync(DIR, { recursive: true, mode: 0o700 })
-  writeFileSync(fileOf(name), JSON.stringify({ name, thread, cwd, tree, size, brief, started, isClosed }))
+  writeFileSync(fileOf(name), JSON.stringify({ name, thread, cwd, project, tree, size, brief, started, isClosed }))
 }
 export const gptCalled = (name: string) =>
   existsSync(fileOf(name)) ? parse<Gpt>(readFileSync(fileOf(name), 'utf8')) : null
@@ -111,41 +114,49 @@ export const recentGpt = async (): Promise<(Gpt & GptState)[]> => {
   return workers.map((worker, index) => ({ ...worker, ...(states?.[index] ?? AWAY) }))
 }
 
-const comparable = (path: string) => slash(real(path)).toLowerCase()
+type Config = {
+  projects?: Record<string, { trust_level?: string }>
+  project_doc_fallback_filenames?: string[] | null
+  windows?: Windows
+}
+const configFor = async (codex: Codex, dir: string) =>
+  (await codex.call<{ config: Config }>('config/read', { cwd: dir })).config
 
 /**
  * Codex runs what a project's own settings say, so it asks you once if you trust the project. Starting a session through the service
  * would skip that question and write down a yes, so Tower looks first and never says it for you.
  */
-const checkTrust = async (codex: Codex, dir: string, top: string, original: string) => {
-  type Config = {
-    projects?: Record<string, { trust_level?: string }>
-    project_doc_fallback_filenames?: string[] | null
-  }
-  const { config } = await codex.call<{ config: Config }>('config/read', { cwd: dir })
-  const trusted = Object.entries(config.projects ?? {})
-    .filter(([, project]) => project.trust_level === 'trusted')
-    .map(([path]) => comparable(path))
-  if (![dir, top, original].some(path => path !== '' && trusted.includes(comparable(path)))) {
+const checkTrust = ({ projects = {} }: Config, dir: string, top: string, original: string) => {
+  const mine = [dir, top, original].filter(Boolean)
+  const isTrusted = Object.entries(projects).some(
+    ([path, { trust_level }]) => trust_level === 'trusted' && mine.some(one => isSame(one, path)),
+  )
+  if (!isTrusted)
     throw new Stop(
       `Codex does not know this project yet, and only the user can say that they trust it. Run: trust "${original || top || dir}"`,
     )
-  }
-  return config
 }
 
 /** The same every time: Codex forgets these when it puts a session away. */
-const settings = (worker: Pick<Gpt, 'tree'>, docs: string[] = []) => ({
+const settings = ({ name, tree }: Pick<Gpt, 'name' | 'tree'>, config: Config) => ({
   // Inside its folders it works freely. A step outside them, which a commit is too, goes to Codex's own reviewer and not to you.
   approvalPolicy: 'on-request',
   approvalsReviewer: 'auto_review',
-  sandbox: 'workspace-write',
   config: {
+    ...rights('build', canClose(config.windows), [folderOf(name), tree].filter(Boolean)),
     web_search: 'live',
-    sandbox_workspace_write: { network_access: true, writable_roots: [REPORTS, worker.tree].filter(Boolean) },
-    project_doc_fallback_filenames: [...new Set([...docs, 'CLAUDE.md'])],
+    project_doc_fallback_filenames: [...new Set([...(config.project_doc_fallback_filenames ?? []), 'CLAUDE.md'])],
   },
 })
+
+type Opened = { thread: { id: string }; activePermissionProfile?: { id: string } | null }
+/** Starts a session or opens it again, with its rights. An older Codex skips settings it does not know, and would give it more. */
+const open = async (codex: Codex, method: 'thread/start' | 'thread/resume', params: object, config: Config) => {
+  const opened = await codex.call<Opened>(method, params)
+  if (canClose(config.windows) && opened.activePermissionProfile?.id !== PROFILE)
+    throw new Stop('this Codex is too old to keep your keys closed to a job. Update it, and try again')
+  return opened
+}
 
 /** People say "luna", Codex wants "gpt-6-luna". Its list starts with the newest, so that one wins. */
 const choiceFor = async (codex: Codex, { size, model }: Wanted): Promise<Choice> => {
@@ -157,16 +168,21 @@ const choiceFor = async (codex: Codex, { size, model }: Wanted): Promise<Choice>
   return [found, effort]
 }
 
-const say = (codex: Codex, thread: string, choice: Choice | undefined, text: string) =>
+const say = (codex: Codex, thread: string, config: Config, choice: Choice | undefined, text: string) =>
   codex.call('turn/start', {
     threadId: thread,
     input: [{ type: 'text', text }],
+    // Said again, because in a terminal that joined it other rights can have been picked.
+    ...(canClose(config.windows) && { permissions: PROFILE }),
     ...(choice && { model: choice[0], effort: choice[1] }),
   })
 
 /** Opens it with its own settings. */
-const load = (codex: Codex, worker: Gpt) =>
-  codex.call('thread/resume', { threadId: worker.thread, ...settings(worker) })
+const load = async (codex: Codex, worker: Gpt) => {
+  const config = await configFor(codex, worker.cwd)
+  await open(codex, 'thread/resume', { threadId: worker.thread, ...settings(worker, config) }, config)
+  return config
+}
 
 /** Starts one. The prompt gets the place for its worktree, empty when it does not need one. */
 export const startGpt = async (
@@ -177,24 +193,24 @@ export const startGpt = async (
   prompt: (tree: string) => string,
   begin: Begin,
 ) => {
-  const top = await topOf(dir)
+  const top = topOf(dir)
   const original = await originalOf(top)
   return withCodex(async codex => {
-    const { project_doc_fallback_filenames: docs } = await checkTrust(codex, dir, top, original)
+    const config = await configFor(codex, dir)
+    checkTrust(config, dir, top, original)
     const choice = await choiceFor(codex, wanted)
     const tree = top && !original ? await treePlace(top, name) : ''
     const { thread } = await begin(async () => {
-      const started = await codex.call<{ thread: { id: string } }>('thread/start', {
-        cwd: dir,
-        model: choice[0],
-        ...settings({ tree }, docs ?? []),
-      })
-      keepGpt({ name, thread: started.thread.id, cwd: slash(dir), tree, size: wanted.size, brief, started: Date.now() })
-      await codex.call('thread/name/set', { threadId: started.thread.id, name })
-      await say(codex, started.thread.id, choice, prompt(tree))
+      const params = { cwd: dir, model: choice[0], ...settings({ name, tree }, config) }
+      const started = await open(codex, 'thread/start', params, config)
+      const thread = started.thread.id
+      const project = original || top
+      keepGpt({ name, thread, cwd: slash(dir), project, tree, size: wanted.size, brief, started: Date.now() })
+      await codex.call('thread/name/set', { threadId: thread, name })
+      await say(codex, thread, config, choice, prompt(tree))
       return started
     })
-    return { id: thread.id, choice }
+    return { id: thread.id, choice, warning: canClose(config.windows) ? '' : CANNOT_CLOSE }
   })
 }
 
@@ -217,8 +233,8 @@ export const tellGpt = async (
     }
     const choice = wanted && (await choiceFor(codex, wanted))
     await begin(async () => {
-      await load(codex, worker)
-      await say(codex, worker.thread, choice, text + whenStopped)
+      const config = await load(codex, worker)
+      await say(codex, worker.thread, config, choice, text + whenStopped)
     })
     keepGpt({ ...worker, size: wanted?.size ?? worker.size, isClosed: false })
     return `${worker.name} goes on`

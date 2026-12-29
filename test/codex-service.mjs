@@ -27,23 +27,33 @@ const read = (buffer, onText, onClose) => {
   }
 }
 
-/** `answers()` is what the test wants right now: { slowToStart: ms, trusted: [folders], isLoaded, flags, turn: { status, error, items }, fails: { method: message } } */
+/** What Codex says its settings are. On Windows it has more than one sandbox. */
+export const configOf = ({ trusted = [], sandbox = 'elevated' } = {}) => ({
+  projects: Object.fromEntries(trusted.map(path => [path, { trust_level: 'trusted' }])),
+  windows: { sandbox },
+})
+
+/** `answers()` is what the test wants right now: { slowToStart: ms, trusted: [folders], sandbox, isOld, isLoaded, flags, turn: { status, error, items }, fails: { method: message } } */
 export const serve = (address, keyFile, answers, log) => {
   const threads = new Map()
   const key = readFileSync(keyFile, 'utf8')
   const reply = (method, params) => {
-    const { trusted = [], isLoaded = true, flags = [], turn, fails = {} } = answers()
+    const { isOld, isLoaded = true, flags = [], turn, fails = {} } = answers()
     if (fails[method]) throw Error(fails[method])
     const thread = threads.get(params.threadId) ?? { turns: [] }
     const last = thread.turns.at(-1) && { ...thread.turns.at(-1), ...turn }
+    const profile = params.config?.default_permissions
+    const rights = { activePermissionProfile: profile && !isOld ? { id: profile } : null }
     switch (method) {
       case 'config/read':
-        return { config: { projects: Object.fromEntries(trusted.map(path => [path, { trust_level: 'trusted' }])) } }
+        return { config: configOf(answers()) }
       case 'thread/start': {
         const id = `01a2c200-0000-7000-8000-${String(threads.size + 1).padStart(12, '0')}`
         threads.set(id, { turns: [] })
-        return { thread: { id } }
+        return { thread: { id }, ...rights }
       }
+      case 'thread/resume':
+        return rights
       case 'model/list':
         return {
           data: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-5.6-luna'].map(id => ({ id })),

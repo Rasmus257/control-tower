@@ -61,7 +61,7 @@ const old = now - 8 * 864e5
 const fresh = now - 6 * 864e5
 const board =
   '# Board\n## Needs you\n- Try the nuke | mod | claude | mod-nuke\n  goes with mod-sound\n## Working\n- Fix | web | astra | fix\n## Dates\n- Look | web | web-look | 2027-01-08\n## Done\n- Icon | mod | claude | mod-icon | 2026-12-10\n'
-const reports = ['mod-nuke', 'mod-sound', 'fix', 'web-look', 'mod-icon'].map(job => `${job}.md`)
+const reports = ['mod-nuke', 'mod-sound', 'fix', 'web-look', 'mod-icon'].map(job => `${job}/report.md`)
 const gone = (names: string[], text = board, changed = old) =>
   tooOld(
     [...reports, ...names].map(name => ({ name, changed })),
@@ -93,17 +93,12 @@ test('a job that is still open keeps its pictures, wherever they lie and however
 })
 
 test('the week starts when the report was written, not when the picture was made', () => {
-  assert.deepEqual(
-    tooOld(
-      [
-        { name: 'mod-icon.md', changed: fresh },
-        { name: 'mod-icon-1.png', changed: old },
-      ],
-      board,
-      now,
-    ),
-    [],
-  )
+  const picture = { name: 'mod-icon/1.png', changed: old }
+  const left = (...reports: { name: string; changed: number }[]) => tooOld([...reports, picture], board, now)
+  assert.deepEqual(left({ name: 'mod-icon/report.md', changed: fresh }), [])
+  // Older jobs have theirs beside the folder, and it counts as long as there is no newer one.
+  assert.deepEqual(left({ name: 'mod-icon.md', changed: old }), ['mod-icon/1.png'])
+  assert.deepEqual(left({ name: 'mod-icon.md', changed: old }, { name: 'mod-icon\\report.md', changed: fresh }), [])
 })
 
 test('a picture that only has the name of a job somewhere in it is not from that job', () => {

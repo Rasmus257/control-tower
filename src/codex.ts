@@ -3,7 +3,8 @@ import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { homedir } from 'node:os'
+import { homedir, tmpdir, uptime } from 'node:os'
+import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { CACHE, readCache } from './home.ts'
@@ -19,8 +20,11 @@ const LOCK = `${CACHE}/codex.lock`
 /** Whoever has what is in this file can use the service. The folder it is in is only for you. */
 export const KEY = `${CACHE}/codex.key`
 const SLOW_MS = 30_000
+const CONNECT_MS = 10_000
+/** On a computer busy with tests a program can take 40 seconds. */
+export const ANSWER_MS = 2 * 60_000
 /** How Tower introduces itself to Codex. */
-export const CLIENT = { clientInfo: { name: 'control-tower', title: 'Tower', version: '1' } }
+const CLIENT = { clientInfo: { name: 'control-tower', title: 'Tower', version: '1' } }
 const addressOf = (port?: number) => `ws://127.0.0.1:${port}`
 
 /**
@@ -40,6 +44,7 @@ const connect = (port: number) =>
       headers: { Authorization: `Bearer ${readFileSync(KEY, 'utf8')}` },
     } as unknown as string[])
     const failAll = () => {
+      clearTimeout(silent)
       const error = new Stop('the connection to Codex broke')
       fail(error)
       for (const one of waiting.values()) one.fail(error)
@@ -57,6 +62,11 @@ const connect = (port: number) =>
         waiting.set(id, { done: end(answered), fail: end(failed) })
         socket.send(JSON.stringify({ id, method, params }))
       })
+    // Another program can have this port by now, and say nothing at all.
+    const silent = setTimeout(() => {
+      failAll()
+      socket.close()
+    }, CONNECT_MS)
     socket.onerror = failAll
     socket.onclose = failAll
     socket.onmessage = ({ data }) => {
@@ -69,6 +79,7 @@ const connect = (port: number) =>
       try {
         await call('initialize', { ...CLIENT, capabilities: { experimentalApi: true } })
         socket.send(JSON.stringify({ method: 'initialized' }))
+        clearTimeout(silent)
         done({ call, close: () => socket.close() })
       } catch (error) {
         fail(error)
@@ -85,9 +96,12 @@ const isAlive = (pid: number) => {
 }
 
 const join = async () => {
-  const service = readCache<Service>(SERVICE)
+  const kept = readCache<Service>(SERVICE)
+  // After a restart of the computer its number and its port can belong to another program.
+  const service = kept && kept.since > Date.now() - uptime() * 1000 ? kept : null
+  const until = Date.now() + CONNECT_MS
   // On a busy computer one try can fail, and a second service would not know the sessions of the first.
-  for (let tries = 0; service && tries < 5 && isAlive(service.pid); tries++) {
+  for (let tries = 0; service && tries < 5 && Date.now() < until && isAlive(service.pid); tries++) {
     try {
       return { ...service, ...(await connect(service.port)) }
     } catch {
@@ -164,6 +178,35 @@ export const needCodex = () => {
   if (!codex) throw new Stop('Codex not found, so there is no Astra on this computer. Let Claude build it')
   return codex
 }
+
+/** One question to a Codex of its own, for what needs no session. Nothing comes back when it cannot answer. */
+export const askOnce = <T>([file, ...before]: Program, method: string, params?: object) =>
+  new Promise<T | undefined>(done => {
+    const child = spawn(file, [...before, 'app-server'], {
+      cwd: tmpdir(),
+      env: codexEnv(),
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'ignore'],
+    })
+    const say = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`)
+    const end = (answer?: T) => {
+      clearTimeout(timer)
+      child.kill()
+      done(answer)
+    }
+    const timer = setTimeout(end, ANSWER_MS)
+    child.on('error', () => end()).on('exit', () => end())
+    child.stdin.on('error', () => end())
+    createInterface({ input: child.stdout }).on('line', line => {
+      const got = parse<{ id?: number; result?: T }>(line)
+      if (got?.id === 1) {
+        say({ method: 'initialized' })
+        say({ id: 2, method, params })
+      }
+      if (got?.id === 2) end(got.result)
+    })
+    say({ id: 1, method: 'initialize', params: CLIENT })
+  })
 
 /** The sessions that Codex has open right now. */
 export const loadedIn = async (codex: Codex) => (await codex.call<{ data: string[] }>('thread/loaded/list')).data

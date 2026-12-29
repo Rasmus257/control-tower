@@ -1,5 +1,6 @@
 // Finding and running the programs Tower leans on: claude, codex, gh and git.
 import { execFile, spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
@@ -107,6 +108,9 @@ export const run = (
     )
     child.stdin?.on('error', () => {}).end(input)
   })
+
+/** A line that nobody can guess, so a text with something like it in it does not end early. */
+export const newMark = () => `P-${randomBytes(8).toString('hex')}`
 
 export const firstLine = (text: string) => text.trim().split(/\r?\n/)[0]!
 

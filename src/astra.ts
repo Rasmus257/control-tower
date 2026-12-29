@@ -5,13 +5,12 @@ import { homedir, tmpdir } from 'node:os'
 import { join, parse, relative, resolve } from 'node:path'
 
 import { workerFolders } from './chats.ts'
-import { codexEnv, needCodex } from './codex.ts'
+import { askOnce, codexEnv, needCodex } from './codex.ts'
 import { HOME, real } from './home.ts'
 import { modelsFor, type Size } from './models.ts'
-import { Stop } from './programs.ts'
+import { type Program, Stop } from './programs.ts'
 import { isInside, originalOf, topOf } from './project.ts'
-
-const SANDBOX = { review: 'read-only', build: 'workspace-write' }
+import { asFlags, canClose, rights, type Windows } from './rights.ts'
 
 const programs = () =>
   [process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME].filter(own => !!own).map(own => real(own!))
@@ -42,7 +41,7 @@ const isSettings = (dir: string) => {
 export const mayBuildIn = async (dir: string, isTrusted = false) => {
   const isFine = (path: string) => path !== '' && !holdsMore(path) && !isSettings(path)
   const holds = (project: string) => isFine(project) && isInside(real(dir), real(project))
-  const top = await topOf(dir)
+  const top = topOf(dir)
   // Of the folders with settings only where programs keep worktrees: ~/.codex/worktrees or ~/.config/superpowers/worktrees.
   // Anywhere else in there, what Astra writes could be loaded as settings.
   const isPlaced =
@@ -53,6 +52,12 @@ export const mayBuildIn = async (dir: string, isTrusted = false) => {
   return isWorktree || (isFine(dir) && (isTrusted || holds(top) || (await workerFolders()).some(holds)))
 }
 
+const isStrong = async (codex: Program, dir: string) => {
+  if (process.platform !== 'win32') return true
+  const settings = await askOnce<{ config: { windows?: Windows } }>(codex, 'config/read', { cwd: dir })
+  return canClose(settings?.config.windows)
+}
+
 export const astra = async (dir: string, mode: string | undefined, size: Size, images: string[], prompt: string) => {
   if (mode !== 'review' && mode !== 'build') throw new Stop('mode must be review or build')
   if (mode === 'build' && !(await mayBuildIn(dir)))
@@ -61,7 +66,9 @@ export const astra = async (dir: string, mode: string | undefined, size: Size, i
     )
   const missing = images.find(image => !existsSync(image))
   if (missing) throw new Stop(`no such image: ${missing}`)
-  const [file, ...before] = needCodex()
+  const codex = needCodex()
+  const [file, ...before] = codex
+  const may = rights(mode, await isStrong(codex, dir))
   const [model, effort] = modelsFor(size).astra
   const own = mkdtempSync(join(tmpdir(), 'tower-'))
   const answer = join(own, 'answer')
@@ -74,19 +81,12 @@ export const astra = async (dir: string, mode: string | undefined, size: Size, i
         ...before,
         'exec',
         ...images.flatMap(image => ['-i', resolve(image)]),
-        '--sandbox',
-        SANDBOX[mode],
-        '-c',
-        'sandbox_workspace_write.network_access=true',
-        '-c',
-        'web_search="live"',
+        ...asFlags({ ...may, web_search: 'live', model_reasoning_effort: effort }),
         '--skip-git-repo-check',
         '-C',
         resolve(dir),
         '-m',
         model,
-        '-c',
-        `model_reasoning_effort=${effort}`,
         '-o',
         answer,
         '-',

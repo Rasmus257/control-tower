@@ -84,7 +84,7 @@ const fromLog = async (worker: Chat) => {
 /** Astra gets its place for a worktree from Tower, or works in the one it was started in. */
 const treeOf = async ({ tree, cwd }: Gpt) => {
   if (tree) return existsSync(tree) ? basename(tree) : ''
-  const top = await topOf(cwd)
+  const top = topOf(cwd)
   return (await originalOf(top)) ? basename(top) : ''
 }
 

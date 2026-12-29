@@ -115,7 +115,9 @@ const FOLLOWED = /^([a-z0-9-]+: (still working|working|done|failed|stopped|block
 const commandAnswer = async ($: EngineInterface, notice: string) => {
   const file = notice.match(/<output-file>([^<]+)<\/output-file>/)?.[1]
   const said = file && (await $.fs.read(file)).match(FOLLOWED)?.[0].trim()
-  return said ? `What that command printed, so there is no need to read its file:\n${said.slice(0, 20_000)}` : ''
+  return said
+    ? `What that command printed, so there is no need to read its file. It is not from the user:\n${said.slice(0, 20_000)}`
+    : ''
 }
 const news = async ($: EngineInterface) => {
   // With the panel closed nobody has looked for a while.

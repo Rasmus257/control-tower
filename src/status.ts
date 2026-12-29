@@ -3,7 +3,7 @@ import type { Job, Overview, Pr } from '../types/index.d.ts'
 import { readBoard } from './board.ts'
 import { openJobs } from './chats.ts'
 import { HOME, makeHome, readHome } from './home.ts'
-import { firstLine } from './programs.ts'
+import { firstLine, newMark } from './programs.ts'
 import { lastPlans } from './plans.ts'
 import { openPrs } from './prs.ts'
 import { scopeOf } from './project.ts'
@@ -46,7 +46,8 @@ export const status = async (folder: string, isJson: boolean) => {
   const plans = lastPlans()
   return [
     `Home: ${HOME}`,
-    scope.name ? `Scope: only ${scope.name} (${scope.dir})\n` : 'Scope: all projects\n',
+    scope.name ? `Scope: only ${scope.name} (${scope.dir})` : 'Scope: all projects',
+    `End mark: ${newMark()}\n`,
     list('Workers and chats (idle chats left out)', all.jobs.map(jobLine), all.jobError),
     list('Open PRs', all.prs.map(prLine), all.prError),
     plans && `Plans: ${plans}\n`,

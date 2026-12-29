@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
-import { HOME, slash } from './home.ts'
+import { HOME, real, slash } from './home.ts'
 import { findGit, run } from './programs.ts'
 
 export type Scope = {
@@ -16,23 +16,37 @@ export type Scope = {
 const ALL: Scope = { name: '', dir: '', repo: '' }
 
 /** So two spellings of one folder are equal. The slash at the end keeps website out of web. */
-const comparable = (dir: string) => slash(dir).toLowerCase().replace(/\/?$/, '/')
+const comparable = (dir: string) => {
+  const path = slash(dir).replace(/\/?$/, '/')
+  return process.platform === 'linux' ? path : path.toLowerCase()
+}
 export const isInside = (path: string, dir: string) => comparable(path).startsWith(comparable(dir))
+export const isSame = (one: string, other: string) => comparable(real(one)) === comparable(real(other))
 
 const GIT = findGit()
 // With GIT_DIR and the like set, git would answer about another folder than the one it is asked about.
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)))
+// A project's own settings can name programs that git starts by itself, and Tower also looks at projects you do not trust yet.
+const RUN_NOTHING = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null']
 const git = async (dir: string, ...args: string[]) =>
-  GIT ? run(GIT, ['-C', dir, ...args], { env }) : { ok: false, out: '', err: 'git not found' }
+  GIT ? run(GIT, ['-C', dir, ...RUN_NOTHING, ...args], { env }) : { ok: false, out: '', err: 'git not found' }
 
 /** owner/name, for a remote on github.com or an SSH name for it like github-work. Another server's names stay on this computer. */
 export const githubName = (remote: string) =>
   remote
     .replace(/(\.git)?\/?$/, '')
-    .match(/^(?:\w+:\/\/)?(?:[^@/]+@)?(?:[\w-]+\.)*github(?:\.com|[^./:]*)(?::\d+)?[:/]([^/:]+\/[^/]+)$/i)?.[1] ?? ''
+    .match(/^(?:\w+:\/\/)?(?:[^@/]+@)?(?:[\w-]+\.)*github(?:\.com|[^./:]*)(?::\d+)?[:/]([\w.-]+\/[\w.-]+)$/i)?.[1] ?? ''
 
-/** The top folder of the git project a folder is in, empty when it is in none. */
-export const topOf = async (dir: string) => slash((await git(dir, 'rev-parse', '--show-toplevel')).out)
+/** The top folder of the git project a folder is in, empty when it is in none. Git is not asked: its settings can name any folder. */
+export const topOf = (dir: string) => {
+  if (!existsSync(dir)) return ''
+  let top = real(dir)
+  while (!existsSync(join(top, '.git'))) {
+    if (dirname(top) === top) return ''
+    top = dirname(top)
+  }
+  return slash(top)
+}
 
 /** Two checkouts of one repo count as one project. */
 export const repoOf = async (dir: string) => githubName((await git(dir, 'remote', 'get-url', 'origin')).out)
@@ -44,10 +58,11 @@ const checkoutsOf = async (dir: string) =>
     .filter(line => line.startsWith('worktree '))
     .map(line => slash(line.slice('worktree '.length).trim()))
 
-/** The project that a worktree is from. Empty when git does not list this folder as one, whatever the folder itself says. */
+/** The project that a worktree is from. Empty when the project does not list this folder as one, whatever the folder itself says. */
 export const originalOf = async (top: string) => {
-  const [project = '', ...trees] = top ? await checkoutsOf(top) : []
-  return trees.some(tree => comparable(tree) === comparable(top)) ? project : ''
+  const [project = ''] = top ? await checkoutsOf(top) : []
+  if (!project || isSame(project, top)) return ''
+  return (await checkoutsOf(project)).slice(1).some(tree => isSame(tree, top)) ? project : ''
 }
 
 const timesIn = (text: string, path: string) => {
@@ -71,6 +86,7 @@ export const treePlace = async (project: string, job: string) => {
 }
 
 const NOT_WRITTEN = ['*.lock', '*package-lock.json', '*pnpm-lock.yaml'].map(name => `:(exclude)${name}`)
+const ONLY_READ = ['--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty']
 /** All that is different from the main branch, committed or not. */
 export const changesIn = async (dir: string) => {
   let base = 'HEAD'
@@ -81,7 +97,7 @@ export const changesIn = async (dir: string) => {
     break
   }
   const [diff, added] = await Promise.all([
-    git(dir, 'diff', base, '--', '.', ...NOT_WRITTEN),
+    git(dir, 'diff', ...ONLY_READ, base, '--', '.', ...NOT_WRITTEN),
     git(dir, 'ls-files', '--others', '--exclude-standard'),
   ])
   return [diff.out, added.out && `New files that are not in git yet:\n${added.out}`].filter(Boolean).join('\n\n')
@@ -117,7 +133,7 @@ const projectsIn = (dir: string) =>
 /** All projects in Tower's own folder, above it, and in any folder that projects lie in. Anywhere else that project only. */
 export const scopeOf = async (folder: string): Promise<Scope> => {
   if (isInside(HOME, folder) || isInside(folder, HOME)) return ALL
-  const top = await topOf(folder)
+  const top = topOf(folder)
   if (!top && projectsIn(folder).length > 0) return ALL
   const dir = top || slash(folder)
   return { name: basename(dir), dir, repo: await repoOf(dir) }

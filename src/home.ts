@@ -1,7 +1,19 @@
 // Where Tower keeps your things: the board, the reports and your own rules. Never inside the plugin, an update replaces that.
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+
+import { Stop } from './programs.ts'
 
 const EMPTY_BOARD = '# Board\n\n## Needs you\n\n## Working\n\n## Dates\n\n## Done\n'
 
@@ -20,6 +32,9 @@ const BOARD = `${HOME}/board.md`
 export const readHome = (name: string) => (existsSync(`${HOME}/${name}`) ? readFileSync(`${HOME}/${name}`, 'utf8') : '')
 
 export const makeHome = () => {
+  // For someone who downloads the code to ~/control-tower: reports and rules would end up in it.
+  if (existsSync(`${HOME}/.claude-plugin`))
+    throw new Stop(`${HOME} holds Tower's own code. Move that somewhere else, or set TOWER_HOME to another folder`)
   mkdirSync(REPORTS, { recursive: true })
   if (existsSync(BOARD)) return
   try {
@@ -27,6 +42,17 @@ export const makeHome = () => {
   } catch {
     // Another chat made it in the meantime.
   }
+}
+
+/**
+ * Each job has a folder of its own, because its worker writes there. A link to somewhere else is taken away: what Tower writes in the
+ * folder would end up there.
+ */
+export const folderOf = (job: string) => {
+  const dir = `${REPORTS}/${job}`
+  if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() === false) rmSync(dir)
+  mkdirSync(dir, { recursive: true })
+  return dir
 }
 
 const LOCK = `${BOARD}.lock`

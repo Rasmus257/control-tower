@@ -134,7 +134,7 @@ export const withRow = (
 }
 
 const PICTURE = /\.(png|jpe?g|webp|gif|mp4|webm|mov)$/i
-/** Workers call their pictures <job>-<what>.png, some put them in a folder. */
+/** They lie in the folder of their job. Those of older jobs are called <job>-<what>.png. */
 const isFrom = (path: string, job: string) =>
   path.split(/[\\/]/).some(part => new RegExp(`^${job}([^a-z0-9]|$)`, 'i').test(part))
 const mentions = (path: string, job: string) => new RegExp(`(^|[^a-z0-9])${job}([^a-z0-9]|$)`, 'i').test(path)
@@ -155,14 +155,14 @@ export const tooOld = (files: { name: string; changed: number }[], text: string,
     .join('\n')
   const isOld = (changed: number) => now - changed > WEEK
   const reports = files
-    .filter(file => file.name.endsWith('.md'))
-    .map(file => ({ job: file.name.slice(0, -3), changed: file.changed }))
+    .map(({ name, changed }) => ({ job: name.match(/^([^\\/]+?)([\\/]report)?\.md$/)?.[1] ?? '', changed }))
     .filter(({ job }) => isJobName(job))
   // Its name anywhere above Done keeps a job open, also in the details under a row.
   const open = [...new Set(openText.toLowerCase().match(/[a-z0-9]+(?:-[a-z0-9]+)*/g))].filter(
     word => word.includes('-') || reports.some(({ job }) => job === word),
   )
-  const finished = reports.filter(({ job, changed }) => isOld(changed) && !open.includes(job))
+  const isFresh = (job: string) => reports.some(one => one.job === job && !isOld(one.changed))
+  const finished = reports.filter(({ job }) => !isFresh(job) && !open.includes(job))
   return files
     .filter(
       ({ name, changed }) =>
