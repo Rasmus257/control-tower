@@ -235,7 +235,7 @@ ${gpt.brief}
 THE CHANGE${changes.length > MUCH ? ', only the first part because it is very long, read the rest in the files' : ''}:
 ${changes.slice(0, MUCH)}`,
   })
-  if (!ok || !out) throw new Stop(`Claude did not finish its review: ${err || out || 'no answer'}`)
+  if (!ok || !out) throw new Stop(`Claude did not finish its review: ${out || err || 'no answer'}`)
   return out
 }
 

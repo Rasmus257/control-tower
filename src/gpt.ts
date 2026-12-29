@@ -111,7 +111,7 @@ export const startGpt = async (dir: string, name: string, size: Size, brief: str
 export const tellGpt = async (worker: Gpt, size: Size | undefined, text: string, whenStopped: string, begin: Begin) => withCodex(async codex => {
   const { state, turn } = await stateIn(codex, worker, [])
   if (state === 'working' || state === 'blocked') {
-    if (size) throw new Stop(`${worker.name} is still working, and only gets another size when it has stopped`)
+    if (size && size !== worker.size) throw new Stop(`${worker.name} is still working, and only gets another size when it has stopped`)
     await codex.call('turn/steer', { threadId: worker.thread, expectedTurnId: turn, input: [{ type: 'text', text }] })
     return `${worker.name} is still working and has it now`
   }
@@ -133,6 +133,9 @@ export const stopGpt = async (worker: Gpt) => {
   await lookAtCodex(async codex => {
     const { state, turn } = await stateIn(codex, worker, [])
     if (state === 'working' || state === 'blocked') await codex.call('turn/interrupt', { threadId: worker.thread, turnId: turn })
+    // Ending the work leaves its commands running, like a dev server.
+    const { data } = await codex.call<{ data: string[] }>('thread/loaded/list')
+    if (data.includes(worker.thread)) await codex.call('thread/backgroundTerminals/clean', { threadId: worker.thread })
   })
   keepGpt({ ...worker, isClosed: true })
   return `${worker.name} is closed`

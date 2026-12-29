@@ -110,6 +110,7 @@ test('it gets a message while it works, and more to do when it is done', async (
   assert.match((await resume()).out, /still working and has it now/)
   assert.deepEqual(asked(pc, 'turn/steer').map(call => [call.expectedTurnId, call.input[0].text]), [['turn-1', 'Use blue']])
   assert.match((await resume('hard')).err, /only gets another size when it has stopped/)
+  assert.match((await resume('normal')).out, /still working and has it now/)
   assert.equal(pc.has('my-job.md'), true)
 
   service({ turn: { status: 'completed' }, fails: { 'turn/start': 'usage limit' } })
@@ -132,6 +133,19 @@ test('it is stopped by its name, and a name that works is not used twice', async
   assert.equal((await pc.tower(['stop', 'my-job'])).out, 'my-job is closed')
   assert.deepEqual(asked(pc, 'turn/interrupt'), [{ threadId: '01a2c200-0000-7000-8000-000000000001', turnId: 'turn-1' }])
   assert.equal((await jobIn(pc)).isOpen, false)
+})
+
+test('what a job left running, like a dev server, ends when it is stopped', async () => {
+  const { pc, service } = withCodex(), ended = () => asked(pc, 'thread/backgroundTerminals/clean').length
+  await start(pc)
+  await pc.tower(['stop', 'my-job'])
+  assert.equal(ended(), 1)
+  service({ turn: { status: 'completed' } })
+  await pc.tower(['stop', 'my-job'])
+  assert.deepEqual([ended(), asked(pc, 'turn/interrupt').length], [2, 1])
+  // Codex ended everything itself when it put the session away, and refuses to be asked then.
+  service({ turn: { status: 'completed' }, isLoaded: false, fails: { 'thread/backgroundTerminals/clean': 'thread not found' } })
+  assert.equal((await pc.tower(['stop', 'my-job'])).code, 0)
 })
 
 test('a Claude and an Astra with the same name in two projects are never mixed up', async () => {
@@ -194,6 +208,8 @@ test('Claude reviews what Astra made, can only read, and gets the job and the ch
   assert.ok(!input.includes('+long'))
   service({ turn: { status: 'completed' } }, { '-p': { err: 'usage limit', code: 1 } })
   assert.match((await review()).err, /Claude did not finish its review: usage limit/)
+  service({ turn: { status: 'completed' } }, { '-p': { out: 'Not logged in', code: 1 } })
+  assert.match((await review()).err, /Claude did not finish its review: Not logged in/)
   service({}, { agents: { out: JSON.stringify([worker('other', 'done', pc.project)]) } })
   assert.match((await pc.tower(['review', 'other'])).err, /built by Claude/)
 })
