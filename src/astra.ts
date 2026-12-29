@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process'
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join, parse, resolve } from 'node:path'
+import { join, parse, relative, resolve } from 'node:path'
 
 import { HOME } from './home.ts'
 import { modelsFor, type Size } from './models.ts'
@@ -13,15 +13,18 @@ const SANDBOX = { review: 'read-only', build: 'workspace-write' }
 
 const real = (path: string) => existsSync(path) ? realpathSync.native(path) : path
 
-/** A build writes there without asking and has internet, so never where your whole home or Tower's own rules lie. */
-const tooWide = (dir: string) => {
-  const path = real(dir), tower = real(HOME)
-  return path === parse(path).root || isInside(real(homedir()), path) || isInside(tower, path) || isInside(path, tower)
+/** A build writes there without asking and has internet, so never in your whole home, or where Tower and other programs keep their settings. */
+const offLimits = (dir: string) => {
+  const path = real(dir), home = real(homedir()), { CLAUDE_CONFIG_DIR, CODEX_HOME } = process.env
+  // \\localhost\C$ is the same disk under another name, so no network paths.
+  return path === parse(path).root || path.startsWith('\\\\') || isInside(home, path)
+    || isInside(path, home) && /^(\.|(AppData|Library)([\\/]|$))/i.test(relative(home, path))
+    || [HOME, CLAUDE_CONFIG_DIR, CODEX_HOME].some(own => own && (isInside(real(own), path) || isInside(path, real(own))))
 }
 
 export const astra = (dir: string, mode: string | undefined, size: Size, images: string[], prompt: string) => {
   if (mode !== 'review' && mode !== 'build') throw new Stop('mode must be review or build')
-  if (mode === 'build' && tooWide(dir)) throw new Stop(`Astra only builds in a project's own folder, not in ${dir}`)
+  if (mode === 'build' && offLimits(dir)) throw new Stop(`Astra only builds in a project's own folder, not in ${dir}`)
   const missing = images.find(image => !existsSync(image))
   if (missing) throw new Stop(`no such image: ${missing}`)
   const codex = findCodex()

@@ -235,3 +235,21 @@ test('the manager chat may not run Astra without asking', () => {
   const commands = [...line!.matchAll(/tower\.mjs" (\S+?)(?: \*)?\)/g)].map(match => match[1])
   assert.deepEqual(commands.sort(), ['logs', 'open', 'plans', 'resume', 'start', 'status', 'stop', 'tokens', 'wait'])
 })
+
+test('Astra never builds where programs keep their settings, but does in a worktree', async () => {
+  const pc = computer(), at = (path: string) => { const dir = join(pc.root, path); mkdirSync(dir, { recursive: true }); return dir }
+  const elsewhere = { CLAUDE_CONFIG_DIR: at('work/claude settings'), CODEX_HOME: at('work/codex settings') }
+  const dirs = ['.ssh', '.claude/skills/mine', 'AppData/Roaming/x', 'Library/LaunchAgents', 'work', 'work/claude settings/skills', 'work/codex settings'].map(at)
+  const tries = await Promise.all(dirs.map(dir => pc.tower(['astra', dir, 'build'], 'x', elsewhere)))
+  assert.deepEqual(tries.map(({ err }, i) => [dirs[i], /only builds in a project's own folder/.test(err)]), dirs.map(dir => [dir, true]))
+  assert.deepEqual(pc.calls(), [])
+  for (const dir of [at('my project/.claude/worktrees/fix'), at('Library of mine')]) await pc.tower(['astra', dir, 'build'], 'x', elsewhere)
+  assert.equal(pc.calls().length, 2)
+})
+
+test('a network spelling of a folder does not get around that', { skip: !existsSync('\\\\localhost\\C$\\') && 'only Windows has these, and only for admins' }, async () => {
+  const pc = computer()
+  const { err } = await pc.tower(['astra', pc.root.replace(/^(\w):/, '\\\\localhost\\$1$'), 'build'], 'x')
+  assert.match(err, /only builds in a project's own folder/)
+  assert.deepEqual(pc.calls(), [])
+})
