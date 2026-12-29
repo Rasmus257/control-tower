@@ -4,9 +4,9 @@
 
 Eight sessions open. You switch to one and lose track of the rest. Which one had the login fix? Did it open a PR? Is one still waiting for an answer? So you go through them and ask again.
 
-<img src="docs/before-after.png" width="100%" alt="Asking eight chats where they are: 186k tokens read again in each, 1.5 million in all. Looking at the panel: 0 tokens, and it updates itself every 30 seconds.">
+<img src="docs/before-after.png" width="100%" alt="Keeping track yourself: 38 jumps between eight chats on one real day, drawn as a tangle of lines. Tower keeps track: 1 chat, and you see at once what needs you.">
 
-<sub>Measured on two weeks of real Claude Code chats, 77 of them. Every new question makes a chat read itself again, and the middle one was 186k tokens long. While a chat is fresh, most of that comes from the cache, which is cheaper.</sub>
+<sub>The lines are one real day before Tower: 73 messages in eight chats, and 38 of them went to another chat than the one before.</sub>
 
 ## Tower keeps track, so you do not have to
 
