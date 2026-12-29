@@ -63,7 +63,7 @@ Astra has web search and, in build mode, internet in the shell. It does not see 
 
 const gitHelp = (tree: string) => `
 ${tree ? `If you change files, make your worktree at exactly this place, it is the only one outside the project you can write in: git worktree add "${tree}" -b <branch>` : 'Work right in the folder you were started in, without a new worktree.'}
-Git commits, git push and gh only work outside your sandbox, so ask for that the normal way right away. They are part of this job: committing on your own branch, pushing that branch to origin and opening a PR for it. What Codex refuses stays refused: put it in the report.
+git worktree add, git commit, git push and gh only work outside your sandbox. So run each of them with sandbox_permissions "require_escalated" and a justification, right away. They are part of this job: committing on your own branch, pushing that branch to origin and opening a PR for it. What Codex refuses stays refused: put it in the report.
 `
 
 const whenItGrows = (size: Size) => `

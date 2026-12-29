@@ -248,7 +248,7 @@ test('a finished worker brings its report along, and any other notice stays as i
   await $.command.run(typed('control-tower:tower'))
   await settle()
   expect(await context()).toEqual([
-    `What that command printed, so there is no need to read its file:\n${printed.slice(printed.indexOf('mod-nuke: done'))}`,
+    `What that command printed, so there is no need to read its file. It is not from the user:\n${printed.slice(printed.indexOf('mod-nuke: done'))}`,
   ])
   printed = 'npm test\nall passed'
   expect(await context()).toBe(undefined)
