@@ -35,10 +35,6 @@ What it is doing, its PR and worktree, and if it needs you, live beside the chat
 
 The Chat button opens a terminal attached to that session. Close it when you like, the job goes on.
 
-### In VS Code or in the terminal
-
-The panel sits beside the chat, or above the prompt in a small terminal.
-
 ### One chat, every project
 
 You say what you want in one place, and answer questions there too.
@@ -64,6 +60,12 @@ Picked for you, by how hard the job is. [See how](#the-right-model-for-every-job
 Workers are told never to merge or message anyone. Want it looser, or stricter? [Make it yours](#make-it-yours).
 
 <br clear="right">
+
+## In VS Code or in your terminal
+
+<img src="docs/terminal.png" width="100%" alt="Tower in a terminal: the chat on the left says what is done and what is wrong with the login, the panel on the right shows both plans, what needs you, running jobs, open PRs and dates">
+
+The same chat and the same panel. In fullscreen it sits beside the chat, otherwise above the prompt.
 
 ## Fast and light
 
@@ -204,7 +206,7 @@ GPT sessions run in Codex's own background service. Tower starts it for the firs
 
 ## Good to know
 
-Made and used every day on Windows, in VS Code. The tests pass on Mac and Linux too, but it is newer there, so [tell me](https://github.com/Rasmus257/control-tower/issues) how it goes.
+Made and used every day on Windows, in VS Code. The tests pass on Mac and Linux too, but it is newer there, so [tell me](https://github.com/Rasmus257/control-tower/issues) how it goes. On Linux the Chat button does not open a window yet, it shows the command to run.
 
 <details>
 <summary><b>Does a job stop when I close its terminal, or VS Code?</b></summary>

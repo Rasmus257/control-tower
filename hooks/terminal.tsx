@@ -21,7 +21,7 @@ type Shown = {
 }
 
 export const terminalPane = ({ Box, Text, Link, Button }: Elements['terminal'], { name, stats, error, columns, isInline, bars, list, open, onChat, onMore }: Shown) => {
-  const isWide = columns >= WIDE, bar = isWide ? 20 : 12
+  const isWide = columns >= WIDE, bar = isWide ? 20 : Math.max(6, Math.min(12, columns - 52))
 
   const planRow = ({ name, left, resets, others, isLow }: Shown['bars'][number]) => {
     const full = Math.round(left / 100 * bar)
