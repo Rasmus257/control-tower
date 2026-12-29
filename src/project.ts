@@ -19,7 +19,9 @@ const closed = (path: string) => slash(path).toLowerCase().replace(/\/?$/, '/')
 export const isInside = (path: string, dir: string) => closed(path).startsWith(closed(dir))
 
 const GIT = findGit()
-const git = async (dir: string, ...args: string[]) => GIT ? run(GIT, ['-C', dir, ...args]) : { ok: false, out: '', err: 'git not found' }
+// With GIT_DIR and the like set, git would answer about another folder than the one it is asked about.
+const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)))
+const git = async (dir: string, ...args: string[]) => GIT ? run(GIT, ['-C', dir, ...args], { env }) : { ok: false, out: '', err: 'git not found' }
 
 /** owner/name, for a remote on github.com or an SSH name for it like github-work. Another server's names stay on this computer. */
 export const githubName = (remote: string) =>

@@ -282,17 +282,38 @@ test('Astra never builds where programs keep their settings, but does in a workt
 test('Astra builds in a worktree that lies between settings, but never in the settings around it', async () => {
   const pc = computer(), git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=x', '-c', 'user.email=x', ...args], { stdio: 'pipe' })
   const repo = (path: string) => { const dir = join(pc.root, path); mkdirSync(dir, { recursive: true }); git(dir, 'init', '-q'); git(dir, 'commit', '-q', '--allow-empty', '-m', 'x'); return dir }
-  const tree = (from: string, path: string) => { const dir = join(pc.root, path); git(from, 'worktree', 'add', '-q', dir); return dir }
-  const app = repo('code/app'), trees = '.config/superpowers/worktrees/app', fix = tree(app, `${trees}/fix`), src = join(fix, 'src')
+  const tree = (from: string, path: string) => { const dir = join(pc.root, path); git(from, 'worktree', 'add', '-q', '--detach', dir); return dir }
+  const app = repo('code/app'), trees = '.config/superpowers/worktrees/app', fix = tree(app, `${trees}/fix`), src = join(fix, 'src'), codex = tree(app, '.codex/worktrees/1a2b/app')
   mkdirSync(src)
   // A folder that only says it is that worktree, while git knows it lies somewhere else.
   const fake = join(pc.root, '.ssh')
   mkdirSync(fake)
   copyFileSync(join(fix, '.git'), join(fake, '.git'))
-  const never = [join(pc.root, trees), join(pc.root, '.config'), fake, repo('.dotfiles'), tree(join(pc.root, '.dotfiles'), '.config/other'), tree(app, 'tower/reports/fix-2')]
-  const refused = await Promise.all([fix, src, ...never].map(async dir => REFUSED.test((await pc.tower(['astra', dir, 'build'], 'x')).err)))
-  assert.deepEqual(refused, [false, false, ...never.map(() => true)])
-  assert.equal(astraCalls(pc).length, 2)
+  const never = [join(pc.root, trees), join(pc.root, '.config'), fake, repo('.dotfiles'), tree(join(pc.root, '.dotfiles'), '.config/other'), tree(app, 'tower/reports/fix-2'),
+    // Claude Code would load what is written here by itself.
+    tree(app, '.claude/skills/mine'), tree(app, 'Library/LaunchAgents/mine'), tree(app, '.ssh2')]
+  const refused = await Promise.all([fix, src, codex, ...never].map(async dir => REFUSED.test((await pc.tower(['astra', dir, 'build'], 'x')).err)))
+  assert.deepEqual(refused, [false, false, false, ...never.map(() => true)])
+  assert.equal(astraCalls(pc).length, 3)
+})
+
+test('git can be told that a settings folder is a worktree, and Astra still does not build there', async () => {
+  const pc = computer(), git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=x', '-c', 'user.email=x', ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
+  const app = join(pc.root, 'app'), fix = join(pc.root, '.config/worktrees/fix'), [keys, mail, shell] = ['.ssh', '.mail', '.shell'].map(name => join(pc.root, name)) as [string, string, string]
+  for (const dir of [app, keys, mail, shell]) mkdirSync(dir)
+  git(app, 'init', '-q')
+  git(app, 'commit', '-q', '--allow-empty', '-m', 'x')
+  git(app, 'worktree', 'add', '-q', fix)
+  git(app, 'worktree', 'add', '-q', join(pc.root, 'gone'))
+  const own = git(fix, 'rev-parse', '--absolute-git-dir'), other = git(join(pc.root, 'gone'), 'rev-parse', '--absolute-git-dir')
+  // The project's own list says that this one lies in .mail.
+  writeFileSync(join(other, 'gitdir'), `${join(mail, '.git')}\n`)
+  // And this folder leads to a repo that says it works in the real worktree.
+  git(app, 'config', 'extensions.worktreeConfig', 'true')
+  git(fix, 'config', '--worktree', 'core.worktree', fix)
+  copyFileSync(join(fix, '.git'), join(shell, '.git'))
+  const build = async (dir: string, more = {}) => REFUSED.test((await pc.tower(['astra', dir, 'build'], 'x', more)).err)
+  assert.deepEqual(await Promise.all([build(fix), build(keys, { GIT_DIR: own, GIT_WORK_TREE: fix }), build(mail, { GIT_DIR: other, GIT_WORK_TREE: mail }), build(shell)]), [false, true, true, true])
 })
 
 test('a network spelling of a folder does not get around that', { skip: !existsSync('\\\\localhost\\C$\\') && 'only Windows has these, and only for admins' }, async () => {

@@ -34,8 +34,9 @@ const mayBuildIn = async (dir: string) => {
   const isFine = (path: string) => path !== '' && !holdsMore(path) && !isSettings(path)
   const holds = (project: string) => isFine(project) && isInside(real(dir), real(project))
   const top = await topOf(dir)
-  // Many keep their worktrees in a hidden folder at home. Git only makes one in an empty folder, so no settings are in it.
-  const isWorktree = top !== '' && !holdsMore(top) && isFine(await originalOf(top))
+  // Many keep worktrees in a hidden folder at home, like ~/.config/superpowers/worktrees. Anywhere else in there, what Astra writes could be a program's settings.
+  const isPlaced = !isSettings(top) || /worktrees[\\/]/i.test(relative(real(homedir()), real(top)))
+  const isWorktree = top !== '' && isPlaced && !holdsMore(top) && isInside(real(dir), real(top)) && isFine(await originalOf(top))
   return isWorktree || isFine(dir) && (holds(top) || (await workerFolders()).some(holds))
 }
 
