@@ -55,7 +55,7 @@ Workers are told never to merge or message anyone. Want it looser, or stricter? 
 
 ## How it works
 
-<img src="docs/how-it-works.png" width="100%" alt="You ask for three things at once. Each one gets its own worker at the same time: one AI builds, the other reviews, and a PR comes out. Then Tower asks if it can be merged.">
+<img src="docs/how-it-works.png" width="100%" alt="You say it once: remake the 404 page, fix the login crash, and add search. Each job gets its own worker, where one AI builds and the other reviews. You get one question: all three are done and checked, can I merge them?">
 
 1. **Type** `/tower`. That chat is now your manager, and shows what is going on.
 2. **Say what you want done**, like "remake the 404 page, and fix the login crash".
