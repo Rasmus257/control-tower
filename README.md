@@ -81,7 +81,7 @@ The same chat and the same panel. In fullscreen it sits beside the chat, otherwi
 1. **Type** `/tower`. That chat is now your manager, and shows what is going on.
 2. **Say what you want done**, like "remake the 404 page, and fix the login crash".
 3. **Tower starts a worker for each job.** It writes the brief, picks the model, and runs a normal Claude Code or Codex session in the background.
-4. **The worker builds** in its own git worktree, tests it and opens a PR. The other AI reviews it.
+4. **The worker builds** in its own git worktree, tests it and opens a PR. The other AI reviews it. For a GPT worker, Tower pushes the branch and opens the PR.
 5. **Tower checks the result** and comes back with what is done and the one thing it needs from you.
 
 Or just `/tower fix the login crash` to start the job right away.
@@ -172,7 +172,7 @@ In `models.json`, name only what you want to change:
 
 The second word is how hard it thinks. For Claude you can name more models with commas: the next one takes over when you do not have the first, or it is busy.
 
-Tower calls the GPT builder Astra, after its model. A job for Astra is a session of its own in Codex, and the Chat button opens it. When it is done, Claude reads the diff and looks for problems. Small jobs skip that.
+Tower calls the GPT builder Astra, after its model. A job for Astra is a session of its own in Codex, and the Chat button opens it. When it is done, Claude reads the diff and looks for problems. Small jobs skip that, unless there is a branch to push.
 
 </details>
 
@@ -207,7 +207,18 @@ What a GPT job may do without asking:
 
 **What it can still get at:** an `.env` in a project, a key you wrote in a file like `~/.zshrc`, and programs that sign in for you, like an ssh agent or Docker.
 
-Anything more goes to Codex's own automatic reviewer, which says yes or no for you. Tower tells a job to commit and push that way too. If the job itself asks for a file somewhere else, that is usually a yes.
+Anything more goes to Codex's own automatic reviewer, which says yes or no for you. Tower tells a job to commit that way too. If the job itself asks for a file somewhere else, that is usually a yes.
+
+**A GPT job never gets your sign-in to GitHub, so Tower pushes for it.** Tower fetches before the job starts and makes its worktree and branch. The job builds and commits there. Then Claude reviews the last commit, also for a small job, and Tower pushes exactly that commit and opens the PR. A commit that comes later needs a new review first.
+
+That push runs with your sign-in on files a GPT job wrote, so the review is not the only thing between them:
+
+- **Nothing the job left in the project runs or is read as a setting.** Tower pushes from a new, empty repo in a folder that is closed to the job, which only borrows the project's commits. Hooks, a hooks folder, filters in `.gitattributes` and git settings in the project play no part.
+- **Your pre-push hook still runs, in the sandbox.** Before the real push, Tower does a push that sends nothing, inside Codex's sandbox with the rights the job had. If the hook says no, nothing is pushed. A hook that needs your sign-in, like the one of Git LFS, cannot do its part there: push that branch yourself.
+- **Only the job's own branch, on the remote the project had before the job began.** Never a branch that was on the remote already, like `main`, and never with force.
+- **The PR's title and text are sent as data.** They are never a word of a command, and a name with @ in them does not reach that person.
+
+What is pushed runs in your CI like any other branch. Claude's review is told to point out a new workflow, hook or install script that the job did not ask for, and you see the PR before it is merged.
 
 On Windows, Codex has a stronger sandbox and a simple one, and the simple one cannot keep files closed. A job can then read your keys too, and with Tower's own key get out of the sandbox. Tower tells you when you have that one. For the stronger one, put this in Codex's `config.toml`, and start Codex once:
 

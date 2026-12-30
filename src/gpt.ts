@@ -6,10 +6,22 @@ import { type Codex, loadedIn, lookAtCodex, withCodex } from './codex.ts'
 import { CACHE, folderOf, slash } from './home.ts'
 import { type Choice, modelsFor, type Size, type Wanted } from './models.ts'
 import { firstLine, parse, Stop } from './programs.ts'
-import { isSame, originalOf, topOf, treePlace } from './project.ts'
+import { dropTree, isSame, newTree, originalOf, topOf, treePlace } from './project.ts'
 import { CANNOT_CLOSE, canClose, PROFILE, rights, TOO_OLD, type Windows } from './rights.ts'
 import { WEEK } from './shared.ts'
 
+/** The branch Tower made for a job. Astra cannot read or change what stands here. */
+export type Branch = {
+  name: string
+  /** Where Tower pushes it: the project's remote as it was before the job began. Empty when it had none. */
+  remote: string
+  /** The branch it started from, and that its PR goes to. Empty when that is not known. */
+  base: string
+  /** The commit that Claude's last review was about. Only that one is pushed. */
+  reviewed?: string
+  /** The commit Tower pushed last. */
+  pushed?: string
+}
 /** What Tower remembers of one. All the rest is in Codex. */
 export type Gpt = {
   name: string
@@ -18,6 +30,8 @@ export type Gpt = {
   /** The git project it was started in, empty when it was in none. */
   project?: string
   tree: string
+  /** Not there for a job from before Tower made the branches, and for one that works in a folder it was given. */
+  branch?: Branch
   size: Size
   brief: string
   started: number
@@ -46,12 +60,20 @@ const HOUR = 60 * 60_000
 const fileOf = (name: string) => `${DIR}/${name}.json`
 
 /** A file for each, so two that start at the same moment never lose each other. */
-const keepGpt = ({ name, thread, cwd, project, tree, size, brief, started, isClosed }: Gpt) => {
+const keepGpt = ({ name, thread, cwd, project, tree, branch, size, brief, started, isClosed }: Gpt) => {
   mkdirSync(DIR, { recursive: true, mode: 0o700 })
-  writeFileSync(fileOf(name), JSON.stringify({ name, thread, cwd, project, tree, size, brief, started, isClosed }))
+  writeFileSync(
+    fileOf(name),
+    JSON.stringify({ name, thread, cwd, project, tree, branch, size, brief, started, isClosed }),
+  )
 }
 export const gptCalled = (name: string) =>
   existsSync(fileOf(name)) ? parse<Gpt>(readFileSync(fileOf(name), 'utf8')) : null
+/** Writes down what Tower did with a job's branch. In the record as it is now: a review takes minutes, and the job can be told more meanwhile. */
+export const keepBranch = (name: string, change: Partial<Branch>) => {
+  const gpt = gptCalled(name)
+  if (gpt?.branch) keepGpt({ ...gpt, branch: { ...gpt.branch, ...change } })
+}
 export const gptWith = (thread: string) => allGpt().find(worker => worker.thread === thread)
 /** When Tower last told it something. */
 const changed = (worker: Gpt) => statSync(fileOf(worker.name), { throwIfNoEntry: false })?.mtimeMs ?? 0
@@ -183,13 +205,13 @@ const load = async (codex: Codex, worker: Gpt) => {
   return config
 }
 
-/** Starts one. The prompt gets the place for its worktree, empty when it does not need one. */
+/** Starts one, in a worktree and on a branch that Tower makes for it. Without those when it was started in a worktree, or outside git. */
 export const startGpt = async (
   dir: string,
   name: string,
   wanted: Wanted,
   brief: string,
-  prompt: (tree: string) => string,
+  prompt: (tree: string, branch?: Branch) => string,
   begin: Begin,
 ) => {
   const top = topOf(dir)
@@ -198,18 +220,24 @@ export const startGpt = async (
     const config = await configFor(codex, dir)
     checkTrust(config, dir, top, original)
     const choice = await choiceFor(codex, wanted)
-    const tree = top && !original ? await treePlace(top, name) : ''
-    const { thread } = await begin(async () => {
+    const place = top && !original ? await treePlace(top, name) : ''
+    return begin(async () => {
+      const made = place ? await newTree(top, place, name) : null
+      const tree = made ? place : ''
+      const branch = made ? { name: made.branch, remote: made.remote, base: made.base } : undefined
       const params = { cwd: dir, model: choice[0], ...settings({ name, tree }, config) }
-      const started = await open(codex, 'thread/start', params, config)
+      const started = await open(codex, 'thread/start', params, config).catch(async error => {
+        if (made) await dropTree(top, place, made.branch)
+        throw error
+      })
       const thread = started.thread.id
       const project = original || top
-      keepGpt({ name, thread, cwd: slash(dir), project, tree, size: wanted.size, brief, started: Date.now() })
+      keepGpt({ name, thread, cwd: slash(dir), project, tree, branch, size: wanted.size, brief, started: Date.now() })
       await codex.call('thread/name/set', { threadId: thread, name })
-      await say(codex, thread, config, choice, prompt(tree))
-      return started
+      await say(codex, thread, config, choice, prompt(tree, branch))
+      const warnings = [made?.warning, canClose(config.windows) ? '' : CANNOT_CLOSE]
+      return { id: thread, choice, warning: warnings.filter(Boolean).join('\n'), hasRemote: !!branch?.remote }
     })
-    return { id: thread.id, choice, warning: canClose(config.windows) ? '' : CANNOT_CLOSE }
   })
 }
 

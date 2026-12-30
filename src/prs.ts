@@ -1,4 +1,6 @@
 // Your open PRs on GitHub: one project's, or those of every account your projects here come from.
+import { tmpdir } from 'node:os'
+
 import type { Pr, PrState } from '../types/index.d.ts'
 import { findGh, parse, run, Stop } from './programs.ts'
 import { ownersNear, type Scope } from './project.ts'
@@ -72,4 +74,27 @@ export const openPrs = async (scope: Scope, folder: string): Promise<{ prs: Pr[]
         updated: pr.updatedAt,
       })),
   }
+}
+
+/**
+ * Opens the PR for a branch that is on GitHub, or finds the one it has, and gives its link. The title and the text are a worker's,
+ * so they go to GitHub as data and are never a word of the command. Outside any project, so gh reads no settings of one.
+ */
+export const openPr = async (repo: string, branch: string, base: string, title: string, body: string) => {
+  const gh = findGh()
+  if (!gh) throw new Stop("GitHub's program gh is not installed")
+  const ask = async <T>(path: string, send?: object) => {
+    const { ok, out, err } = await run(gh, ['api', path, ...(send ? ['--method', 'POST', '--input', '-'] : [])], {
+      cwd: tmpdir(),
+      input: send && JSON.stringify(send),
+    })
+    const answer = ok ? parse<T>(out) : null
+    if (!answer) throw new Stop(err || 'GitHub gave an answer that makes no sense')
+    return answer
+  }
+  const head = `${repo.split('/')[0]}:${branch}`
+  const [open] = [(await ask<{ html_url: string }[]>(`repos/${repo}/pulls?state=open&head=${head}`))[0]]
+  if (open) return open.html_url
+  const into = base || (await ask<{ default_branch: string }>(`repos/${repo}`)).default_branch
+  return (await ask<{ html_url: string }>(`repos/${repo}/pulls`, { title, body, head: branch, base: into })).html_url
 }

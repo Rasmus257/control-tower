@@ -103,6 +103,9 @@ export const computer = () => {
         agents: { out: '[]' },
         launch: { out: 'started abc123' },
         gh: { out: prs() },
+        'gh find': { out: '[]' },
+        'gh open': { out: JSON.stringify({ html_url: 'https://github.com/me/web/pull/7' }) },
+        'gh repo': { out: JSON.stringify({ default_branch: 'main' }) },
         ...answers,
       }),
     )
