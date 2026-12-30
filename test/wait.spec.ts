@@ -103,10 +103,7 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
       .map(call => call.params!.input[0].text as string)
       .filter(text => /Claude reviewed your change[^]*page\.js:1, it is empty/.test(text))
   pc.answer({ service })
-  assert.equal(
-    (await pc.tower(['start', pc.project, 'new-page', 'astra', 'easy', 'New page'], 'Make a page')).code,
-    0,
-  )
+  assert.equal((await pc.tower(['start', pc.project, 'new-page', 'astra', 'easy', 'New page'], 'Make a page')).code, 0)
   assert.deepEqual([row()![1], row()![0].split('- ')[1]], ['Working', 'New page | my project | astra | new-page'])
   commit('')
   // Claude starts with the words for no problems, and has one all the same.

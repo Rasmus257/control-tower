@@ -157,7 +157,10 @@ test('a Codex that is too old for that gets no job, and one that cannot do it on
   assert.match((await start(pc)).err, /Codex is too old/)
   assert.deepEqual(asked(pc, 'turn/start'), [])
   // The worktree and the branch that Tower made for it are gone again.
-  assert.deepEqual([existsSync(`${pc.project}-worktrees/my-job`), git(pc.project, 'branch', '--list', 'my-job')], [false, ''])
+  assert.deepEqual(
+    [existsSync(`${pc.project}-worktrees/my-job`), git(pc.project, 'branch', '--list', 'my-job')],
+    [false, ''],
+  )
   assert.match((await pc.tower(['astra', pc.project, 'review'], 'x')).err, /Codex is too old/)
   assert.ok(!pc.calls().some(call => call.args[0] === 'exec'))
   pc.answer({ service: { trusted: [pc.project], sandbox: 'unelevated' } })

@@ -58,7 +58,8 @@ if (args[0] === 'app-server') {
 
 // GitHub's own API has an answer for each of its three questions: the open PR of a branch, opening one, and the repo.
 const rest = args.includes('--input') ? 'gh open' : args[1]?.includes('/pulls?') ? 'gh find' : 'gh repo'
-const what = me === 'claude' ? (args.includes('--bg') ? 'launch' : args[0]) : me === 'gh' && args[1] !== 'graphql' ? rest : me
+const what =
+  me === 'claude' ? (args.includes('--bg') ? 'launch' : args[0]) : me === 'gh' && args[1] !== 'graphql' ? rest : me
 const { out = '', err = '', code = 0, trusts } = answers[what] ?? {}
 if (trusts !== undefined && process.cwd() !== trusts) {
   console.error('Workspace not trusted')

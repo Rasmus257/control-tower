@@ -34,15 +34,17 @@ const env = {
 // A project's own settings can name programs that git starts by itself, and Tower also looks at projects you do not trust yet.
 const RUN_NOTHING = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null']
 const gitWith =
-  (timeout?: number) =>
+  (more: { timeout?: number; input?: string } = {}) =>
   async (...args: string[]) => {
     if (!GIT) return { ok: false, out: '', err: 'git not found' }
-    const { err, ...rest } = await run(GIT, [...RUN_NOTHING, ...args], { env, timeout })
+    const { err, ...rest } = await run(GIT, [...RUN_NOTHING, ...args], { env, ...more })
     // A remote's address can hold a password, and what failed is shown to you and to Claude.
     return { ...rest, err: err.replace(/\/\/[^/@\s]+@/g, '//') }
   }
 /** Over the network, so it gets more time. */
-export const slowGit = gitWith(2 * 60_000)
+export const slowGit = gitWith({ timeout: 2 * 60_000 })
+/** Over all the files of a commit, so it gets still more time. Git reads `input`. */
+export const longGit = (input: string, ...args: string[]) => gitWith({ timeout: 10 * 60_000, input })(...args)
 const look = gitWith()
 export const git = (dir: string, ...args: string[]) => look('-C', dir, ...args)
 

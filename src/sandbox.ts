@@ -9,7 +9,13 @@ const GIT = findGit()
  * Runs git with the rights a job of Astra's has: none of your keys, and writing only in the folder it runs in and in `roots`. `opened`
  * are folders that a job may not write in and this one command may, like the project's own .git.
  */
-export const gitInSandbox = async (cwd: string, roots: string[], opened: string[], args: string[], timeout = 5 * 60_000) => {
+export const gitInSandbox = async (
+  cwd: string,
+  roots: string[],
+  opened: string[],
+  args: string[],
+  timeout = 5 * 60_000,
+) => {
   const codex = needCodex()
   if (!GIT) return { ok: false, out: '', err: 'git not found' }
   const onWindows = process.platform === 'win32'

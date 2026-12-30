@@ -344,6 +344,8 @@ test('a new worktree goes where the project has the others', async () => {
     git(pc.project, 'worktree', 'add', '-q', '--detach', join(pc.root, path))
   mkdirSync(join(pc.root, 'trees/my-job'))
   assert.equal((await start(pc)).err, '')
-  assert.ok(asked(pc, 'turn/start')[0]!.input[0].text.includes(`Your worktree is ready at "${slash(pc.root)}/trees/my-job-2"`))
+  assert.ok(
+    asked(pc, 'turn/start')[0]!.input[0].text.includes(`Your worktree is ready at "${slash(pc.root)}/trees/my-job-2"`),
+  )
   assert.equal(git(join(pc.root, 'trees/my-job-2'), 'branch', '--show-current'), 'my-job')
 })

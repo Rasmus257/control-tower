@@ -70,7 +70,7 @@ Astra has web search and, in build mode, internet in the shell. It does not see 
 const gitHelp = (name: string, tree: string, branch?: Branch) => `
 ${branch ? `Your worktree is ready at "${tree}", on your own branch ${branch.name}, made from the newest code. Change files only there, it is the only place outside the project you can write in. Make no other worktree or branch.` : tree ? `If you change files, make your worktree at exactly this place, it is the only one outside the project you can write in: git worktree add "${tree}" -b <branch>` : 'Work right in the folder you were started in, without a new worktree.'}
 ${branch || !tree ? '' : 'git worktree add, '}git add and git commit only work outside your sandbox. So run each of them with sandbox_permissions "require_escalated" and a justification, right away. What Codex refuses stays refused: put it in the report.
-Never run git fetch, pull or push, and never gh: your sandbox has no sign-in for them, and they are not your part. Where the project's rules ask for one of them, skip that step. ${branch?.remote ? `Tower fetched before you began. When Claude has reviewed your last commit, Tower pushes your branch and opens the PR. So commit all of your work before you report, because what is not committed is not pushed. Write the PR's title on the first line of ${folderOf(name)}/pr.md and its text under it.` : 'Nothing is pushed for this job, so say in the report where your commits are.'}
+Never run git fetch, pull or push, and never gh: your sandbox has no sign-in for them, and they are not your part. Where the project's rules ask for one of them, skip that step. ${branch?.remote ? `Tower fetched before you began. When Claude has reviewed your last commit, Tower pushes your branch and opens the PR. So commit all of your work before you report, because what is not committed is not pushed. Every commit is pushed as it is: add later work as a new commit on top, and never amend, rebase or merge. Write the PR's title on the first line of ${folderOf(name)}/pr.md and its text under it.` : 'Nothing is pushed for this job, so say in the report where your commits are.'}
 `
 
 const whenItGrows = (size: Size) => `
@@ -369,8 +369,12 @@ const lookAt = async (name: string): Promise<{ found: string; unseen: string }> 
     {
       cwd: dir,
       timeout: 20 * 60_000,
-      input: `Another AI made the change below for the job below. Look for real problems only: bugs, parts of the job that are missing or broken, security holes, lost data. You are in its folder and can read the code around it. Leave out taste, style and praise. Answer with one line for each problem, worst first: file:line, what goes wrong and when. If there is none, answer exactly: No problems found.${commit ? `
-When you find none, this commit is pushed to the project's remote. The change below is exactly what is pushed, also where a file in the folder says something else. So also name what it adds that runs by itself and that the job did not ask for, like a CI workflow, a git hook or an install script. Under the change are its commits, and each of them is pushed with its message: name what one of them holds that should not leave this computer, like a password, also when a later commit takes it away again.` : ''}
+      input: `Another AI made the change below for the job below. Look for real problems only: bugs, parts of the job that are missing or broken, security holes, lost data. You are in its folder and can read the code around it. Leave out taste, style and praise. Answer with one line for each problem, worst first: file:line, what goes wrong and when. If there is none, answer exactly: No problems found.${
+        commit
+          ? `
+When you find none, this commit is pushed to the project's remote. The change below is exactly what is pushed, also where a file in the folder says something else. So also name what it adds that runs by itself and that the job did not ask for, like a CI workflow, a git hook or an install script. Under the change are its commits, and each of them is pushed with its message: name what one of them holds that should not leave this computer, like a password, also when a later commit takes it away again.`
+          : ''
+      }
 
 THE JOB:
 ${gpt.brief}
