@@ -76,8 +76,7 @@ test('it shows your folder, your rules, and which models there are for each size
     'GPT-6-LUNA',
     'GPT-5.6-LUNA',
   ])
-  // GPT never builds security work, so there is nothing to pick.
-  assert.equal(rowOf(said, 'security', 'astra'), undefined)
+  assert.deepEqual(modelOf(said, 'security', 'astra'), ['gpt-6.3-astra', 'xhigh'])
 })
 
 test('you can pick what your account has, the newest of each kind', async () => {
@@ -125,7 +124,7 @@ test('when Claude or Codex does not answer, what is set still shows', async () =
   pc.answer({ '-p': { err: 'not signed in', code: 1 } })
   const { said } = await settings()
   assert.deepEqual(labels(said, 'normal', 'claude'), ['Opus'])
-  assert.equal(said.astra.length, 3)
+  assert.equal(said.astra.length, 4)
 })
 
 test('going back to Mythos for security gives back the Opus that steps in for it', async () => {
@@ -149,6 +148,17 @@ test('another model for a size leaves the rest of your file as it is, and the ne
   })
   const { out } = await pc.tower(['start', pc.project, 'my-job', 'claude', 'easy'], 'x')
   assert.match(out, /Claude: haiku, low effort\.$/)
+})
+
+test('another reviewer for security leaves its builder as it is, and still builds nothing', async () => {
+  const { pc, write, kept, settings } = setUp()
+  write('{ "security": { "claude": ["opus", "high"] } }')
+  await settings('security', 'astra', 'gpt-6-luna')
+  assert.deepEqual(JSON.parse(kept()).security, { claude: ['opus', 'high'], astra: ['gpt-6-luna', 'xhigh'] })
+  const { out } = await pc.tower(['start', pc.project, 'one', 'claude', 'security'], 'x')
+  assert.match(out, /Claude: opus, high effort\. Astra: gpt-6-luna, xhigh effort, reviews\./)
+  const { err } = await pc.tower(['start', pc.project, 'two', 'astra', 'security'], 'x')
+  assert.match(err, /security work is for Claude/)
 })
 
 test("Tower's own choice is not written down, so a newer Tower can still change it", async () => {
@@ -180,7 +190,6 @@ test('a wrong size, AI or model changes nothing', async () => {
     ['easy', 'claude', 'fable'],
     ['easy', 'astra', 'opus'],
     ['easy', 'astra', 'gpt-secret'],
-    ['security', 'astra', 'gpt-6-luna'],
   ])
     assert.equal((await settings(...args)).code, 1, args.join(' '))
   assert.equal(kept(), '')

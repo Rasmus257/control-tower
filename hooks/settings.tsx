@@ -25,9 +25,12 @@ const ABOUT = {
     'Easy: a text, a colour, a rename.',
     'Normal: most jobs.',
     'Hard: a mistake would be expensive.',
-    'Security: logins, permissions, secrets.',
   ],
-  'Astra models': ['Who builds when a job goes to GPT. Security is always built by Claude.'],
+  'Astra models': ['Builds when a job goes to GPT, and reviews what Claude builds.'],
+  Security: [
+    "Jobs that look for holes, or change logins, permissions, secrets or access to people's data.",
+    'Claude always builds these. Astra only reviews them.',
+  ],
   'Your rules': ['From AGENTS.md in your folder. They win over the rules Tower comes with. Tell Tower what to change.'],
   'Your folder': ['Your board, rules, models and reports. An update never touches them.'],
 }
@@ -70,19 +73,20 @@ export const settingsPane = (
       <Box flexShrink={0}>{control}</Box>
     </Box>
   )
-  const models = (builder: string, rows: ModelRow[]) =>
-    rows.map(({ size, model, effort, options }) =>
-      row(
-        capital(size),
-        `${effort} effort`,
-        <Select
-          key={`${builder} ${size}`}
-          options={options}
-          value={model}
-          onSelect={picked => pickModel(size, builder, picked)}
-        />,
-      ),
+  const modelRow = (name: string, builder: string, { size, model, effort, options }: ModelRow) =>
+    row(
+      name,
+      `${effort} effort`,
+      <Select
+        key={`${builder} ${size}`}
+        options={options}
+        value={model}
+        onSelect={picked => pickModel(size, builder, picked)}
+      />,
     )
+  const isSecurity = ({ size }: ModelRow) => size === 'security'
+  const models = (builder: string, rows: ModelRow[]) =>
+    rows.filter(one => !isSecurity(one)).map(one => modelRow(capital(one.size), builder, one))
 
   return (
     <Box flexDirection="column" rowGap={isTerminal ? 1 : 0.8}>
@@ -96,6 +100,11 @@ export const settingsPane = (
       )}
       {data && part('Claude models', models('claude', data.claude), logo('Claude', 'still'))}
       {data && data.astra.length > 0 && part('Astra models', models('astra', data.astra), logo('OpenAI', 'still'))}
+      {data &&
+        part('Security', [
+          ...data.claude.filter(isSecurity).map(one => modelRow('Claude builds', 'claude', one)),
+          ...data.astra.filter(isSecurity).map(one => modelRow('Astra reviews', 'astra', one)),
+        ])}
       {data &&
         part(
           'Your rules',

@@ -222,6 +222,7 @@ const settings: Settings = {
       effort: 'medium',
       options: ['haiku', 'sonnet'].map(value => ({ value, label: value })),
     },
+    { size: 'security', model: 'opus', effort: 'xhigh', options: [{ value: 'opus', label: 'Opus 5.6' }] },
   ],
   astra: [
     {
@@ -230,6 +231,7 @@ const settings: Settings = {
       effort: 'medium',
       options: [{ value: 'gpt-6-luna', label: 'GPT-6-Luna' }],
     },
+    { size: 'security', model: 'gpt-6-luna', effort: 'xhigh', options: [{ value: 'gpt-6-luna', label: 'GPT-6-Luna' }] },
   ],
 }
 const terminal = {
@@ -253,6 +255,17 @@ for (const pane of [PANE, terminal]) {
     await ui.press({ key: 'settings' })
     await settle()
     expect([await says(/No idle workers/), await says(/control-tower/)]).toEqual([false, true])
+    // Security has a part of its own, with who builds it and who reviews it.
+    const names = (await ui.findAll({ type: 'Text' })).map(({ text }) => text)
+    expect(names.filter(text => /^(Easy|Security|Claude builds|Astra reviews|.* models)$/.test(text))).toEqual([
+      'Claude models',
+      'Easy',
+      'Astra models',
+      'Easy',
+      'Security',
+      'Claude builds',
+      'Astra reviews',
+    ])
     // Only a terminal has no pictures, and says it in words.
     expect(await ui.findAll({ type: 'Svg' })).toHaveLength(pane.surface === 'terminal' ? 0 : 2)
     if (pane.surface === 'terminal') expect(await says(/Easy: a text/)).toBe(true)
@@ -328,8 +341,9 @@ test('the settings say why they cannot be read, and leave out Astra without Code
   await ui.press({ key: 'settings' })
   await settle()
   const texts = (await ui.findAll({ type: 'Text' })).map(text => text.text)
-  expect(texts.filter(text => /models$|None yet/.test(text))).toEqual([
+  expect(texts.filter(text => /models$|builds$|reviews$|None yet/.test(text))).toEqual([
     'Claude models',
+    'Claude builds',
     'None yet. Tell Tower how you want things, for example: merge small fixes yourself when the tests pass.',
   ])
   await ui.unmount()
