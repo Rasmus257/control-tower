@@ -206,6 +206,6 @@ test(
     const { pc } = setUp()
     const { code, out } = await pc.tower(['settings'], '', { TOWER_CODEX: '', PATH: join(pc.root, 'bin') })
     const { claude, astra } = JSON.parse(out)
-    assert.deepEqual([code, claude.length, astra], [0, 4, []])
+    assert.deepEqual([code, claude.length, astra], [0, 5, []])
   },
 )
