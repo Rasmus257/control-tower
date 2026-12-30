@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { CACHE, readCache } from './home.ts'
-import { findCodex, parse, Stop, type Program } from './programs.ts'
+import { findCodex, isAlive, parse, Stop, type Program } from './programs.ts'
 
 export type Codex = { call: <T>(method: string, params?: object) => Promise<T> }
 type Service = { port: number; pid: number; since: number }
@@ -88,14 +88,6 @@ const connect = (port: number) =>
       }
     }
   })
-
-const isAlive = (pid: number) => {
-  try {
-    return process.kill(pid, 0)
-  } catch {
-    return false
-  }
-}
 
 const join = async () => {
   const kept = readCache<Service>(SERVICE)

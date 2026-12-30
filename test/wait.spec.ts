@@ -1,6 +1,6 @@
 // On its own: it runs inside this process to look faster than every 15 seconds, so it needs the environment for itself.
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -37,9 +37,11 @@ test('waiting ends when the worker stops, and gives up when nobody can say how i
     says('Looking') + says('There is an issue with the selected model'),
   )
   pc.answer({ agents: { out: JSON.stringify([worker('no-model', 'failed', pc.project)]) } })
+  // It is on the board as work, and would stay there with nobody working on it.
+  pc.board('## Needs you\n\n## Working\n\n- Look | my project | claude | no-model\n\n## Dates\n\n## Done\n')
   assert.match(
     await follow('no-model', 5),
-    /^no-model: failed\nno report\n.+\nP-\w+\nThe last thing it did: There is an issue with the selected model\nP-\w+$/,
+    /^no-model: failed\nOn the board it is under Needs you now\.\nno report\n.+\nP-\w+\nThe last thing it did: There is an issue with the selected model\nP-\w+$/,
   )
   pc.answer({ agents: { err: 'not logged in', code: 1 } })
   await assert.rejects(follow('my-job', 5), /cannot see how my-job is doing: not logged in/)
@@ -52,11 +54,22 @@ test('waiting ends when the worker stops, and gives up when nobody can say how i
   })
   await new Promise(done => setTimeout(done, 600))
   assert.equal(isOver, false, 'nothing new was written yet')
+  // The panel can tell a job that Tower still waits for from a row that was only left there.
+  const isFollowed = async () =>
+    JSON.parse((await pc.tower(['status', pc.project, '--json'])).out).jobs[0].isFollowed as boolean
+  assert.equal(await isFollowed(), true)
   pc.report('my-job/report.md', 'Status: ready to look at')
   assert.match(
     await early,
     /^my-job: still working, but it wrote a report\. Wait for it again\n.+\nP-\w+\nIts report, written 0 min ago:\nStatus: ready/,
   )
+  assert.equal(await isFollowed(), false)
+  // A wait that was cut off, like by a restart, leaves its note behind.
+  const note = join(pc.root, '.cache/control-tower/followed/my-job')
+  for (const left of ['999999999', '']) {
+    writeFileSync(note, left)
+    assert.equal(await isFollowed(), false)
+  }
 
   // One of Astra's, that runs into its limit and later is cut off together with its service.
   git(pc.project, 'init', '-q')

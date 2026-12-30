@@ -1,12 +1,12 @@
 // Every Claude chat on this computer, and Astra's workers. Tower's own Claude workers are the ones that run in the background.
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename } from 'node:path'
 
 import type { Job } from '../types/index.d.ts'
 import { type Gpt, gptCalled, type GptState, recentGpt, stateOf } from './gpt.ts'
-import { slash } from './home.ts'
+import { CACHE, slash } from './home.ts'
 import { endOfLog, ownParts, stepsIn } from './logs.ts'
-import { findClaude, parse, run, Stop } from './programs.ts'
+import { findClaude, isAlive, parse, run, Stop } from './programs.ts'
 import { belongs, originalOf, type Scope, topOf, worktreeOf } from './project.ts'
 
 type Chat = {
@@ -32,6 +32,7 @@ const allChats = async (): Promise<Chat[]> => {
 }
 
 const isWorker = (chat: Chat) => chat.kind === 'background'
+export const isOpen = ({ gpt, pid }: Chat) => gpt?.isOpen ?? pid !== undefined
 
 /** Giving a worker other models makes a copy of it, and the old one stays in Claude's list. */
 const withoutCopies = (chats: Chat[]) => {
@@ -69,6 +70,26 @@ export const findWorker = async (name: string): Promise<Chat | undefined> => {
 /** Claude Code only starts a worker in a folder the user has trusted. */
 export const workerFolders = async () => (await allChats()).filter(isWorker).map(chat => chat.cwd)
 
+const followers = `${CACHE}/followed`
+const followerOf = (name: string) => {
+  try {
+    return Number(readFileSync(`${followers}/${name}`, 'utf8'))
+  } catch {
+    return 0
+  }
+}
+/** Notes that this program waits for a worker and has its work checked, until the function it gives is called. */
+export const noteFollowed = (name: string) => {
+  mkdirSync(followers, { recursive: true, mode: 0o700 })
+  writeFileSync(`${followers}/${name}`, String(process.pid))
+  // Another one can wait for the same worker since then.
+  return () => followerOf(name) === process.pid && rmSync(`${followers}/${name}`, { force: true })
+}
+const isFollowed = (name: string) => {
+  const pid = followerOf(name)
+  return pid > 0 && isAlive(pid)
+}
+
 const fromLog = async (worker: Chat) => {
   try {
     const log = endOfLog(worker.sessionId)
@@ -104,7 +125,8 @@ export const openJobs = async (scope: Scope): Promise<Job[]> => {
         project: basename(slash(chat.cwd)),
         started: chat.startedAt,
         session: chat.sessionId ?? '',
-        isOpen: chat.gpt?.isOpen ?? chat.pid !== undefined,
+        isOpen: isOpen(chat),
+        isFollowed: isWorker(chat) && isFollowed(chat.name ?? ''),
         ...(chat.gpt
           ? {
               worktree: await treeOf(chat.gpt),

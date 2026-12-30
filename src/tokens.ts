@@ -9,7 +9,7 @@ import { readCache, saveCache } from './home.ts'
 import { CHAT_LOGS } from './logs.ts'
 import { parse } from './programs.ts'
 import { belongs, repoOf, scopeOf } from './project.ts'
-import { WEEK } from './shared.ts'
+import { capital, WEEK } from './shared.ts'
 
 /** How far a log has been read, and what was in it so far. */
 type Log = { at: number; total: number; last?: string; cwd?: string; model?: string }
@@ -43,7 +43,7 @@ const CHUNK_BYTES = 32 * 1024 * 1024
 /** claude-opus-5-6 is Opus, gpt-6-luna is Luna. */
 export const modelName = (id = '') => {
   const name = /^(?:claude|gpt-[\d.]+)-([a-z]+)/.exec(id)?.[1]
-  return name ? name[0]!.toUpperCase() + name.slice(1) : ''
+  return capital(name ?? '')
 }
 
 /** One answer in a log, by a key that stays the same when the answer is written again. */

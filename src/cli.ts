@@ -2,14 +2,14 @@ import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import { astra } from './astra.ts'
-import { isPlace, withRow } from './board.ts'
-import { changeBoard } from './home.ts'
+import { isPlace } from './board.ts'
 import { asWanted, isSize } from './models.ts'
 import { plans } from './plans.ts'
 import { Stop } from './programs.ts'
+import { pickModel, settings } from './settings.ts'
 import { status } from './status.ts'
 import { tokens } from './tokens.ts'
-import { askTrust, logs, openChat, follow, push, resume, review, start, stop } from './workers.ts'
+import { askTrust, logs, moveRow, openChat, follow, push, resume, review, start, stop } from './workers.ts'
 
 const HELP = `Prompts come in on stdin. A size (easy, normal, hard, security, fable) picks the models, normal when left out.
 With a colon behind it you pick the builder's model yourself: easy:luna, easy:haiku, normal:gpt-6.2-astra.
@@ -18,11 +18,12 @@ With a colon behind it you pick the builder's model yourself: easy:luna, easy:ha
   review <job-name>                                    let Claude look for problems in what Astra built, read-only
   wait <job-name>                                      wait for its new report, let Claude review what Astra built, push that, and print it all
   push <job-name>                                      push the commit of Astra's that Claude reviewed and open its PR, when wait did not
-  row <place> <job-name or row> [note]                 put a row under needs, working, dates, done or cancelled on the board
+  row <place> <job-name or row> [note]                 put a row under needs, working, dates, done or cancelled on the board, the last two also close its worker
   astra <dir> review|build [size] [image ...]          ask Astra one thing in <dir> and print its answer, for Claude's workers
   status [folder] [--json]                             workers, chats, open PRs and the board, for that folder's project
   plans [claude|codex]                                 how much is left of the Claude and the Codex plan
   tokens [folder]                                      new tokens today in that project, and per open Claude chat
+  settings [size claude|astra model]                   your folder, rules and models, and with words behind it another model for that size
   open <session-id>                                    open that worker in a terminal window
   trust <project-dir>                                  open a window where Codex asks the user if they trust that project
   logs <job-name>                                      the last things that worker did
@@ -61,9 +62,7 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
     case 'row': {
       const [place = '', row = '', note] = args
       usage(isPlace(place) && row.trim() !== '' && args.length <= 3)
-      if (isPlace(place) && !changeBoard(text => withRow(text, place, row, { note })))
-        throw new Stop(`${row} has no row on the board yet, so write a whole one: what | project | builder | job name`)
-      return
+      return isPlace(place) ? moveRow(place, row, note) : undefined
     }
     case 'review':
       usage(args.length === 1)
@@ -88,6 +87,11 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
       return JSON.stringify(await plans(args[0]))
     case 'tokens':
       return JSON.stringify(await tokens(folder(args[0])))
+    case 'settings': {
+      usage(args.length === 0 || args.length === 3)
+      const [size = '', builder = '', model = ''] = args
+      return JSON.stringify(await (args.length === 0 ? settings() : pickModel(size, builder, model)))
+    }
     case 'open':
       return openChat(args[0] ?? '')
     case 'trust':

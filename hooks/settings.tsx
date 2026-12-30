@@ -1,0 +1,123 @@
+// The settings, in the place of the overview. The same everywhere, only a terminal has no cards and no pictures.
+import type { Elements, RenderChildren } from 'claude-code'
+
+import { capital } from '../src/shared'
+import type { ModelRow, SettingsSeen } from '../types'
+import { cardIn } from './cards'
+import { logo } from './icons'
+
+export type SettingsShown = SettingsSeen & {
+  isTerminal: boolean
+  /** The parts whose (i) is pressed. */
+  expanded: string[]
+  toggle: (part: string) => void
+  showsEmpty: boolean
+  toggleEmpty: () => void
+  pickModel: (size: string, builder: string, model: string) => void
+  back: () => void
+}
+
+/** What the (i) beside each part says. Pressed and not hovered, because VS Code has no hover in a panel. */
+const ABOUT = {
+  Panel: ['Needs you, Working and Idle stay when they are empty, and say so. Turn it off to hide them.'],
+  'Claude models': [
+    'Tower gives every job a size, and the size picks the model. You can pick what your account has.',
+    'Easy: a text, a colour, a rename.',
+    'Normal: most jobs.',
+    'Hard: a mistake would be expensive.',
+  ],
+  'Astra models': ['Builds when a job goes to GPT, and reviews what Claude builds.'],
+  Security: [
+    "Jobs that look for holes, or change logins, permissions, secrets or access to people's data.",
+    'Claude always builds these. Astra only reviews them.',
+  ],
+  'Your rules': ['From AGENTS.md in your folder. They win over the rules Tower comes with. Tell Tower what to change.'],
+  'Your folder': ['Your board, rules, models and reports. An update never touches them.'],
+}
+
+export const settingsPane = (
+  { Box, Text, Button, Select, Markdown, Svg }: Elements['vscode'],
+  { isTerminal, expanded, toggle, data, problem, showsEmpty, toggleEmpty, pickModel, back }: SettingsShown,
+) => {
+  const card = cardIn(Box)
+  const part = (name: keyof typeof ABOUT, rows: RenderChildren, icon = '') =>
+    isTerminal ? (
+      <Box key={name} flexDirection="column">
+        <Text bold>{name}</Text>
+        <Text dimColor>{ABOUT[name].join(' ')}</Text>
+        {rows}
+      </Box>
+    ) : (
+      <Box key={name} flexDirection="column" rowGap={0.3}>
+        <Box columnGap={0.6} alignItems="center">
+          {icon !== '' && <Svg source={icon} alt=" " width={14} height={14} />}
+          <Text dimColor>{name}</Text>
+          <Button key={`about ${name}`} label="ⓘ" plain dimColor onPress={() => toggle(name)} />
+        </Box>
+        {expanded.includes(name) && ABOUT[name].map(line => <Text dimColor>{line}</Text>)}
+        {card('userMessageBackground', rows)}
+      </Box>
+    )
+  const row = (name: string, about: string, control: RenderChildren) => (
+    <Box
+      key={name}
+      flexWrap="wrap"
+      justifyContent="space-between"
+      alignItems={isTerminal ? 'flex-start' : 'center'}
+      columnGap={1}
+    >
+      <Box flexShrink={0} flexDirection={isTerminal ? 'row' : 'column'} columnGap={1}>
+        <Text>{name}</Text>
+        {about !== '' && <Text dimColor>{about}</Text>}
+      </Box>
+      <Box flexShrink={0}>{control}</Box>
+    </Box>
+  )
+  const modelRow = (name: string, builder: string, { size, model, effort, options }: ModelRow) =>
+    row(
+      name,
+      `${effort} effort`,
+      <Select
+        key={`${builder} ${size}`}
+        options={options}
+        value={model}
+        onSelect={picked => pickModel(size, builder, picked)}
+      />,
+    )
+  const isSecurity = ({ size }: ModelRow) => size === 'security'
+  const models = (builder: string, rows: ModelRow[]) =>
+    rows.filter(one => !isSecurity(one)).map(one => modelRow(capital(one.size), builder, one))
+
+  return (
+    <Box flexDirection="column" rowGap={isTerminal ? 1 : 0.8}>
+      <Box flexWrap="nowrap" justifyContent="space-between" alignItems="center">
+        <Text bold>Settings</Text>
+        <Button key="back" label="Back" onPress={back} />
+      </Box>
+      {part(
+        'Panel',
+        row('Show empty sections', '', <Button key="empty" label={showsEmpty ? 'On' : 'Off'} onPress={toggleEmpty} />),
+      )}
+      {data && part('Claude models', models('claude', data.claude), logo('Claude', 'still'))}
+      {data && data.astra.length > 0 && part('Astra models', models('astra', data.astra), logo('OpenAI', 'still'))}
+      {data &&
+        part('Security', [
+          ...data.claude.filter(isSecurity).map(one => modelRow('Claude builds', 'claude', one)),
+          ...data.astra.filter(isSecurity).map(one => modelRow('Astra reviews', 'astra', one)),
+        ])}
+      {data &&
+        part(
+          'Your rules',
+          data.rules ? (
+            <Markdown text={data.rules} />
+          ) : (
+            <Text dimColor>
+              None yet. Tell Tower how you want things, for example: merge small fixes yourself when the tests pass.
+            </Text>
+          ),
+        )}
+      {data && part('Your folder', <Text>{data.home}</Text>)}
+      {!data && (problem ? <Text color="error">{problem}</Text> : <Text dimColor>Looking...</Text>)}
+    </Box>
+  )
+}

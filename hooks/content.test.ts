@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Overview, Row } from '../types'
-import { ago, big, briefly, day, linkName, plain, planRows, sections } from './content'
+import { ago, big, briefly, day, linkName, plain, planRows, sections as allSections } from './content'
 
 const now = new Date('2026-12-28T12:00').getTime()
 const row = { project: 'mod', builder: '', date: '', link: '', job: '', isCancelled: false }
@@ -15,6 +15,7 @@ const job = {
   now: '',
   builder: '',
   isOpen: true,
+  isFollowed: false,
 }
 const base: Overview = {
   scope: 'mod',
@@ -24,6 +25,8 @@ const base: Overview = {
   prs: [],
   board: { needs: [], working: [], dates: [], done: [] },
 }
+const sections = (...about: Parameters<typeof allSections>) =>
+  allSections(...about).filter(part => part.items.length > 0)
 const names = (data: Overview) =>
   sections(data, now).map(
     part =>
@@ -39,8 +42,25 @@ test('words are plain', () => {
   expect(day('2026-12-27', now).words).toBe('Sun 27 Dec, overdue')
 })
 
-test('nothing going on draws no section', () => {
-  expect(names(base)).toEqual([])
+test('what needs you, works and is idle is always there, also with nothing in it', () => {
+  const said = (data: Overview) =>
+    allSections(data, now).map(part => [part.name, part.count, part.items.length || part.empty])
+  expect(said(base)).toEqual([
+    ['Needs you', '', 'Nothing needs you'],
+    ['Working', '', 'Nothing running'],
+    ['Idle', '', 'No idle workers'],
+  ])
+  expect(
+    said({
+      ...base,
+      board: { ...base.board, needs: [{ ...row, what: 'Merge it?' }], done: [{ ...row, what: 'Old' }] },
+    }),
+  ).toEqual([
+    ['Needs you', '1', 1],
+    ['Working', '', 'Nothing running'],
+    ['Idle', '', 'No idle workers'],
+    ['Done', '', 1],
+  ])
 })
 
 test('a worker that waits for an answer moves to Needs you and is shown once', () => {
@@ -77,9 +97,48 @@ test('a question is answered to Tower, and is shown once when Tower has put it o
 
 test('a finished worker is never shown as still working', () => {
   const working = [{ ...row, what: 'Fix the crash', builder: 'claude', job: 'mod-crash' }]
-  expect(
-    names({ ...base, jobs: [{ ...job, name: 'mod-crash', state: 'done' }], board: { ...base.board, working } }),
-  ).toEqual(['Working: Fix the crash (Claude · Tower is checking it)'])
+  const crash = (more: object) =>
+    names({ ...base, jobs: [{ ...job, name: 'mod-crash', state: 'done', ...more }], board: { ...base.board, working } })
+  // Tower only checks it as long as a wait runs for it. After that the row waits for something else, like a release.
+  expect(crash({ isFollowed: true })).toEqual(['Working: Fix the crash (Claude · Tower is checking it)'])
+  expect(crash({})).toEqual(['Waiting: Fix the crash (Claude is done)'])
+  expect(crash({ state: 'stopped', isOpen: false })).toEqual(['Waiting: Fix the crash (Claude has stopped)'])
+})
+
+test('what nobody works on is not under Working, and says how its PR is doing', () => {
+  const link = 'https://github.com/me/mod/pull/4'
+  const pr = { project: 'mod', title: 'x', url: link, state: 'running' as const, updated: '' }
+  const working = [
+    { ...row, what: 'Ask again on Monday' },
+    { ...row, what: 'Put it live', link },
+    { ...row, what: 'Fix the crash', builder: 'astra', job: 'mod-crash', link },
+  ]
+  const data = { ...base, prs: [pr], board: { ...base.board, working } }
+  expect(names({ ...data, jobs: [{ ...job, name: 'mod-crash', state: 'done' }] })).toEqual([
+    'Waiting: Ask again on Monday (), Put it live (Tests running), Fix the crash (Astra is done · tests running)',
+  ])
+  expect(allSections(data, now).map(({ name }) => name)).toEqual(['Needs you', 'Working', 'Waiting', 'Idle'])
+})
+
+test('a job that is over needs no answer any more, whatever its worker said last', () => {
+  const blocked = { ...job, name: 'mod-crash', state: 'blocked', builder: 'claude' }
+  const done = [{ ...row, what: 'Fix the crash', builder: 'claude', job: 'mod-crash', date: '2026-12-28' }]
+  const over = 'Done: Fix the crash (Claude)'
+  expect(names({ ...base, jobs: [blocked], board: { ...base.board, done } })).toEqual([
+    'Idle: mod-crash (Claude · Ready for a job)',
+    over,
+  ])
+  expect(names({ ...base, jobs: [{ ...blocked, isOpen: false }], board: { ...base.board, done } })).toEqual([over])
+  // Done keeps only the last ones, so later on the board does not know it either.
+  expect(names({ ...base, jobs: [{ ...blocked, isOpen: false }] })).toEqual([])
+  expect(briefly({ ...base, jobs: [blocked], board: { ...base.board, done } }, [], now)).toBe('')
+  // It works again, or its row is back.
+  expect(names({ ...base, jobs: [{ ...blocked, state: 'working' }], board: { ...base.board, done } })[0]).toBe(
+    'Working: mod-crash (Claude · 12 min)',
+  )
+  expect(names({ ...base, jobs: [{ ...blocked, isOpen: false }], board: { ...base.board, needs: done } })).toEqual([
+    'Needs you: Fix the crash (Claude · Waits for your answer)',
+  ])
 })
 
 test('the logo says who builds, and only turns while the job runs', () => {
@@ -87,7 +146,7 @@ test('the logo says who builds, and only turns while the job runs', () => {
     sections(
       {
         ...base,
-        jobs: [{ ...job, name: 'mod-crash', state }],
+        jobs: [{ ...job, name: 'mod-crash', state, isFollowed: true }],
         board: { ...base.board, working: [{ ...row, what: 'Fix the crash', builder, job: 'mod-crash' }] },
       },
       now,
@@ -154,9 +213,13 @@ test('the count beside Working is what runs right now, not every row', () => {
     { ...job, kind: 'chat' as const, name: 'My chat', state: 'busy' },
   ]
   const counts = (data: Overview) => sections(data, now).map(part => `${part.name} ${part.count}`)
-  expect(counts({ ...base, jobs, board: { ...base.board, working } })).toEqual(['Needs you 1', 'Working 1 live'])
+  expect(counts({ ...base, jobs, board: { ...base.board, working } })).toEqual([
+    'Needs you 1',
+    'Working 1 live',
+    'Waiting ',
+  ])
   expect(counts({ ...base, jobs: [], board: { ...base.board, working, done: [{ ...row, what: 'Old' }] } })).toEqual([
-    'Working ',
+    'Waiting ',
     'Done ',
   ])
 })
@@ -335,9 +398,13 @@ test('a running job says what it is doing, also when you can look at it already'
   expect(names({ ...base, jobs: [running], board: { ...base.board, needs: [crash] } })).toEqual([
     'Needs you: Fix the crash (Claude is still working | Wait for the PR checks | fix-crash)',
   ])
-  expect(names({ ...base, jobs: [{ ...running, state: 'done' }], board: { ...base.board, working: [crash] } })).toEqual(
-    ['Working: Fix the crash (Claude · Tower is checking it | fix-crash)'],
-  )
+  expect(
+    names({
+      ...base,
+      jobs: [{ ...running, state: 'done', isFollowed: true }],
+      board: { ...base.board, working: [crash] },
+    }),
+  ).toEqual(['Working: Fix the crash (Claude · Tower is checking it | fix-crash)'])
 })
 
 test('a worker that is open without a job is idle, not done and not gone', () => {
@@ -350,7 +417,7 @@ test('a worker that is open without a job is idle, not done and not gone', () =>
   expect(sections({ ...base, jobs: [{ ...idle, session: 'abc' }] }, now)[0]!.items[0]!.chat).toBe('abc')
   // Its last job is still on the board, it waits for an answer, or it was closed.
   expect(names({ ...base, jobs: [idle], board: { ...base.board, working: [crash] } })).toEqual([
-    'Working: Fix the crash (Astra · Tower is checking it)',
+    'Waiting: Fix the crash (Astra is done)',
   ])
   expect(names({ ...base, jobs: [idle], board: { ...base.board, needs: [crash] } })).toEqual([
     'Needs you: Fix the crash (Astra is done)',
@@ -371,6 +438,7 @@ test('what goes along with a message is short, and says what the panel knows', (
     started: 0,
     session: name,
     isOpen: true,
+    isFollowed: false,
     worktree: '',
     now: 'Runs the tests',
     builder: 'astra',

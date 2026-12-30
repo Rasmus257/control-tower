@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -180,7 +180,11 @@ test('it gets a message while it works, and more to do when it is done', async (
   assert.match((await resume()).err, /usage limit/)
   assert.equal(readFileSync(join(pc.home, 'reports/my-job/report.md'), 'utf8'), 'first')
   service({ turn: { status: 'completed' }, isLoaded: false })
-  assert.equal((await resume('hard')).code, 0)
+  // The same model that thinks longer is not another model, and only the program knows which one it was.
+  assert.equal(
+    (await resume('hard')).out,
+    'my-job goes on\nAstra: gpt-6.3-astra, xhigh effort. Before: gpt-6.3-astra, high effort.',
+  )
   assert.deepEqual([pc.has('my-job/report.md'), pc.has('my-job/report.old.md')], [false, true])
   const again = asked(pc, 'thread/resume').at(-1)!
   const turn = asked(pc, 'turn/start').at(-1)!
@@ -205,6 +209,33 @@ test('it is stopped by its name, and a name that works is not used twice', async
     { threadId: '01a2c200-0000-7000-8000-000000000001', turnId: 'turn-1' },
   ])
   assert.equal((await jobIn(pc)).isOpen, false)
+})
+
+test('a closed job can be opened in other Codex apps, which do not know the rights Tower gives', async () => {
+  const { pc, service } = withCodex()
+  const stop = () => pc.tower(['stop', 'my-job'])
+  const given = () => asked(pc, 'thread/settings/update').map(({ permissions }) => permissions)
+  await start(pc)
+  assert.deepEqual(given(), [])
+  await stop()
+  assert.deepEqual(given(), [':read-only'])
+  // Codex has put it away, so it is opened for this, with Tower's rights and not with wider ones.
+  service({ turn: { status: 'completed' }, isLoaded: false })
+  await stop()
+  assert.equal(asked(pc, 'thread/resume').at(-1)!.config.default_permissions, 'tower')
+  assert.equal(given().length, 2)
+  // More to do: it works with Tower's rights again.
+  await pc.tower(['resume', 'my-job'], 'x')
+  assert.equal(asked(pc, 'turn/start').at(-1)!.permissions, 'tower')
+  // An older Codex cannot do this, and closing works all the same.
+  service({ turn: { status: 'completed' }, fails: { 'thread/settings/update': 'unknown method' } })
+  assert.deepEqual([(await stop()).code, (await jobIn(pc)).isOpen], [0, false])
+  // The simple sandbox on Windows has no rights with a name.
+  if (process.platform !== 'win32') return
+  const before = given().length
+  service({ sandbox: 'unelevated', turn: { status: 'completed' } })
+  await stop()
+  assert.equal(given().length, before)
 })
 
 test('what a job left running, like a dev server, ends when it is stopped', async () => {
@@ -292,6 +323,10 @@ test(
       /TOWER_KEY="\$\(cat '.*codex\.key'\)" .*'resume' '01a2c200-0000-7000-8000-000000000001' '--remote' 'ws:\/\/127\.0\.0\.1:\d+'/,
     )
     assert.ok(!err.includes(key))
+    // It was closed and has other rights since then, so it gets Tower's back before you are in it.
+    await pc.tower(['stop', 'my-job'])
+    await pc.tower(['open', '01a2c200-0000-7000-8000-000000000001'])
+    assert.equal(asked(pc, 'thread/settings/update').at(-1)!.permissions, 'tower')
   },
 )
 

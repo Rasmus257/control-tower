@@ -7,6 +7,8 @@ export type Job = {
   started: number
   session: string
   isOpen: boolean
+  /** Tower waits for it, and has its work checked when it is done. */
+  isFollowed: boolean
   /** The folder name of its git worktree, empty when it has none or it is not clear yet. */
   worktree: string
   /** What a worker did last, in its own words. Empty for a chat of your own. */
@@ -51,6 +53,13 @@ export type Plan = { name: 'Claude' | 'Codex'; left: number; resets: string; oth
 export type Sessions = Record<string, { model: string; tokens: number }>
 export type Tokens = { today: number; sessions: Sessions }
 
+/** The model that builds jobs of one size, and what else this account has. */
+export type ModelRow = { size: string; model: string; effort: string; options: { value: string; label: string }[] }
+/** What `settings` prints: your Tower folder, your own rules, and the models. No rows for astra without Codex. */
+export type Settings = { home: string; rules: string; claude: ModelRow[]; astra: ModelRow[] }
+/** The settings, or why they could not be read. */
+export type SettingsSeen = { data: Settings | null; problem: string }
+
 declare module 'claude-code' {
   interface PluginState {
     'control-tower': {
@@ -60,6 +69,9 @@ declare module 'claude-code' {
       tokens: Shaped<Tokens>
       expanded: Shaped<string[]>
       isTower: Shaped<boolean>
+      isInSettings: Shaped<boolean>
+      showsEmpty: Shaped<boolean>
+      settings: Shaped<SettingsSeen>
     }
   }
 }

@@ -97,7 +97,7 @@ You do not have to pick a model. Tower looks at how hard the job is and picks fo
 | Strange bugs, expensive mistakes | Opus, thinking harder | Astra, thinking harder |
 | Security | Mythos, or Opus if you do not have it | Astra, only to review |
 
-If a job turns into something bigger, the same worker can move up to a stronger model and keep everything it knows. That happens rarely.
+If a job turns into something bigger, the same worker moves up to a stronger model, or gets more time to think, and keeps everything it knows. That happens rarely.
 
 Want a certain model? Say its name: "use Luna for this", "let Haiku do it". Any model your Claude and ChatGPT plans have works, for one job at a time. Fable is only used when you ask for it.
 
@@ -146,6 +146,8 @@ Your things are in `~/control-tower`, outside the plugin, so updates never touch
 | `models.json` | Your own choice of models. |
 | `reports/` | A folder for each job: what its worker wrote, with screenshots. Pictures of finished jobs go after a week. |
 
+**Press ⚙ at the top of the panel**, or Settings in a terminal, to pick another model for a size of job, hide the sections that are empty, and see your rules.
+
 By default Tower asks you before it merges or sends anything. To change that, or anything else, just tell Tower, and it writes it in `AGENTS.md`. For example:
 
 - "From now on, merge small fixes yourself when the tests pass."
@@ -164,7 +166,7 @@ By default Tower asks you before it merges or sends anything. To change that, or
 | `security` | `claude-mythos-5-2,opus`, xhigh | `gpt-6.3-astra`, xhigh |
 | `fable` | `fable`, high | `gpt-6.3-astra`, xhigh |
 
-In `models.json`, name only what you want to change:
+Pick another one in the panel's settings, or write it in `models.json`. Name only what you want to change:
 
 ```json
 { "hard": { "claude": ["fable,opus", "high"] } }
@@ -172,7 +174,7 @@ In `models.json`, name only what you want to change:
 
 The second word is how hard it thinks. For Claude you can name more models with commas: the next one takes over when you do not have the first, or it is busy.
 
-Tower calls the GPT builder Astra, after its model. A job for Astra is a session of its own in Codex, and the Chat button opens it. When it is done, Claude reads the diff and looks for problems. Small jobs skip that, unless there is a branch to push.
+Tower calls the GPT builder Astra, after its model. A job for Astra is a session of its own in Codex. The Chat button opens it, and once the job is over the Codex app can open it too, read-only until you pick more there. When it is done, Claude reads the diff and looks for problems. Small jobs skip that, unless there is a branch to push.
 
 </details>
 
@@ -205,7 +207,7 @@ What a GPT job may do without asking:
 - **Use the internet.**
 - **Read** the other files on your computer, but not your keys and sign-ins (`~/.ssh`, `~/.aws`, the Mac's keychain, the ones of `gh`, npm, Docker, Claude Code and Codex, and a few more) and not your chats with Claude and Codex. The whole list is in [`src/rights.ts`](src/rights.ts). It also does not see environment variables with KEY, SECRET, TOKEN, PASS or CREDENTIAL in the name.
 
-**What it can still get at:** an `.env` in a project, a key you wrote in a file like `~/.zshrc`, and programs that sign in for you, like an ssh agent or Docker.
+**What it can still get at:** an `.env` in a project, a key you wrote in a file like `~/.zshrc`, and programs that sign in for you, like an ssh agent or Docker. And a job that is over has Codex's own read-only rights when you go on in it yourself, in the Codex app or a terminal you left open. Those do not close your keys, like in any other Codex chat.
 
 Anything more goes to Codex's own automatic reviewer, which says yes or no for you. Tower tells a job to commit that way too. If the job itself asks for a file somewhere else, that is usually a yes.
 

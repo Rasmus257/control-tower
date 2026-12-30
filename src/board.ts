@@ -69,7 +69,7 @@ export const readBoard = (text: string, scope: Scope): { board: Board; own: stri
 
 /** So many finished jobs of one project stay on the board. */
 const KEEP_DONE = 10
-type Place = Part | 'cancelled'
+export type Place = Part | 'cancelled'
 export const isPlace = (text: string): text is Place => text in TITLES || text === 'cancelled'
 
 type Found = { part: Part; row: Row; text: string; from: number; to: number }
@@ -95,6 +95,9 @@ const dropOldest = (lines: string[], project: string) => {
   for (const { from, to } of done.slice(KEEP_DONE).reverse()) lines.splice(from, to - from)
 }
 
+/** The job that a row is about, from the whole row or only its name. */
+export const jobOf = (said: string) => (said.includes('|') ? readRow(said).job : said.trim())
+
 /**
  * Puts a row at the top of a part. The row a job had before goes away, its notes move along. `said` is a whole row, or only the
  * name of a job that has one. Everything else on the board stays as it is.
@@ -109,7 +112,7 @@ export const withRow = (
   const lines = text.split(/\r?\n/)
   const part = place === 'cancelled' ? 'done' : place
   const isName = !row.includes('|')
-  const job = isName ? row : readRow(row).job
+  const job = jobOf(row)
   const old = job ? rowsIn(lines).find(one => one.row.job === job) : undefined
   if (isName && !old) return null
   let parts = (isName ? old!.text : row).split('|').map(one => one.trim())
