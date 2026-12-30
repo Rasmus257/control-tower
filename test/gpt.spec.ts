@@ -41,7 +41,7 @@ test("Astra's job is a session of its own in Codex, and no Claude is started for
     [slash(pc.project), 'gpt-6.3-astra', 'high', 'on-request', 'auto_review'],
   )
   assert.ok(text.endsWith('THE JOB:\nFix "it" åäö 🚀'))
-  assert.ok(text.includes(`git worktree add "${tree}"`))
+  assert.ok(text.includes(`Your worktree is ready at "${tree}", on your own branch my-job`))
   assert.match(text, /Never merge\. Never send a message to a person\./)
   assert.equal(asked(pc, 'thread/name/set')[0]!.name, 'my-job')
   assert.deepEqual([pc.launches().length, services(pc).map(call => call.key)], [0, ['']])
@@ -159,8 +159,6 @@ test('the panel sees how it is doing', async () => {
   }
   service({ turn: { items } })
   assert.equal((await pc.tower(['logs', 'my-job'])).out, '14:05 I found the bug.')
-  assert.equal((await jobIn(pc)).worktree, '')
-  mkdirSync(`${pc.project}-worktrees/my-job`, { recursive: true })
   assert.equal((await jobIn(pc)).worktree, 'my-job')
 })
 
@@ -304,7 +302,6 @@ test('Claude reviews what Astra made, can only read, and gets the job and the ch
   await start(pc)
   service({ turn: { status: 'completed' } }, { '-p': { out: 'a.js:1, crashes on an empty list' } })
   assert.match((await review()).out, /nothing has changed/)
-  git(pc.project, 'worktree', 'add', '-q', '-b', 'fix', tree)
   writeFileSync(join(tree, 'a.js'), 'let a = list[1]\n')
   writeFileSync(join(tree, 'pnpm-lock.yaml'), 'long\n')
   git(tree, 'add', '.')
@@ -335,7 +332,7 @@ test('the review knows what was added to the job later, so nothing you asked for
   assert.match((await pc.tower(['resume', 'my-job'], 'Also add a max')).out, /has it now/)
   service({ turn: { status: 'completed' } }, { '-p': { out: 'No problems found.' } })
   assert.match((await pc.tower(['resume', 'my-job'], 'And a min')).out, /goes on/)
-  writeFileSync(join(pc.project, 'a.js'), '')
+  writeFileSync(join(`${pc.project}-worktrees/my-job`, 'a.js'), '')
   await pc.tower(['review', 'my-job'])
   const { input } = pc.calls().find(call => call.args[0] === '-p')!
   assert.match(input, /THE JOB:\nFix "it"[^]*Also add a max[^]*And a min[^]*THE CHANGE/)
@@ -347,6 +344,8 @@ test('a new worktree goes where the project has the others', async () => {
     git(pc.project, 'worktree', 'add', '-q', '--detach', join(pc.root, path))
   mkdirSync(join(pc.root, 'trees/my-job'))
   assert.equal((await start(pc)).err, '')
-  assert.ok(asked(pc, 'turn/start')[0]!.input[0].text.includes(`git worktree add "${slash(pc.root)}/trees/my-job-2"`))
-  assert.ok(existsSync(join(pc.root, 'trees/my-job')))
+  assert.ok(
+    asked(pc, 'turn/start')[0]!.input[0].text.includes(`Your worktree is ready at "${slash(pc.root)}/trees/my-job-2"`),
+  )
+  assert.equal(git(join(pc.root, 'trees/my-job-2'), 'branch', '--show-current'), 'my-job')
 })

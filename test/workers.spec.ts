@@ -449,7 +449,7 @@ test('a text that is passed on cannot end early and run as commands', async () =
   assert.notEqual(marks[0], marks[1])
 })
 
-test('the manager chat may not run Astra without asking', () => {
+test('the manager chat may not run Astra, or push what wait did not, without asking', () => {
   const [line] = readFileSync(new URL('../skills/tower/SKILL.md', import.meta.url), 'utf8').match(
     /^allowed-tools:.*$/m,
   )!

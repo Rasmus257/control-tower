@@ -1,10 +1,10 @@
 // On its own: it runs inside this process to look faster than every 15 seconds, so it needs the environment for itself.
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { computer, git, openPr, prs, worker } from './helpers.ts'
+import { computer, git, gitHub, openPr, prs, worker } from './helpers.ts'
 
 const pc = computer()
 const service = { trusted: [pc.project] }
@@ -73,57 +73,105 @@ test('waiting ends when the worker stops, and gives up when nobody can say how i
   assert.equal(await follow('gpt-job', 5), 'gpt-job: stopped\nno report')
 })
 
-test('what needs no thinking is done before Tower hears of it: the review, back to Astra once, and the board', async () => {
+test('what needs no thinking is done before Tower hears of it: the review, back to Astra once, the push and the board', async () => {
   const url = 'https://github.com/me/web/pull/4'
   const row = () => readFileSync(join(pc.home, 'board.md'), 'utf8').match(/## (.+)\n\n- New page.*/)
-  git(pc.project, 'remote', 'add', 'origin', 'https://github.com/me/web.git')
+  const tree = `${pc.project}-worktrees/new-page`
+  const onRemote = () => git(remote, 'for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads/new-page')
+  const commit = (text: string) => {
+    writeFileSync(join(tree, 'page.js'), text)
+    git(tree, 'add', '.')
+    git(tree, 'commit', '-q', '-m', 'page')
+    return git(tree, 'rev-parse', 'HEAD')
+  }
+  git(pc.project, 'commit', '-q', '--allow-empty', '-m', 'first')
+  // A GitHub that is a folder here, so a PR is opened and nothing reaches the network.
+  const remote = gitHub(pc.root, pc.project)
+  git(pc.project, 'push', '-q', remote, 'HEAD:refs/heads/main')
   const pr = { ...openPr, title: 'New page', url }
   const isDone = (found: string) =>
     pc.answer({
       service: { ...service, turn: { status: 'completed' } },
       gh: { out: prs([{ ...pr, url: `${url}2`, title: 'Another' }, pr]) },
+      'gh open': { out: JSON.stringify({ html_url: url }) },
       '-p': { out: found },
     })
-  pc.answer({ service })
-  assert.equal(
-    (await pc.tower(['start', pc.project, 'new-page', 'astra', 'normal', 'New page'], 'Make a page')).code,
-    0,
-  )
-  assert.deepEqual([row()![1], row()![0].split('- ')[1]], ['Working', 'New page | my project | astra | new-page'])
-  writeFileSync(join(pc.project, 'page.js'), '')
-  isDone('page.js:1, it is empty')
-  pc.report('new-page/report.md', 'Status: done, first try')
-  const reviewed = follow('new-page', 5)
+  const reviews = () => pc.calls().filter(call => call.args[0] === '-p')
   const sent = () =>
     pc
       .calls()
       .filter(call => call.args[0] === 'turn/start')
       .map(call => call.params!.input[0].text as string)
       .filter(text => /Claude reviewed your change[^]*page\.js:1, it is empty/.test(text))
-  while (sent().length === 0) await new Promise(done => setTimeout(done, 50))
-  while (pc.has('new-page/report.md') || row()![1] !== 'Working') await new Promise(done => setTimeout(done, 20))
-  isDone('still something')
-  pc.report('new-page/report.md', `Status: done\nWhere: ${url}.`)
-  const answer = await reviewed
+  pc.answer({ service })
+  assert.equal((await pc.tower(['start', pc.project, 'new-page', 'astra', 'easy', 'New page'], 'Make a page')).code, 0)
+  assert.deepEqual([row()![1], row()![0].split('- ')[1]], ['Working', 'New page | my project | astra | new-page'])
+  commit('')
+  // Claude starts with the words for no problems, and has one all the same.
+  isDone('No problems found in the styles.\npage.js:1, it is empty')
+  pc.report('new-page/report.md', 'Status: done, first try')
+  const first = follow('new-page', 5)
+  // Claude's findings went back, and Astra works again. Not for ever, or a review that never comes would hang the test.
+  const isBack = () => sent().length === 1 && !pc.has('new-page/report.md') && row()![1] === 'Working'
+  for (let tries = 0; !isBack(); tries++) {
+    assert.ok(tries < 400, 'what Claude found did not go back to Astra')
+    await new Promise(done => setTimeout(done, 50))
+  }
+  // What it fixed is a new commit. Claude still finds something in that one, so it stays on this computer.
+  const fixed = commit('let page\n')
+  pc.report('new-page/report.md', 'Status: done')
   assert.match(
-    answer,
-    /^new-page: done\nOn the board it is under Needs you now\.\nWorkers wrote .+\nP-\w+\nClaude's review: page\.js:1, it is empty\nThat went back to Astra.+\nPR: https:\/\/github\.com\/me\/web\/pull\/4, tests pass, New page\nIts report, written 0 min ago:\nStatus: done\n/,
+    await first,
+    /^new-page: done\nOn the board it is under Needs you now\.\nWorkers wrote .+\nP-\w+\nClaude's review: No problems found in the styles\.\npage\.js:1, it is empty\nThat went back to Astra.+\nClaude's review of what Astra changed after the first one: No problems found in the styles\.\npage\.js:1, it is empty\nNot pushed, because Claude still finds problems in it\.\nIts report, written 0 min ago:\nStatus: done\nP-\w+$/,
+  )
+  assert.deepEqual([onRemote(), sent().length, reviews().length], ['', 1, 2])
+  assert.match(reviews()[1]!.input, /\+let page/)
+
+  // The user says it is fine as it is: the commit that was reviewed goes out, and no other.
+  assert.equal((await pc.tower(['push', 'new-page'])).out, `Tower pushed its branch new-page. PR: ${url}`)
+  assert.equal(onRemote(), `new-page ${fixed}`)
+
+  // More work, and this time Claude finds nothing: pushed and on the board without anyone asking.
+  const more = commit('let page = 1\n')
+  isDone('No problems found.')
+  pc.report('new-page/report.md', 'Status: done')
+  assert.match(
+    await follow('new-page', 5),
+    /^new-page: done\nOn the board[^]+\nClaude's review: No problems found\.\nTower pushed its branch new-page\. PR: https:\/\/github\.com\/me\/web\/pull\/4\nPR: https:\/\/github\.com\/me\/web\/pull\/4, tests pass, New page\nIts report, written 0 min ago:\nStatus: done\nP-\w+$/,
   )
   assert.deepEqual(
-    [row()![1], row()![0].split('- ')[1], sent().length],
-    ['Needs you', `New page | my project | astra | new-page | ${url}`, 1],
+    [onRemote(), row()![1], row()![0].split('- ')[1], reviews().length],
+    [`new-page ${more}`, 'Needs you', `New page | my project | astra | new-page | ${url}`, 3],
   )
 
-  // A question is not a finished job, and nothing to review is no problem.
-  const reviews = () => pc.calls().filter(call => call.args[0] === '-p').length
-  const before = reviews()
+  // Nothing new since the push, a question, or a push that fails: no second look, and one plain line.
+  assert.doesNotMatch(await follow('new-page', 5), /review|pushed/)
+  commit('let page = 2\n')
   pc.report('new-page/report.md', '**Status:** needs a decision')
-  assert.doesNotMatch(await follow('new-page', 5), /review/)
-  assert.equal(reviews(), before)
+  assert.doesNotMatch(await follow('new-page', 5), /review|pushed/)
+  assert.equal(reviews().length, 3)
   pc.report('new-page/report.md')
-  isDone('No problems found.')
-  assert.match(await follow('new-page', 5), /On the board[^]+\nClaude's review: No problems found\.\nIts report/)
-  assert.equal(sent().length, 1)
+  git(remote, 'update-ref', 'refs/heads/new-page', fixed)
+  const failed = await follow('new-page', 5)
+  assert.ok(
+    failed.includes(
+      `\nClaude's review: No problems found.\nNot pushed: the remote has a branch new-page that this job did not push. The work stays in ${tree.replace(/\\/g, '/')}, on the branch new-page.\n`,
+    ),
+    failed,
+  )
+  // A commit that Claude could not read all of stays here until the user says that it is fine.
+  git(remote, 'update-ref', 'refs/heads/new-page', more)
+  commit('let page\0\n')
+  pc.report('new-page/report.md')
+  const unread = await follow('new-page', 5)
+  assert.ok(
+    unread.includes(
+      "\nClaude's review: No problems found.\nNot pushed, because Claude could not read all of it: git shows no content of page.js. If the user says it is fine as it is: push new-page\n",
+    ),
+    unread,
+  )
+  assert.equal(onRemote(), `new-page ${more}`)
   // What a review found is not part of the job, or the next one would ask for it too.
-  assert.doesNotMatch(pc.calls().findLast(call => call.args[0] === '-p')!.input, /it is empty/)
+  assert.doesNotMatch(reviews().at(-1)!.input, /it is empty/)
+  assert.equal(sent().length, 1)
 })
