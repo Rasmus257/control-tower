@@ -1,7 +1,7 @@
 // Which project a folder belongs to. The folder a chat is opened in decides what its Tower may see.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import { HOME, real, slash } from './home.ts'
 import { findGit, run } from './programs.ts'
@@ -24,12 +24,29 @@ export const isInside = (path: string, dir: string) => comparable(path).startsWi
 export const isSame = (one: string, other: string) => comparable(real(one)) === comparable(real(other))
 
 const GIT = findGit()
-// With GIT_DIR and the like set, git would answer about another folder than the one it is asked about.
-const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)))
+// With GIT_DIR and the like set, git would answer about another folder than the one it is asked about. It never stops to ask for a
+// password. A project that is only partly on this computer would fetch the rest when git looks at it, with a program its settings name.
+const env = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name))),
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_NO_LAZY_FETCH: '1',
+}
 // A project's own settings can name programs that git starts by itself, and Tower also looks at projects you do not trust yet.
 const RUN_NOTHING = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null']
-const git = async (dir: string, ...args: string[]) =>
-  GIT ? run(GIT, ['-C', dir, ...RUN_NOTHING, ...args], { env }) : { ok: false, out: '', err: 'git not found' }
+const gitWith =
+  (more: { timeout?: number; input?: string } = {}) =>
+  async (...args: string[]) => {
+    if (!GIT) return { ok: false, out: '', err: 'git not found' }
+    const { err, ...rest } = await run(GIT, [...RUN_NOTHING, ...args], { env, ...more })
+    // A remote's address can hold a password, and what failed is shown to you and to Claude.
+    return { ...rest, err: err.replace(/\/\/[^/@\s]+@/g, '//') }
+  }
+/** Over the network, so it gets more time. */
+export const slowGit = gitWith({ timeout: 2 * 60_000 })
+/** Over all the files of a commit, so it gets still more time. Git reads `input`. */
+export const longGit = (input: string, ...args: string[]) => gitWith({ timeout: 10 * 60_000, input })(...args)
+const look = gitWith()
+export const git = (dir: string, ...args: string[]) => look('-C', dir, ...args)
 
 /** owner/name, for a remote on github.com or an SSH name for it like github-work. Another server's names stay on this computer. */
 export const githubName = (remote: string) =>
@@ -83,6 +100,18 @@ export const treePlace = async (project: string, job: string) => {
   let free = place
   for (let n = 2; existsSync(free); n++) free = `${place}-${n}`
   return free
+}
+
+/** The commit a branch is at, empty when there is no such branch. */
+export const tipOf = async (dir: string, branch: string) => {
+  const { out } = await git(dir, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`)
+  return /^[0-9a-f]{40,64}$/.test(out) ? out : ''
+}
+
+/** Where a project keeps something of git's, like `objects`. */
+export const gitPath = async (dir: string, name: string) => {
+  const { out } = await git(dir, 'rev-parse', '--git-path', name)
+  return out && resolve(dir, out)
 }
 
 const NOT_WRITTEN = ['*.lock', '*package-lock.json', '*pnpm-lock.yaml'].map(name => `:(exclude)${name}`)

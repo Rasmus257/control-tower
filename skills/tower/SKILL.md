@@ -89,7 +89,7 @@ More than that: the most important ones, then one line like "9 older PRs are als
 One job, one worker. Split unrelated things.
 
 **Size**, by how hard it is. It picks the models for both AIs:
-- `easy`: a text, a colour, a rename, a fix you can already point at. The other AI does not review it.
+- `easy`: a text, a colour, a rename, a fix you can already point at. The other AI does not review it, except what Astra built in a project with a remote: Claude reads that before it is pushed.
 - `normal`: most jobs, and all UI where the look matters. Also when you are not sure.
 - `hard`: a bug nobody understands, or work where a mistake is expensive: money, big changes across the code.
 - `security`: looking for holes, checking how safe something is, fixing a hole, and changing how logins, permissions, secrets or access to people's data work. In doubt between this and `hard`: this. A job that only sits near them, like a new colour on the login page, goes by its own size. Claude builds these, on Mythos if the account has it and otherwise on Opus. Astra only reviews.
@@ -124,6 +124,13 @@ Slow is not stuck. A real job often takes 10 to 60 minutes, so do not stop or re
 ## When a worker finishes or gets stuck
 
 What `wait` printed comes along with the notice, and has all of it: how it ended, what the other AI found and that Astra fixed it, the PR, the report. Only when it did not come along, read the output file. The change has been reviewed by then, so do not read the code or the diff again.
+
+**Astra never pushes.** It has no sign-in to GitHub. The program fetches before an Astra job starts and makes its worktree and branch. When Claude's review of its last commit finds nothing, `wait` pushes that branch and opens the PR, and says so. `Not pushed` comes with the reason:
+- The reason is in the work (the project's own check failed, Claude still finds problems): send it back with `resume`, like any work that falls short.
+- Claude could not read all of what would be pushed (it is too long, has files git shows no content of, like images, its commits do not go back in one line to where the job began, or the remote may not have the commit the job began at): tell the user which, and push only on their yes.
+- The cause is gone (no network, GitHub said no), or the user says the work is fine as it is: `tower push <job-name>`. Claude Code asks the user before it runs, and that is meant: `wait` did not push this by itself. It pushes only the commit that Claude reviewed, so after a new commit run `tower review <job-name>` first.
+
+Never run git or gh yourself in the worktree of an Astra job, and never push its branch another way: a file in there can start a program with the user's sign-in.
 
 1. Look at its screenshots, in the folder of the job, together in one step, two at most.
 2. Send it back before you bother the user when it falls short of the brief, when the report and the PR do not agree, or when there is no report. One size up if the job was harder than it looked. After two failed rounds, tell the user what is really wrong.

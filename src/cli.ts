@@ -10,14 +10,15 @@ import { Stop } from './programs.ts'
 import { pickModel, settings } from './settings.ts'
 import { status } from './status.ts'
 import { tokens } from './tokens.ts'
-import { askTrust, logs, openChat, follow, resume, review, start, stop } from './workers.ts'
+import { askTrust, logs, openChat, follow, push, resume, review, start, stop } from './workers.ts'
 
 const HELP = `Prompts come in on stdin. A size (easy, normal, hard, security, fable) picks the models, normal when left out.
 With a colon behind it you pick the builder's model yourself: easy:luna, easy:haiku, normal:gpt-6.2-astra.
   start <project-dir> <job-name> claude|astra [size[:model]] [what]   start a background worker, and put what it does on the board
   resume <job-name> [size[:model]]                     give a worker that has stopped an answer, or more to do, and Astra also while it works
   review <job-name>                                    let Claude look for problems in what Astra built, read-only
-  wait <job-name>                                      wait for its new report, let Claude review what Astra built, and print it all
+  wait <job-name>                                      wait for its new report, let Claude review what Astra built, push that, and print it all
+  push <job-name>                                      push the commit of Astra's that Claude reviewed and open its PR, when wait did not
   row <place> <job-name or row> [note]                 put a row under needs, working, dates, done or cancelled on the board
   astra <dir> review|build [size] [image ...]          ask Astra one thing in <dir> and print its answer, for Claude's workers
   status [folder] [--json]                             workers, chats, open PRs and the board, for that folder's project
@@ -69,6 +70,9 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
     case 'review':
       usage(args.length === 1)
       return review(args[0]!)
+    case 'push':
+      usage(args.length === 1)
+      return (await push(args[0]!)).words
     case 'astra': {
       usage(args.length >= 2)
       const [dir, mode, size, ...images] = args

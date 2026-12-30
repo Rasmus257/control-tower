@@ -59,7 +59,7 @@ test('a review runs nothing that the settings of a project ask git to run', asyn
   git(pc.project, 'commit', '-q', '-m', 'x')
   isDone(pc, [pc.project])
   assert.equal((await start(pc)).err, '')
-  writeFileSync(join(pc.project, 'a.txt'), 'two\n')
+  writeFileSync(join(`${pc.project}-worktrees/my-job`, 'a.txt'), 'two\n')
   const ran = (name: string) => slash(join(pc.root, `ran-${name}`))
   const run = (name: string) => `echo ran > '${ran(name)}';`
   const hooks = makeFolder(pc.root, 'hooks')
@@ -90,12 +90,13 @@ test('git settings that a worker made itself are never used', async () => {
     writeFileSync(join(dir, 'a.txt'), 'y')
     git(dir, 'config', 'filter.odd.clean', `echo ran > '${mark}'; cat`)
   }
-  // One was started without git, and one makes a project of its own where its worktree should be.
+  // One was started without git, and one puts a project of its own where Tower made its worktree.
   isDone(pc, trusted)
   assert.equal((await start(pc, plain)).err, '')
   plant(plain)
   assert.match((await pc.tower(['review', 'my-job'])).out, /nothing has changed in git/)
   assert.equal((await pc.tower(['start', pc.project, 'other-job', 'astra'], 'x')).err, '')
+  git(pc.project, 'worktree', 'remove', '--force', `${pc.project}-worktrees/other-job`)
   plant(`${pc.project}-worktrees/other-job`)
   assert.match((await pc.tower(['review', 'other-job'])).err, /does not belong to/)
   assert.equal(existsSync(mark), false)
@@ -155,6 +156,11 @@ test('a Codex that is too old for that gets no job, and one that cannot do it on
   pc.answer({ service: { trusted: [pc.project], isOld: true } })
   assert.match((await start(pc)).err, /Codex is too old/)
   assert.deepEqual(asked(pc, 'turn/start'), [])
+  // The worktree and the branch that Tower made for it are gone again.
+  assert.deepEqual(
+    [existsSync(`${pc.project}-worktrees/my-job`), git(pc.project, 'branch', '--list', 'my-job')],
+    [false, ''],
+  )
   assert.match((await pc.tower(['astra', pc.project, 'review'], 'x')).err, /Codex is too old/)
   assert.ok(!pc.calls().some(call => call.args[0] === 'exec'))
   pc.answer({ service: { trusted: [pc.project], sandbox: 'unelevated' } })
