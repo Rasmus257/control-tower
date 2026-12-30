@@ -404,7 +404,7 @@ test('what Astra left in the project runs in the sandbox only, and its git setti
   assert.ok(runs(pc, 'named').length > 1 && runs(pc, 'filter').length > 0)
   const add = inSandbox(pc).findLast(call => call.args.includes('worktree'))!
   const opened = add.args.slice(0, add.args.indexOf('--')).join('\n')
-  for (const path of [join(pc.project, '.git'), `${pc.project}-worktrees/next-job/.git`])
+  for (const path of [join(pc.project, '.git'), join(`${pc.project}-worktrees/next-job`, '.git')])
     assert.ok(opened.includes(`${JSON.stringify(path)}="write"`), path)
 
   // A folder of hooks in the worktree, named by a setting. A hook that says no stops the push.
