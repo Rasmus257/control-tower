@@ -1,10 +1,10 @@
 // On its own: it runs inside this process to look faster than every 15 seconds, so it needs the environment for itself.
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { computer, git, makeFolder, openPr, prs, worker } from './helpers.ts'
+import { computer, git, gitHub, openPr, prs, worker } from './helpers.ts'
 
 const pc = computer()
 const service = { trusted: [pc.project] }
@@ -76,8 +76,6 @@ test('waiting ends when the worker stops, and gives up when nobody can say how i
 test('what needs no thinking is done before Tower hears of it: the review, back to Astra once, the push and the board', async () => {
   const url = 'https://github.com/me/web/pull/4'
   const row = () => readFileSync(join(pc.home, 'board.md'), 'utf8').match(/## (.+)\n\n- New page.*/)
-  // A remote in a folder whose path reads like GitHub's address, so a PR is opened and nothing reaches the network.
-  const remote = makeFolder(pc.project, 'github/me/web')
   const tree = `${pc.project}-worktrees/new-page`
   const onRemote = () => git(remote, 'for-each-ref', '--format=%(refname:short) %(objectname)')
   const commit = (text: string) => {
@@ -86,11 +84,9 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
     git(tree, 'commit', '-q', '-m', 'page')
     return git(tree, 'rev-parse', 'HEAD')
   }
-  writeFileSync(join(pc.project, '.gitignore'), 'github\n')
-  git(pc.project, 'add', '.')
-  git(pc.project, 'commit', '-q', '-m', 'first')
-  git(remote, 'init', '-q', '--bare')
-  git(pc.project, 'remote', 'add', 'origin', 'github/me/web')
+  git(pc.project, 'commit', '-q', '--allow-empty', '-m', 'first')
+  // A GitHub that is a folder here, so a PR is opened and nothing reaches the network.
+  const remote = gitHub(pc.root, pc.project)
   const pr = { ...openPr, title: 'New page', url }
   const isDone = (found: string) =>
     pc.answer({
@@ -113,7 +109,8 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   )
   assert.deepEqual([row()![1], row()![0].split('- ')[1]], ['Working', 'New page | my project | astra | new-page'])
   commit('')
-  isDone('page.js:1, it is empty')
+  // Claude starts with the words for no problems, and has one all the same.
+  isDone('No problems found in the styles.\npage.js:1, it is empty')
   pc.report('new-page/report.md', 'Status: done, first try')
   const first = follow('new-page', 5)
   // Claude's findings went back, and Astra works again. Not for ever, or a review that never comes would hang the test.
@@ -127,7 +124,7 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   pc.report('new-page/report.md', 'Status: done')
   assert.match(
     await first,
-    /^new-page: done\nOn the board it is under Needs you now\.\nWorkers wrote .+\nP-\w+\nClaude's review: page\.js:1, it is empty\nThat went back to Astra.+\nClaude's review of what Astra changed after the first one: page\.js:1, it is empty\nNot pushed, because Claude still finds problems in it\.\nIts report, written 0 min ago:\nStatus: done\nP-\w+$/,
+    /^new-page: done\nOn the board it is under Needs you now\.\nWorkers wrote .+\nP-\w+\nClaude's review: No problems found in the styles\.\npage\.js:1, it is empty\nThat went back to Astra.+\nClaude's review of what Astra changed after the first one: No problems found in the styles\.\npage\.js:1, it is empty\nNot pushed, because Claude still finds problems in it\.\nIts report, written 0 min ago:\nStatus: done\nP-\w+$/,
   )
   assert.deepEqual([onRemote(), sent().length, reviews().length], ['', 1, 2])
   assert.match(reviews()[1]!.input, /\+let page/)
@@ -155,6 +152,18 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   pc.report('new-page/report.md', '**Status:** needs a decision')
   assert.doesNotMatch(await follow('new-page', 5), /review|pushed/)
   assert.equal(reviews().length, 3)
+  // A commit that Claude could not read all of stays here until the user says that it is fine.
+  writeFileSync(join(pc.project, '.gitattributes'), '*.js -diff\n')
+  pc.report('new-page/report.md')
+  const unread = await follow('new-page', 5)
+  assert.ok(
+    unread.includes(
+      "\nClaude's review: No problems found.\nNot pushed, because Claude could not read all of it: git shows no content of page.js. If the user says it is fine as it is: push new-page\n",
+    ),
+    unread,
+  )
+  assert.equal(onRemote(), `new-page ${more}`)
+  rmSync(join(pc.project, '.gitattributes'))
   pc.report('new-page/report.md')
   git(remote, 'update-ref', 'refs/heads/new-page', fixed)
   const failed = await follow('new-page', 5)

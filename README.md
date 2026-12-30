@@ -209,13 +209,14 @@ What a GPT job may do without asking:
 
 Anything more goes to Codex's own automatic reviewer, which says yes or no for you. Tower tells a job to commit that way too. If the job itself asks for a file somewhere else, that is usually a yes.
 
-**A GPT job never gets your sign-in to GitHub, so Tower pushes for it.** Tower fetches before the job starts and makes its worktree and branch. The job builds and commits there. Then Claude reviews the last commit, also for a small job, and Tower pushes exactly that commit and opens the PR. A commit that comes later needs a new review first.
+**A GPT job never gets your sign-in to GitHub, so Tower fetches and pushes for it.** Before the job starts, Tower gets the newest code and makes the job's worktree and branch. The job builds and commits there. Then Claude reviews the commit the branch is at, also for a small job, and Tower pushes exactly that commit and opens the PR. A commit that comes later needs a new review first.
 
-That push runs with your sign-in on files a GPT job wrote, so the review is not the only thing between them:
+Those steps use your sign-in in a project where a GPT job wrote files, and an earlier job can have left something behind. So the review is not the only thing between them:
 
-- **Nothing the job left in the project runs or is read as a setting.** Tower pushes from a new, empty repo in a folder that is closed to the job, which only borrows the project's commits. Hooks, a hooks folder, filters in `.gitattributes` and git settings in the project play no part.
-- **Your pre-push hook still runs, in the sandbox.** Before the real push, Tower does a push that sends nothing, inside Codex's sandbox with the rights the job had. If the hook says no, nothing is pushed. A hook that needs your sign-in, like the one of Git LFS, cannot do its part there: push that branch yourself.
-- **Only the job's own branch, on the remote the project had before the job began.** Never a branch that was on the remote already, like `main`, and never with force.
+- **With your sign-in, git reads nothing of the project.** Tower fetches and pushes from a new, empty repo of its own, in a folder that is closed to the job. It only borrows the project's commits. Hooks, filters and git settings in the project play no part. That goes for the project's own settings for reaching the remote too, like a key that is named only there: if your push needs one, push that branch yourself.
+- **What has to read the project runs in the sandbox.** Making the worktree runs the project's hooks and filters, and so does your pre-push hook. Both run in Codex's sandbox with the rights the job had, without your keys. Before the real push, Tower does a push that sends nothing, so the hook has its say: if it says no, nothing is pushed. A hook that needs your sign-in, like the one of Git LFS, cannot do its part there.
+- **Claude is shown what git holds.** That is all the branch holds since the job began, whatever the files in the folder or the project's settings say. A commit it could not read all of, because it is too long or has files git shows no content of, like images, is not pushed by itself: Tower asks you.
+- **Only the job's own branch, on the remote the project had before the job began.** Never a branch that was on the remote already, like `main`, and never with force. A remote that is a folder on this computer gets its push in the sandbox, because a push there runs that folder's own hooks.
 - **The PR's title and text are sent as data.** They are never a word of a command, and a name with @ in them does not reach that person.
 
 What is pushed runs in your CI like any other branch. Claude's review is told to point out a new workflow, hook or install script that the job did not ask for, and you see the PR before it is merged.

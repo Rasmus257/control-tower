@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
 import { HOME, real, slash } from './home.ts'
-import { findGit, firstLine, run, Stop } from './programs.ts'
+import { findGit, run, Stop } from './programs.ts'
 
 export type Scope = {
   /** The project's folder name, empty for all projects. */
@@ -23,7 +23,7 @@ const comparable = (dir: string) => {
 export const isInside = (path: string, dir: string) => comparable(path).startsWith(comparable(dir))
 export const isSame = (one: string, other: string) => comparable(real(one)) === comparable(real(other))
 
-export const GIT = findGit()
+const GIT = findGit()
 // With GIT_DIR and the like set, git would answer about another folder than the one it is asked about. It never stops to ask for a password.
 const env = {
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name))),
@@ -35,9 +35,13 @@ const LOOK = { ...env, GIT_NO_LAZY_FETCH: '1' }
 const RUN_NOTHING = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null']
 const gitWith =
   (options: { env: NodeJS.ProcessEnv; timeout?: number }) =>
-  async (...args: string[]) =>
-    GIT ? run(GIT, [...RUN_NOTHING, ...args], options) : { ok: false, out: '', err: 'git not found' }
-/** Over the network, or with a whole checkout to write, so it gets more time. */
+  async (...args: string[]) => {
+    if (!GIT) return { ok: false, out: '', err: 'git not found' }
+    const { err, ...rest } = await run(GIT, [...RUN_NOTHING, ...args], options)
+    // A remote's address can hold a password, and what failed is shown to you and to Claude.
+    return { ...rest, err: err.replace(/\/\/[^/@\s]+@/g, '//') }
+  }
+/** Over the network, so it gets more time. */
 export const slowGit = gitWith({ env, timeout: 2 * 60_000 })
 const look = gitWith({ env: LOOK })
 export const git = (dir: string, ...args: string[]) => look('-C', dir, ...args)
@@ -96,8 +100,6 @@ export const treePlace = async (project: string, job: string) => {
   return free
 }
 
-const MAINS = ['origin/HEAD', 'origin/main', 'origin/master']
-
 /** The commit a branch is at, empty when there is no such branch. */
 export const tipOf = async (dir: string, branch: string) => {
   const { out } = await git(dir, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`)
@@ -110,63 +112,34 @@ export const gitPath = async (dir: string, name: string) => {
   return out && resolve(dir, out)
 }
 
-export type NewTree = { branch: string; remote: string; base: string; warning: string }
-/**
- * Makes a job's worktree, on a branch of its own from the newest code. Tower does this and not Astra, which has no sign-in to fetch
- * with. Nothing when the project has no commit yet.
- */
-export const newTree = async (project: string, tree: string, job: string): Promise<NewTree | null> => {
-  if (!(await git(project, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}')).ok) return null
-  // Where it is pushed to later is decided now, before the job can change it. An address that starts with a dash would be read as a flag.
-  const address = firstLine((await git(project, 'remote', 'get-url', '--push', 'origin')).out)
-  const remote = address.startsWith('-') ? '' : address
-  const fetched = remote ? await slowGit('-C', project, 'fetch', '--quiet', '--no-recurse-submodules', 'origin') : null
-  let from = ''
-  for (const main of remote ? MAINS : []) {
-    const { ok, out } = await git(project, 'rev-parse', '--abbrev-ref', main)
-    if (!ok) continue
-    from = out
-    break
-  }
-  const isTaken = async (branch: string) =>
-    (await git(project, 'for-each-ref', `refs/heads/${branch}`, `refs/remotes/origin/${branch}`)).out !== ''
-  let branch = job
-  for (let n = 2; await isTaken(branch); n++) branch = `${job}-${n}`
-  const made = await slowGit('-C', project, 'worktree', 'add', '--quiet', '--no-track', '-b', branch, tree, from || 'HEAD')
-  if (!made.ok) throw new Stop(`could not make a worktree for ${job}: ${made.err}`)
-  return {
-    branch,
-    remote,
-    base: from.replace(/^origin\//, ''),
-    warning:
-      fetched && !fetched.ok
-        ? `Could not get the newest code (${fetched.err}), so it builds on what this computer has.`
-        : '',
-  }
-}
-
-/** Takes away a worktree and a branch that Tower just made, when the job did not start after all. Without force, so never one with work in it. */
-export const dropTree = async (project: string, tree: string, branch: string) => {
-  await git(project, 'worktree', 'remove', tree)
-  await git(project, 'branch', '-D', branch)
-}
-
 const NOT_WRITTEN = ['*.lock', '*package-lock.json', '*pnpm-lock.yaml'].map(name => `:(exclude)${name}`)
 const ONLY_READ = ['--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty']
-/** All that is different from the main branch, committed or not. With a commit, only what that commit holds. */
-export const changesIn = async (dir: string, commit = '') => {
+/** All that is different from the main branch, committed or not. */
+export const changesIn = async (dir: string) => {
   let base = 'HEAD'
-  for (const main of [...MAINS, 'main', 'master']) {
-    const { ok, out } = await git(dir, 'merge-base', commit || 'HEAD', main)
+  for (const main of ['origin/HEAD', 'origin/main', 'origin/master', 'main', 'master']) {
+    const { ok, out } = await git(dir, 'merge-base', 'HEAD', main)
     if (!ok) continue
     base = out
     break
   }
   const [diff, added] = await Promise.all([
-    git(dir, 'diff', ...ONLY_READ, base, ...(commit ? [commit] : []), '--', '.', ...NOT_WRITTEN),
-    commit ? { out: '' } : git(dir, 'ls-files', '--others', '--exclude-standard'),
+    git(dir, 'diff', ...ONLY_READ, base, '--', '.', ...NOT_WRITTEN),
+    git(dir, 'ls-files', '--others', '--exclude-standard'),
   ])
   return [diff.out, added.out && `New files that are not in git yet:\n${added.out}`].filter(Boolean).join('\n\n')
+}
+
+/**
+ * What a commit holds that an earlier one did not, as git stores it. Nothing a job can change decides what is shown: not the files in
+ * the folder, not where main is now, not another object put in the place of one. `unseen` are the files git shows no content of.
+ */
+export const changesBetween = async (dir: string, from: string, commit: string) => {
+  const diff = (...how: string[]) => git(dir, '--no-replace-objects', 'diff', ...ONLY_READ, ...how, from, commit, '--')
+  const [text, counts] = await Promise.all([diff(), diff('--numstat')])
+  if (!text.ok || !counts.ok) throw new Stop(`git cannot show what the commit holds: ${text.err || counts.err}`)
+  const unseen = counts.out.split('\n').flatMap(line => (line.startsWith('-\t-\t') ? [line.slice(4)] : []))
+  return { diff: text.out, unseen }
 }
 
 /** So many times more than any other, or it is not clear. */

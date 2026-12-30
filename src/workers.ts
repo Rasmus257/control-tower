@@ -1,8 +1,12 @@
 // Starting workers, giving them answers, and waiting for them. A worker is a Claude Code chat or a Codex session that runs in the background.
 import { spawn, spawnSync } from 'node:child_process'
 import {
+  closeSync,
+  constants,
   existsSync,
+  fstatSync,
   lstatSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -17,6 +21,7 @@ import { fileURLToPath } from 'node:url'
 
 import { mayBuildIn } from './astra.ts'
 import { isJobName, tooOld, withRow } from './board.ts'
+import { deliver } from './branch.ts'
 import { findWorker } from './chats.ts'
 import { KEY, needCodex, serviceAt, withCodex } from './codex.ts'
 import { type Branch, type Gpt, gptWith, keepBranch, startGpt, stopGpt, tellGpt, wakeGpt } from './gpt.ts'
@@ -24,9 +29,8 @@ import { changeBoard, folderOf, HOME, makeHome, readHome, REPORTS, slash } from 
 import { endOfLog, stepsIn } from './logs.ts'
 import { type Choice, modelsFor, type Size, type Wanted } from './models.ts'
 import { CMD, findClaude, findCodex, firstLine, newMark, run, Stop } from './programs.ts'
-import { changesIn, isInside, isSame, originalOf, scopeOf, tipOf, topOf } from './project.ts'
+import { changesBetween, changesIn, isInside, isSame, originalOf, scopeOf, tipOf, topOf } from './project.ts'
 import { openPrs } from './prs.ts'
-import { deliver } from './push.ts'
 import { PR_WORDS } from './shared.ts'
 
 const TOWER = slash(fileURLToPath(new URL('../tower.mjs', import.meta.url)))
@@ -64,8 +68,8 @@ Astra has web search and, in build mode, internet in the shell. It does not see 
 `
 
 const gitHelp = (name: string, tree: string, branch?: Branch) => `
-${branch ? `Your worktree is ready at "${tree}", on your own branch ${branch.name}, made from the newest code. Change files only there, it is the only place outside the project you can write in. Make no other worktree or branch.` : 'Work right in the folder you were started in, without a new worktree.'}
-git add and git commit only work outside your sandbox. So run each of them with sandbox_permissions "require_escalated" and a justification, right away. What Codex refuses stays refused: put it in the report.
+${branch ? `Your worktree is ready at "${tree}", on your own branch ${branch.name}, made from the newest code. Change files only there, it is the only place outside the project you can write in. Make no other worktree or branch.` : tree ? `If you change files, make your worktree at exactly this place, it is the only one outside the project you can write in: git worktree add "${tree}" -b <branch>` : 'Work right in the folder you were started in, without a new worktree.'}
+${branch || !tree ? '' : 'git worktree add, '}git add and git commit only work outside your sandbox. So run each of them with sandbox_permissions "require_escalated" and a justification, right away. What Codex refuses stays refused: put it in the report.
 Never run git fetch, pull or push, and never gh: your sandbox has no sign-in for them, and they are not your part. Where the project's rules ask for one of them, skip that step. ${branch?.remote ? `Tower fetched before you began. When Claude has reviewed your last commit, Tower pushes your branch and opens the PR. So commit all of your work before you report, because what is not committed is not pushed. Write the PR's title on the first line of ${folderOf(name)}/pr.md and its text under it.` : 'Nothing is pushed for this job, so say in the report where your commits are.'}
 `
 
@@ -327,19 +331,30 @@ export const logs = async (name: string) => {
   )
 }
 
-/** Claude looks at what Astra made. It can only read, and starts without your setup, so it costs little. */
-export const review = async (name: string) => {
+/**
+ * Claude looks at what Astra made. It can only read, and starts without your setup, so it costs little. `unseen` says why it did not
+ * get to see all of a commit that Tower would push, empty when it did.
+ */
+const lookAt = async (name: string): Promise<{ found: string; unseen: string }> => {
   const { gpt } = await existing(name)
   if (!gpt) throw new Stop(`${name} is built by Claude, and that one asks Astra for a review itself`)
   // Git runs programs that a project's settings name, so it only looks at the project the user trusts, and not at one Astra made.
-  if (!gpt.project) return NO_CHANGES
+  if (!gpt.project) return { found: NO_CHANGES, unseen: '' }
   const dir = gpt.tree && existsSync(gpt.tree) ? gpt.tree : gpt.cwd
   const top = topOf(dir)
   if (!isSame((await originalOf(top)) || top, gpt.project)) throw new Stop(`${dir} does not belong to ${gpt.project}`)
-  // Tower pushes a commit, so then the review is about exactly that commit, and not about files that are not in it.
-  const commit = gpt.branch?.remote ? await tipOf(gpt.project, gpt.branch.name) : ''
-  const changes = gpt.branch?.remote && !commit ? '' : await changesIn(dir, commit)
-  if (!changes) return gpt.branch?.remote ? NO_COMMIT : NO_CHANGES
+  // Tower pushes a commit, so then the review is about exactly that commit: all it holds since the job began, as git stores it.
+  const { branch } = gpt
+  const commit = branch?.remote ? await tipOf(gpt.project, branch.name) : ''
+  const whole = commit ? await changesBetween(gpt.project, branch!.from, commit) : null
+  const changes = whole ? whole.diff : branch?.remote ? '' : await changesIn(dir)
+  if (!changes) return { found: branch?.remote ? NO_COMMIT : NO_CHANGES, unseen: '' }
+  const hidden = whole?.unseen ?? []
+  const unseen = [
+    whole && changes.length > MAX_DIFF && 'it is too long',
+    hidden.length > 0 &&
+      `git shows no content of ${hidden.slice(0, 5).join(', ')}${hidden.length > 5 ? ` and ${hidden.length - 5} more` : ''}`,
+  ].filter(Boolean)
   const notes = [
     commit && 'one commit, and what is not committed is not part of it',
     changes.length > MAX_DIFF && 'only the first part because it is very long, read the rest in the files',
@@ -360,7 +375,7 @@ export const review = async (name: string) => {
       cwd: dir,
       timeout: 20 * 60_000,
       input: `Another AI made the change below for the job below. Look for real problems only: bugs, parts of the job that are missing or broken, security holes, lost data. You are in its folder and can read the code around it. Leave out taste, style and praise. Answer with one line for each problem, worst first: file:line, what goes wrong and when. If there is none, answer exactly: No problems found.${commit ? `
-When you find none, this commit is pushed to the project's remote. So also name what it adds that runs by itself and that the job did not ask for, like a CI workflow, a git hook or an install script.` : ''}
+When you find none, this commit is pushed to the project's remote. The change below is exactly what is pushed, also where a file in the folder says something else. So also name what it adds that runs by itself and that the job did not ask for, like a CI workflow, a git hook or an install script.` : ''}
 
 THE JOB:
 ${gpt.brief}
@@ -371,7 +386,12 @@ ${changes.slice(0, MAX_DIFF)}`,
   )
   if (!ok || !out) throw new Stop(`Claude did not finish its review: ${firstLine(out) || err || 'no answer'}`)
   if (commit) keepBranch(name, { reviewed: commit })
-  return out
+  return { found: out, unseen: unseen.join(', and ') }
+}
+
+export const review = async (name: string) => {
+  const { found, unseen } = await lookAt(name)
+  return unseen ? `${found}\nClaude could not read all of it: ${unseen}` : found
 }
 
 /** When it wrote its report, or another file in its folder, 0 when it did not. A link is not its file: it can lead to any file of yours. */
@@ -381,15 +401,30 @@ const writtenAt = (name: string, file = 'report.md') => {
   )
   return folder?.isDirectory() && own?.isFile() && own.nlink === 1 ? own.mtimeMs : 0
 }
-const readOwn = (name: string, file = 'report.md') =>
-  writtenAt(name, file) ? readFileSync(`${REPORTS}/${name}/${file}`, 'utf8').trim() : ''
+const readOwn = (name: string, file = 'report.md') => {
+  if (!writtenAt(name, file)) return ''
+  try {
+    // Opened without following a link and looked at once more, so it cannot be swapped for one after the look above.
+    const opened = openSync(`${REPORTS}/${name}/${file}`, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+    try {
+      const now = fstatSync(opened)
+      return now.isFile() && now.nlink === 1 ? readFileSync(opened, 'utf8').trim() : ''
+    } finally {
+      closeSync(opened)
+    }
+  } catch {
+    return ''
+  }
+}
 const readReport = (name: string) => readOwn(name)
 
 /** Pushes what Astra committed and opens its PR. `wait` does this by itself after a review that found nothing. */
 export const push = async (name: string) => {
   const { gpt } = await existing(name)
   if (!gpt) throw new Stop(`${name} is built by Claude, which pushes its own work`)
-  return deliver(gpt, readOwn(name, 'pr.md'))
+  const sent = await deliver(gpt, readOwn(name, 'pr.md'))
+  keepBranch(name, { pushed: sent.commit })
+  return sent
 }
 
 /** Ends when the worker stops or writes a new report. Not on idle notices: a worker also goes idle while it waits for Astra. */
@@ -422,13 +457,20 @@ type Reviewed = { words: string; goesOn?: boolean; pr?: string }
  * nothing in is pushed, when Tower made a branch for it.
  */
 const reviewAndTell = async (name: string, isFirst: boolean): Promise<Reviewed> => {
-  const found = await review(name).catch((error: Error) => error)
-  if (found instanceof Error) return { words: `not reviewed: ${found.message}` }
+  const looked = await lookAt(name).catch((error: Error) => error)
+  if (looked instanceof Error) return { words: `not reviewed: ${looked.message}` }
+  const { found, unseen } = looked
   const words = `Claude's review${isFirst ? '' : ' of what Astra changed after the first one'}: ${found}`
   if (found === NO_CHANGES || found === NO_COMMIT) return { words }
   const { gpt } = await existing(name)
-  if (/^\W*no problems found/i.test(found)) {
+  // The whole answer, or a problem behind those words would go out with the push.
+  if (/^\W*no problems found\W*$/i.test(found)) {
     if (!gpt!.branch?.remote) return { words }
+    // Only what Claude read all of goes out by itself.
+    if (unseen)
+      return {
+        words: `${words}\nNot pushed, because Claude could not read all of it: ${unseen}. If the user says it is fine as it is: push ${name}`,
+      }
     const sent = await push(name).catch((error: Error) => ({
       words: `Not pushed: ${firstLine(error.message)}. The work stays in ${gpt!.tree}, on the branch ${gpt!.branch!.name}.`,
       pr: '',

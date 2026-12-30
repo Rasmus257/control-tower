@@ -23,8 +23,12 @@ keep({
   key: ['OPENAI_API_KEY', 'CODEX_API_KEY', 'PGPASSWORD'].map(name => process.env[name] ?? '').join(''),
 })
 
-// Codex's sandbox: the command runs as it is, and can see that it was started this way.
+// Codex's sandbox: the command runs as it is, and can see that it was started this way. With an answer, the sandbox does not work.
 if (args[0] === 'sandbox') {
+  if (answers.sandbox) {
+    console.error(answers.sandbox.err)
+    process.exit(1)
+  }
   const [file, ...rest] = args.slice(args.indexOf('--') + 1)
   process.exit(spawnSync(file, rest, { stdio: 'inherit', env: { ...process.env, IN_SANDBOX: 'yes' } }).status ?? 1)
 }

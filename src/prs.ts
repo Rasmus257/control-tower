@@ -1,7 +1,8 @@
 // Your open PRs on GitHub: one project's, or those of every account your projects here come from.
-import { tmpdir } from 'node:os'
+import { mkdirSync } from 'node:fs'
 
 import type { Pr, PrState } from '../types/index.d.ts'
+import { CACHE } from './home.ts'
 import { findGh, parse, run, Stop } from './programs.ts'
 import { ownersNear, type Scope } from './project.ts'
 import { WEEK } from './shared.ts'
@@ -78,14 +79,18 @@ export const openPrs = async (scope: Scope, folder: string): Promise<{ prs: Pr[]
 
 /**
  * Opens the PR for a branch that is on GitHub, or finds the one it has, and gives its link. The title and the text are a worker's,
- * so they go to GitHub as data and are never a word of the command. Outside any project, so gh reads no settings of one.
+ * so they go to GitHub as data and are never a word of the command. From a folder that is closed to a worker, so gh finds no project
+ * there and reads no settings of one.
  */
 export const openPr = async (repo: string, branch: string, base: string, title: string, body: string) => {
   const gh = findGh()
   if (!gh) throw new Stop("GitHub's program gh is not installed")
+  mkdirSync(CACHE, { recursive: true, mode: 0o700 })
   const ask = async <T>(path: string, send?: object) => {
-    const { ok, out, err } = await run(gh, ['api', path, ...(send ? ['--method', 'POST', '--input', '-'] : [])], {
-      cwd: tmpdir(),
+    // Said here, or a GH_HOST in your environment would send it to another server than the remote's.
+    const where = [path, '--hostname', 'github.com']
+    const { ok, out, err } = await run(gh, ['api', ...where, ...(send ? ['--method', 'POST', '--input', '-'] : [])], {
+      cwd: CACHE,
       input: send && JSON.stringify(send),
     })
     const answer = ok ? parse<T>(out) : null

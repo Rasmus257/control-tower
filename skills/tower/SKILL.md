@@ -127,6 +127,7 @@ What `wait` printed comes along with the notice, and has all of it: how it ended
 
 **Astra never pushes.** It has no sign-in to GitHub. The program fetches before an Astra job starts and makes its worktree and branch. When Claude's review of its last commit finds nothing, `wait` pushes that branch and opens the PR, and says so. `Not pushed` comes with the reason:
 - The reason is in the work (the project's own check failed, Claude still finds problems): send it back with `resume`, like any work that falls short.
+- Claude could not read all of the commit (it is too long, or has files git shows no content of, like images): tell the user which, and push only on their yes.
 - The cause is gone (no network, GitHub said no), or the user says the work is fine as it is: `tower push <job-name>`. Claude Code asks the user before it runs, and that is meant: `wait` did not push this by itself. It pushes only the commit that Claude reviewed, so after a new commit run `tower review <job-name>` first.
 
 Never run git or gh yourself in the worktree of an Astra job, and never push its branch another way: a file in there can start a program with the user's sign-in.

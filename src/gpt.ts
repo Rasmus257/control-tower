@@ -2,11 +2,12 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename } from 'node:path'
 
+import { dropTree, newTree } from './branch.ts'
 import { type Codex, loadedIn, lookAtCodex, withCodex } from './codex.ts'
 import { CACHE, folderOf, slash } from './home.ts'
 import { type Choice, modelsFor, type Size, type Wanted } from './models.ts'
 import { firstLine, parse, Stop } from './programs.ts'
-import { dropTree, isSame, newTree, originalOf, topOf, treePlace } from './project.ts'
+import { isSame, originalOf, topOf, treePlace } from './project.ts'
 import { CANNOT_CLOSE, canClose, PROFILE, rights, TOO_OLD, type Windows } from './rights.ts'
 import { WEEK } from './shared.ts'
 
@@ -17,6 +18,8 @@ export type Branch = {
   remote: string
   /** The branch it started from, and that its PR goes to. Empty when that is not known. */
   base: string
+  /** The commit it started from. Claude's review shows all that the branch holds since then. */
+  from: string
   /** The commit that Claude's last review was about. Only that one is pushed. */
   reviewed?: string
   /** The commit Tower pushed last. */
@@ -205,7 +208,10 @@ const load = async (codex: Codex, worker: Gpt) => {
   return config
 }
 
-/** Starts one, in a worktree and on a branch that Tower makes for it. Without those when it was started in a worktree, or outside git. */
+/**
+ * Starts one, in a worktree and on a branch that Tower makes for it. Without those when it was started in a worktree, or outside git.
+ * Where Tower could not make them the prompt gets the place alone, and Astra makes its own.
+ */
 export const startGpt = async (
   dir: string,
   name: string,
@@ -224,10 +230,12 @@ export const startGpt = async (
     return begin(async () => {
       const made = place ? await newTree(top, place, name) : null
       const tree = made ? place : ''
-      const branch = made ? { name: made.branch, remote: made.remote, base: made.base } : undefined
+      const branch = made?.branch
+        ? { name: made.branch, remote: made.remote, base: made.base, from: made.from }
+        : undefined
       const params = { cwd: dir, model: choice[0], ...settings({ name, tree }, config) }
       const started = await open(codex, 'thread/start', params, config).catch(async error => {
-        if (made) await dropTree(top, place, made.branch)
+        if (branch) await dropTree(top, place, branch.name)
         throw error
       })
       const thread = started.thread.id

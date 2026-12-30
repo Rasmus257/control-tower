@@ -52,8 +52,7 @@ export const mayBuildIn = async (dir: string, isTrusted = false) => {
   return isWorktree || (isFine(dir) && (isTrusted || holds(top) || (await workerFolders()).some(holds)))
 }
 
-/** If Codex's sandbox on this computer can keep a folder closed. */
-export const isStrong = async (codex: Program, dir: string) => {
+const isStrong = async (codex: Program, dir: string) => {
   if (process.platform !== 'win32') return true
   const settings = await askOnce<{ config: { windows?: Windows } }>(codex, 'config/read', { cwd: dir })
   return canClose(settings?.config.windows)

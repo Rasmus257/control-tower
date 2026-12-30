@@ -184,3 +184,18 @@ export const makeFolder = (...path: string[]) => {
   mkdirSync(dir, { recursive: true })
   return dir
 }
+
+/**
+ * Gives a computer a GitHub that is a folder. The project's remote is git@github.com:me/web.git, and a stand-in for ssh runs git's own
+ * program on that folder: a test fetches and pushes like the real thing, and reaches no network. Gives the folder.
+ */
+export const gitHub = (root: string, project: string) => {
+  const remote = makeFolder(root, 'servers/github.com/me/web.git')
+  git(remote, 'init', '-q', '--bare', '-b', 'main')
+  const ssh = [process.execPath, fileURLToPath(new URL('ssh.mjs', import.meta.url)), join(root, 'servers')]
+  const settings = join(root, '.gitconfig')
+  git(root, 'config', '--file', settings, 'core.sshCommand', ssh.map(part => `'${part.replace(/\\/g, '/')}'`).join(' '))
+  git(root, 'config', '--file', settings, 'ssh.variant', 'simple')
+  git(project, 'remote', 'add', 'origin', 'git@github.com:me/web.git')
+  return remote
+}
