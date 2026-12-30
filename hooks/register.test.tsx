@@ -215,14 +215,22 @@ test('in a terminal it is rows of text, with the same buttons', async ($, on) =>
 const settings: Settings = {
   home: '/me/control-tower',
   rules: '- Merge small fixes yourself.',
-  claude: {
-    sizes: [{ size: 'easy', model: 'sonnet', effort: 'medium' }],
-    options: ['haiku', 'sonnet'].map(value => ({ value, label: value })),
-  },
-  astra: {
-    sizes: [{ size: 'easy', model: 'gpt-6-luna', effort: 'medium' }],
-    options: [{ value: 'gpt-6-luna', label: 'GPT-6-Luna' }],
-  },
+  claude: [
+    {
+      size: 'easy',
+      model: 'sonnet',
+      effort: 'medium',
+      options: ['haiku', 'sonnet'].map(value => ({ value, label: value })),
+    },
+  ],
+  astra: [
+    {
+      size: 'easy',
+      model: 'gpt-6-luna',
+      effort: 'medium',
+      options: [{ value: 'gpt-6-luna', label: 'GPT-6-Luna' }],
+    },
+  ],
 }
 const terminal = {
   ...PANE,
@@ -245,6 +253,14 @@ for (const pane of [PANE, terminal]) {
     await ui.press({ key: 'settings' })
     await settle()
     expect([await says(/No idle workers/), await says(/control-tower/)]).toEqual([false, true])
+    // Only a terminal has no pictures, and says it in words.
+    expect(await ui.findAll({ type: 'Svg' })).toHaveLength(pane.surface === 'terminal' ? 0 : 2)
+    if (pane.surface === 'terminal') expect(await says(/Easy: a text/)).toBe(true)
+    else
+      for (const isShown of [true, false]) {
+        await ui.press({ key: 'about Claude models' })
+        expect([await says(/Easy: a text/), await says(/Your board/)]).toEqual([isShown, false])
+      }
     await ui.press({ key: 'empty' })
     await ui.press({ key: 'back' })
     expect([await says(/No idle workers/), await says(/Nothing going on/)]).toEqual([false, true])
@@ -260,10 +276,7 @@ for (const pane of [PANE, terminal]) {
   test(`${pane.surface}: another model is saved one after the other, and a refusal puts the old one back`, async ($, on) => {
     let running = 0
     let model = 'sonnet'
-    const said = () => {
-      const [easy] = settings.claude.sizes
-      return JSON.stringify({ ...settings, claude: { ...settings.claude, sizes: [{ ...easy, model }] } })
-    }
+    const said = () => JSON.stringify({ ...settings, claude: [{ ...settings.claude[0], model }] })
     const saved: string[] = []
     const toasts: string[] = []
     on('ui.toast', (_, e) => {
@@ -311,7 +324,7 @@ test('the settings say why they cannot be read, and leave out Astra without Code
   await settle()
   expect((await ui.find({ type: 'Text', text: /not found/ }))?.text).toBe('Claude Code not found')
   await ui.press({ key: 'back' })
-  said = JSON.stringify({ ...settings, rules: '', astra: { sizes: [], options: [] } })
+  said = JSON.stringify({ ...settings, rules: '', astra: [] })
   await ui.press({ key: 'settings' })
   await settle()
   const texts = (await ui.findAll({ type: 'Text' })).map(text => text.text)

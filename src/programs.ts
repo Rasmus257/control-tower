@@ -88,6 +88,17 @@ export const findClaude = (): Program => {
   if (!claude) throw new Stop('Claude Code not found')
   return claude
 }
+/** For a question to Claude Code itself. Without settings, so none of the user's plugins, hooks or servers start for it. */
+export const ALONE = [
+  '--output-format',
+  'stream-json',
+  '--verbose',
+  '--no-session-persistence',
+  '--strict-mcp-config',
+  '--setting-sources',
+  '',
+]
+
 export const findCodex = () => fromSettings('TOWER_CODEX') ?? onPath('codex') ?? codexFromStore()
 export const findGh = () => onPath('gh')
 export const findGit = () => onPath('git')

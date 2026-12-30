@@ -51,13 +51,10 @@ export type Plan = { name: 'Claude' | 'Codex'; left: number; resets: string; oth
 export type Sessions = Record<string, { model: string; tokens: number }>
 export type Tokens = { today: number; sessions: Sessions }
 
-/** Which model each size of job gets from one AI, and what else can be picked. Empty when that AI is not on this computer. */
-export type Models = {
-  sizes: { size: string; model: string; effort: string }[]
-  options: { value: string; label: string }[]
-}
-/** What `settings` prints: your Tower folder, your own rules, and the models. */
-export type Settings = { home: string; rules: string; claude: Models; astra: Models }
+/** The model that builds jobs of one size, and what else this account has. */
+export type ModelRow = { size: string; model: string; effort: string; options: { value: string; label: string }[] }
+/** What `settings` prints: your Tower folder, your own rules, and the models. No rows for astra without Codex. */
+export type Settings = { home: string; rules: string; claude: ModelRow[]; astra: ModelRow[] }
 /** The settings, or why they could not be read. */
 export type SettingsSeen = { data: Settings | null; problem: string }
 

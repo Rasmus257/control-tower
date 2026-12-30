@@ -1,6 +1,6 @@
 // The panel beside a Tower chat. It asks tower.mjs what is going on every half minute, no model is involved.
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { Elements, EngineInterface, Register } from 'claude-code'
 
 import type { Overview, Plan, Seen, Settings, SettingsSeen, Tokens } from '../types'
 import { cardsPane } from './cards'
@@ -39,7 +39,7 @@ const settings = atom(
   { plugin: 'control-tower', key: 'settings' } as const,
   { data: null, problem: '' } as SettingsSeen,
   {
-    shape: 'settings-1',
+    shape: 'settings-2',
   },
 )
 
@@ -219,18 +219,21 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const isEmptyShown = await read($, showsEmpty)
+    const fold = {
+      expanded: await read($, expanded),
+      toggle: (part: string) =>
+        update($, expanded, names => (names.includes(part) ? names.filter(name => name !== part) : [...names, part])),
+    }
     if (await read($, isInSettings))
-      return settingsPane(
-        $.ui.resolve(e),
-        {
-          ...(await read($, settings)),
-          showsEmpty: isEmptyShown,
-          toggleEmpty: () => setShowsEmpty($, !isEmptyShown),
-          pickModel: (...change) => pickModel($, change),
-          back: () => update($, isInSettings, () => false),
-        },
-        e.surface === 'terminal',
-      )
+      return settingsPane($.ui.resolve(e) as Elements['vscode'], {
+        isTerminal: e.surface === 'terminal',
+        ...(await read($, settings)),
+        ...fold,
+        showsEmpty: isEmptyShown,
+        toggleEmpty: () => setShowsEmpty($, !isEmptyShown),
+        pickModel: (...change) => pickModel($, change),
+        back: () => update($, isInSettings, () => false),
+      })
     const { at, data, error } = await read($, seen)
     if (!data) {
       const { Text } = $.ui.resolve(e)
@@ -249,11 +252,7 @@ export const register: Register = on => {
       problem: error && `Could not refresh: ${error}`,
       plans: planRows(await read($, plans), at),
       sections: sections(data, at, sessions).filter(({ items }) => isEmptyShown || items.length > 0),
-      expanded: await read($, expanded),
-      toggle: section =>
-        update($, expanded, names =>
-          names.includes(section) ? names.filter(name => name !== section) : [...names, section],
-        ),
+      ...fold,
       openSettings: async () => {
         await update($, isInSettings, () => true)
         await lookAtSettings($)

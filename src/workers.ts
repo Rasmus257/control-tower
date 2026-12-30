@@ -22,7 +22,7 @@ import { KEY, needCodex, serviceAt, withCodex } from './codex.ts'
 import { type Gpt, gptWith, startGpt, stopGpt, tellGpt, wakeGpt } from './gpt.ts'
 import { changeBoard, folderOf, HOME, makeHome, readHome, REPORTS, slash } from './home.ts'
 import { endOfLog, stepsIn } from './logs.ts'
-import { type Choice, modelsFor, type Size, type Wanted } from './models.ts'
+import { type Choice, inOrder, modelsFor, type Size, type Wanted } from './models.ts'
 import { CMD, findClaude, findCodex, firstLine, newMark, run, Stop } from './programs.ts'
 import { changesIn, isInside, isSame, originalOf, scopeOf, topOf } from './project.ts'
 import { openPrs } from './prs.ts'
@@ -131,8 +131,6 @@ const launch = (dir: string, args: string[], prompt: string): string => {
   }
   throw new Stop(problem)
 }
-
-const inOrder = (models: string) => models.split(/\s*,\s*/)
 
 /** Claude Code takes any name and only fails once the worker runs, so a name of the other AI is caught here. */
 const claudeFor = ({ size, model }: Wanted): Choice => {

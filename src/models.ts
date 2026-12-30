@@ -17,8 +17,9 @@ const SIZES = {
   fable: { claude: ['fable', 'high'], astra: ['gpt-6.3-astra', 'xhigh'] },
 } satisfies Record<string, Models>
 
-/** What Claude can be set to in the panel. It has no list to ask for, Codex has. */
-export const CLAUDE_MODELS = ['haiku', 'sonnet', 'opus', 'fable', SIZES.security.claude[0]]
+/** Tower's own choice, whatever models.json says. */
+export const usualModel = (size: Size, builder: Builder): string => SIZES[size][builder][0]
+export const inOrder = (models: string) => models.split(/\s*,\s*/)
 
 export type Size = keyof typeof SIZES
 export const isSize = (text: string | undefined): text is Size => text !== undefined && Object.hasOwn(SIZES, text)

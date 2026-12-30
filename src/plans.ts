@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import type { Plan } from '../types/index.d.ts'
 import { ANSWER_MS, askOnce } from './codex.ts'
 import { readCache, saveCache } from './home.ts'
-import { findClaude, findCodex, parse, run, Stop, type Program } from './programs.ts'
+import { ALONE, findClaude, findCodex, parse, run, Stop, type Program } from './programs.ts'
 import { planWords } from './shared.ts'
 
 type Maker = 'claude' | 'codex'
@@ -59,25 +59,11 @@ export const codexPlan = (limits: CodexLimits | null | undefined) =>
       .map(limit => ({ used: limit.usedPercent, resets: isoDate((limit.resetsAt ?? 0) * 1000) })),
   )
 
-// Without settings, so none of the user's plugins, hooks or servers start for this.
 const askClaude = async (claude: Program) => {
-  const { out } = await run(
-    claude,
-    [
-      '-p',
-      '/usage',
-      '--model',
-      'haiku',
-      '--output-format',
-      'stream-json',
-      '--verbose',
-      '--no-session-persistence',
-      '--strict-mcp-config',
-      '--setting-sources',
-      '',
-    ],
-    { cwd: tmpdir(), timeout: ANSWER_MS },
-  )
+  const { out } = await run(claude, ['-p', '/usage', '--model', 'haiku', ...ALONE], {
+    cwd: tmpdir(),
+    timeout: ANSWER_MS,
+  })
   const report = out.split('\n').find(line => line.includes('"usage_report"')) ?? ''
   return parse<{ usage_report?: { rate_limits?: { limits?: ClaudeLimit[] } } }>(report)?.usage_report?.rate_limits
     ?.limits

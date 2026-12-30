@@ -1,63 +1,86 @@
-// The settings, in the place of the overview. The same everywhere, only a terminal has no cards.
+// The settings, in the place of the overview. The same everywhere, only a terminal has no cards and no pictures.
 import type { Elements, RenderChildren } from 'claude-code'
 
 import { capital } from '../src/shared'
-import type { Models, Settings } from '../types'
+import type { ModelRow, SettingsSeen } from '../types'
 import { cardIn } from './cards'
+import { logo } from './icons'
 
-export type SettingsShown = {
-  data: Settings | null
-  problem: string
+export type SettingsShown = SettingsSeen & {
+  isTerminal: boolean
+  /** The parts whose (i) is pressed. */
+  expanded: string[]
+  toggle: (part: string) => void
   showsEmpty: boolean
   toggleEmpty: () => void
   pickModel: (size: string, builder: string, model: string) => void
   back: () => void
 }
 
+/** What the (i) beside each part says. Pressed and not hovered, because VS Code has no hover in a panel. */
+const ABOUT = {
+  Panel: ['Needs you, Working and Idle stay when they are empty, and say so. Turn it off to hide them.'],
+  'Claude models': [
+    'Tower gives every job a size, and the size picks the model. You can pick what your account has.',
+    'Easy: a text, a colour, a rename.',
+    'Normal: most jobs.',
+    'Hard: a mistake would be expensive.',
+    'Security: logins, permissions, secrets.',
+  ],
+  'Astra models': ['Who builds when a job goes to GPT. Security is always built by Claude.'],
+  'Your rules': ['From AGENTS.md in your folder. They win over the rules Tower comes with. Tell Tower what to change.'],
+  'Your folder': ['Your board, rules, models and reports. An update never touches them.'],
+}
+
 export const settingsPane = (
-  { Box, Text, Button, Select, Markdown }: Pick<Elements['vscode'], 'Box' | 'Text' | 'Button' | 'Select' | 'Markdown'>,
-  { data, problem, showsEmpty, toggleEmpty, pickModel, back }: SettingsShown,
-  isTerminal: boolean,
+  { Box, Text, Button, Select, Markdown, Svg }: Elements['vscode'],
+  { isTerminal, expanded, toggle, data, problem, showsEmpty, toggleEmpty, pickModel, back }: SettingsShown,
 ) => {
   const card = cardIn(Box)
-  const part = (name: string, rows: RenderChildren) => (
-    <Box key={name} flexDirection="column" rowGap={isTerminal ? 0 : 0.3}>
-      <Text bold={isTerminal} dimColor={!isTerminal}>
-        {name}
-      </Text>
-      {isTerminal ? rows : card('userMessageBackground', rows)}
-    </Box>
-  )
+  const part = (name: keyof typeof ABOUT, rows: RenderChildren, icon = '') =>
+    isTerminal ? (
+      <Box key={name} flexDirection="column">
+        <Text bold>{name}</Text>
+        <Text dimColor>{ABOUT[name].join(' ')}</Text>
+        {rows}
+      </Box>
+    ) : (
+      <Box key={name} flexDirection="column" rowGap={0.3}>
+        <Box columnGap={0.6} alignItems="center">
+          {icon !== '' && <Svg source={icon} alt="" width={14} height={14} />}
+          <Text dimColor>{name}</Text>
+          <Button key={`about ${name}`} label="ⓘ" plain dimColor onPress={() => toggle(name)} />
+        </Box>
+        {expanded.includes(name) && ABOUT[name].map(line => <Text dimColor>{line}</Text>)}
+        {card('userMessageBackground', rows)}
+      </Box>
+    )
   const row = (name: string, about: string, control: RenderChildren) => (
     <Box
       key={name}
-      flexWrap="nowrap"
+      flexWrap="wrap"
       justifyContent="space-between"
       alignItems={isTerminal ? 'flex-start' : 'center'}
       columnGap={1}
     >
-      <Box flexDirection={isTerminal ? 'row' : 'column'} columnGap={1}>
+      <Box flexShrink={0} flexDirection={isTerminal ? 'row' : 'column'} columnGap={1}>
         <Text>{name}</Text>
         {about !== '' && <Text dimColor>{about}</Text>}
       </Box>
       <Box flexShrink={0}>{control}</Box>
     </Box>
   )
-  const models = (name: string, builder: string, { sizes, options }: Models) =>
-    sizes.length > 0 &&
-    part(
-      name,
-      sizes.map(({ size, model, effort }) =>
-        row(
-          capital(size),
-          `${effort} effort`,
-          <Select
-            key={`${builder} ${size}`}
-            options={options}
-            value={model}
-            onSelect={picked => pickModel(size, builder, picked)}
-          />,
-        ),
+  const models = (builder: string, rows: ModelRow[]) =>
+    rows.map(({ size, model, effort, options }) =>
+      row(
+        capital(size),
+        `${effort} effort`,
+        <Select
+          key={`${builder} ${size}`}
+          options={options}
+          value={model}
+          onSelect={picked => pickModel(size, builder, picked)}
+        />,
       ),
     )
 
@@ -71,8 +94,8 @@ export const settingsPane = (
         'Panel',
         row('Show empty sections', '', <Button key="empty" label={showsEmpty ? 'On' : 'Off'} onPress={toggleEmpty} />),
       )}
-      {data && models('Claude models', 'claude', data.claude)}
-      {data && models('Astra models', 'astra', data.astra)}
+      {data && part('Claude models', models('claude', data.claude), logo('Claude', 'still'))}
+      {data && data.astra.length > 0 && part('Astra models', models('astra', data.astra), logo('OpenAI', 'still'))}
       {data &&
         part(
           'Your rules',

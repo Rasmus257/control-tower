@@ -6,8 +6,36 @@ import { test } from 'node:test'
 
 import { computer } from './helpers.ts'
 
-const setUp = () => {
+/** How Claude Code tells which models an account has: the newest under a short name, then older ones and Mythos. */
+const HAS = [
+  ['default', 'claude-opus-5-6', 'Default (recommended)'],
+  ['opus', 'claude-opus-5-6', 'Opus 5.6'],
+  ['sonnet', 'claude-sonnet-5-6', 'Sonnet 5.6'],
+  ['haiku', 'claude-haiku-5-5', 'Haiku 5.5'],
+  ['claude-opus-5-5', 'claude-opus-5-5', 'Opus 5.5'],
+]
+/** What it says when it does not look the account up: with telemetry off, or nobody signed in. */
+const SHORT = [
+  ['default', 'claude-opus-5-6', 'Default (recommended)'],
+  ['opus', 'claude-opus-5-6', 'Opus'],
+  ['haiku', 'claude-haiku-5-5', 'Haiku'],
+]
+const MYTHOS = ['claude-mythos-5-2', 'claude-mythos-5-2', 'Mythos 5.2']
+const claudeHas = (models: string[][]) => ({
+  out: JSON.stringify({
+    type: 'control_response',
+    response: {
+      subtype: 'success',
+      response: {
+        models: models.map(([value, resolvedModel, displayName]) => ({ value, resolvedModel, displayName })),
+      },
+    },
+  }),
+})
+
+const setUp = (models = [...HAS, MYTHOS]) => {
   const pc = computer()
+  pc.answer({ '-p': claudeHas(models) })
   const file = join(pc.home, 'models.json')
   return {
     pc,
@@ -19,9 +47,17 @@ const setUp = () => {
     },
   }
 }
+const rowOf = (said: any, size: string, builder: string) => said[builder].find((one: any) => one.size === size)
 const modelOf = (said: any, size: string, builder: string) => {
-  const { model, effort } = said[builder].sizes.find((one: any) => one.size === size)
+  const { model, effort } = rowOf(said, size, builder)
   return [model, effort]
+}
+const labels = (said: any, size: string, builder: string) =>
+  rowOf(said, size, builder).options.map((one: any) => one.label)
+/** What the panel shows as picked. */
+const picked = (said: any, size: string, builder: string) => {
+  const { model, options } = rowOf(said, size, builder)
+  return options.find((one: any) => one.value === model).label
 }
 
 test('it shows your folder, your rules, and which models there are for each size', async () => {
@@ -33,16 +69,71 @@ test('it shows your folder, your rules, and which models there are for each size
   assert.match(said.home, /\/tower$/)
   assert.deepEqual(modelOf(said, 'easy', 'claude'), ['sonnet', 'medium'])
   assert.deepEqual(modelOf(said, 'security', 'claude'), ['claude-mythos-5-2', 'high'])
-  const values = (builder: string) => said[builder].options.map((one: any) => one.value)
-  // One you wrote in the file yourself can be picked too, or it would look like another one is set.
-  assert.ok(values('claude').includes('claude-mythos-5-2'))
-  assert.deepEqual(values('astra'), ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-5.6-luna'])
-  assert.deepEqual(
-    said.claude.options.map((one: any) => one.label),
-    ['Haiku', 'Sonnet', 'Opus', 'Fable', 'Mythos 5.2 or Opus', 'Mythos 5.2'],
-  )
+  assert.deepEqual(labels(said, 'easy', 'astra'), [
+    'GPT-6.3-ASTRA',
+    'GPT-6.2-ASTRA',
+    'GPT-6.2-SOL',
+    'GPT-6-LUNA',
+    'GPT-5.6-LUNA',
+  ])
   // GPT never builds security work, so there is nothing to pick.
-  assert.ok(!said.astra.sizes.some((one: any) => one.size === 'security'))
+  assert.equal(rowOf(said, 'security', 'astra'), undefined)
+})
+
+test('you can pick what your account has, the newest of each kind', async () => {
+  const mine = (await setUp().settings()).said
+  for (const size of ['easy', 'security'])
+    assert.deepEqual(labels(mine, size, 'claude'), ['Opus 5.6', 'Sonnet 5.6', 'Haiku 5.5', 'Mythos 5.2'])
+  assert.equal(picked(mine, 'security', 'claude'), 'Mythos 5.2')
+  // Without Mythos the job runs on Opus, so that is what it says.
+  const other = (await setUp(HAS).settings()).said
+  assert.deepEqual(labels(other, 'security', 'claude'), ['Opus 5.6', 'Sonnet 5.6', 'Haiku 5.5'])
+  assert.equal(picked(other, 'security', 'claude'), 'Opus 5.6')
+})
+
+test('what you wrote in the file yourself shows as picked, whatever way it is written', async () => {
+  const { write, settings } = setUp()
+  const pickedWith = async (model: string) => {
+    write(JSON.stringify({ easy: { claude: [model, 'low'] } }))
+    const { said } = await settings()
+    return [picked(said, 'easy', 'claude'), labels(said, 'easy', 'claude').length]
+  }
+  assert.deepEqual(await pickedWith('claude-opus-5-6'), ['Opus 5.6', 4])
+  assert.deepEqual(await pickedWith('haiku, opus'), ['Haiku 5.5', 4])
+  // An older one, and one nobody knows, come on top of the list.
+  assert.deepEqual(await pickedWith('claude-opus-5-5'), ['Opus 5.5', 5])
+  assert.deepEqual(await pickedWith('claude-new-9-20270101'), ['New 9', 5])
+  assert.deepEqual(await pickedWith('my-own-model'), ['my-own-model', 5])
+})
+
+test('when Claude does not look your account up, it never says that you do not have Mythos', async () => {
+  const { write, kept, settings } = setUp(SHORT)
+  const { said } = await settings()
+  assert.equal(picked(said, 'security', 'claude'), 'Mythos 5.2 or Opus')
+  assert.deepEqual(labels(said, 'security', 'claude'), ['Opus', 'Haiku', 'Mythos 5.2 or Opus'])
+  // Another pick can be taken back.
+  const other = (await settings('security', 'claude', 'opus')).said
+  assert.equal(picked(other, 'security', 'claude'), 'Opus')
+  await settings('security', 'claude', 'claude-mythos-5-2,opus')
+  assert.equal(JSON.parse(kept()).security.claude, undefined)
+  write('{ "security": { "claude": ["claude-mythos-5-2", "high"] } }')
+  assert.equal(picked((await settings()).said, 'security', 'claude'), 'Mythos 5.2')
+})
+
+test('when Claude or Codex does not answer, what is set still shows', async () => {
+  const { pc, settings } = setUp()
+  pc.answer({ '-p': { err: 'not signed in', code: 1 } })
+  const { said } = await settings()
+  assert.deepEqual(labels(said, 'normal', 'claude'), ['Opus'])
+  assert.equal(said.astra.length, 3)
+})
+
+test('going back to Mythos for security gives back the Opus that steps in for it', async () => {
+  const { kept, settings } = setUp()
+  const { said } = await settings('security', 'claude', 'opus')
+  const mythos = rowOf(said, 'security', 'claude').options.find((one: any) => one.label === 'Mythos 5.2').value
+  await settings('security', 'claude', mythos)
+  assert.equal(JSON.parse(kept()).security.claude, undefined)
 })
 
 test('another model for a size leaves the rest of your file as it is, and the next job gets it', async () => {
@@ -86,6 +177,7 @@ test('a wrong size, AI or model changes nothing', async () => {
     ['easy', 'claude', ' '],
     ['easy', 'claude'],
     ['easy', 'claude', 'gpt-6-luna'],
+    ['easy', 'claude', 'fable'],
     ['easy', 'astra', 'opus'],
     ['easy', 'astra', 'gpt-secret'],
     ['security', 'astra', 'gpt-6-luna'],
@@ -101,6 +193,6 @@ test(
     const { pc } = setUp()
     const { code, out } = await pc.tower(['settings'], '', { TOWER_CODEX: '', PATH: join(pc.root, 'bin') })
     const { claude, astra } = JSON.parse(out)
-    assert.deepEqual([code, claude.sizes.length, astra], [0, 4, { sizes: [], options: [] }])
+    assert.deepEqual([code, claude.length, astra], [0, 4, []])
   },
 )
