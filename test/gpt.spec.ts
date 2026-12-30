@@ -218,7 +218,7 @@ test('a closed job can be opened in other Codex apps, which do not know the righ
   await start(pc)
   assert.deepEqual(given(), [])
   await stop()
-  assert.deepEqual(given(), [':workspace'])
+  assert.deepEqual(given(), [':read-only'])
   // Codex has put it away, so it is opened for this, with Tower's rights and not with wider ones.
   service({ turn: { status: 'completed' }, isLoaded: false })
   await stop()
@@ -323,7 +323,7 @@ test(
       /TOWER_KEY="\$\(cat '.*codex\.key'\)" .*'resume' '01a2c200-0000-7000-8000-000000000001' '--remote' 'ws:\/\/127\.0\.0\.1:\d+'/,
     )
     assert.ok(!err.includes(key))
-    // It was closed and has wider rights since then, so it gets Tower's back before you are in it.
+    // It was closed and has other rights since then, so it gets Tower's back before you are in it.
     await pc.tower(['stop', 'my-job'])
     await pc.tower(['open', '01a2c200-0000-7000-8000-000000000001'])
     assert.equal(asked(pc, 'thread/settings/update').at(-1)!.permissions, 'tower')

@@ -299,12 +299,12 @@ export const wakeGpt = async (worker: Gpt) =>
 
 /**
  * Codex writes down the name of a session's rights, and its other apps refuse to open one with a name they do not know. So a closed
- * job gets Codex's own rights, the ones any chat of yours starts with. Tower gives it its own again before it does more.
+ * job gets the smallest ones Codex has a name for: it has read the web, and those do not keep your keys closed. More is up to you there.
  */
 const freeGpt = (worker: Gpt) =>
   withCodex(async codex => {
     if (!(await loadedIn(codex)).includes(worker.thread)) await load(codex, worker)
-    await giveRights(codex, worker, ':workspace')
+    await giveRights(codex, worker, ':read-only')
   })
 
 export const stopGpt = async (worker: Gpt) => {

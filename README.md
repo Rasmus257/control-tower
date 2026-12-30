@@ -174,7 +174,7 @@ Pick another one in the panel's settings, or write it in `models.json`. Name onl
 
 The second word is how hard it thinks. For Claude you can name more models with commas: the next one takes over when you do not have the first, or it is busy.
 
-Tower calls the GPT builder Astra, after its model. A job for Astra is a session of its own in Codex. The Chat button opens it, and once the job is over the Codex app can open it too. When it is done, Claude reads the diff and looks for problems. Small jobs skip that, unless there is a branch to push.
+Tower calls the GPT builder Astra, after its model. A job for Astra is a session of its own in Codex. The Chat button opens it, and once the job is over the Codex app can open it too, read-only until you pick more there. When it is done, Claude reads the diff and looks for problems. Small jobs skip that, unless there is a branch to push.
 
 </details>
 
@@ -207,7 +207,7 @@ What a GPT job may do without asking:
 - **Use the internet.**
 - **Read** the other files on your computer, but not your keys and sign-ins (`~/.ssh`, `~/.aws`, the Mac's keychain, the ones of `gh`, npm, Docker, Claude Code and Codex, and a few more) and not your chats with Claude and Codex. The whole list is in [`src/rights.ts`](src/rights.ts). It also does not see environment variables with KEY, SECRET, TOKEN, PASS or CREDENTIAL in the name.
 
-**What it can still get at:** an `.env` in a project, a key you wrote in a file like `~/.zshrc`, and programs that sign in for you, like an ssh agent or Docker.
+**What it can still get at:** an `.env` in a project, a key you wrote in a file like `~/.zshrc`, and programs that sign in for you, like an ssh agent or Docker. And a job that is over has Codex's own read-only rights when you go on in it yourself, in the Codex app or a terminal you left open. Those do not close your keys, like in any other Codex chat.
 
 Anything more goes to Codex's own automatic reviewer, which says yes or no for you. Tower tells a job to commit that way too. If the job itself asks for a file somewhere else, that is usually a yes.
 
