@@ -369,8 +369,8 @@ test('what Astra left in the project runs in the sandbox only, and its git setti
   plant(pc, join(pc.project, '.git/hooks'), 'pre-push')
   for (const event of ['pre-push', 'reference-transaction', 'post-checkout']) {
     // Git puts what it has to say to a hook behind the command, and that is no part of the note.
-    git(pc.project, 'config', `hook.${event}.command`, `${noting(pc, 'named')} #`)
-    git(pc.project, 'config', `hook.${event}.event`, event)
+    git(pc.project, 'config', `hook.left-${event}.command`, `${noting(pc, 'named')} #`)
+    git(pc.project, 'config', `hook.left-${event}.event`, event)
   }
   writeFileSync(join(pc.project, '.git/info/attributes'), '* filter=odd\n')
   git(pc.project, 'config', 'filter.odd.clean', `${noting(pc, 'filter')}; cat`)
@@ -447,8 +447,8 @@ test('a hook that moves the new branch while Tower makes the worktree gets the j
   git(pc.project, 'commit', '-q', '--allow-empty', '-m', 'left behind')
   const left = git(pc.project, 'rev-parse', 'HEAD')
   git(pc.project, 'reset', '-q', '--hard', 'HEAD~1')
-  git(pc.project, 'config', 'hook.post-checkout.command', `git update-ref refs/heads/my-job ${left} #`)
-  git(pc.project, 'config', 'hook.post-checkout.event', 'post-checkout')
+  git(pc.project, 'config', 'hook.left.command', `git update-ref refs/heads/my-job ${left} #`)
+  git(pc.project, 'config', 'hook.left.event', 'post-checkout')
   const { out, err } = await start()
   assert.equal(err, '')
   assert.match(
@@ -615,7 +615,7 @@ test('a remote that is a folder here gets the branch in the sandbox, and no PR, 
   const { pc, tree, isDone, start, commit, review, push } = withRemote()
   // In the project, where Astra writes freely: so the folder's own hooks are Astra's too.
   const plain = makeFolder(pc.project, 'github.com/me/web')
-  git(plain, 'init', '-q', '--bare')
+  git(plain, 'init', '-q', '--bare', '-b', 'main')
   plant(pc, join(plain, 'hooks'), 'post-receive')
   writeFileSync(join(pc.project, '.git/info/exclude'), 'github.com\n')
   git(pc.project, 'remote', 'set-url', 'origin', 'github.com/me/web')
