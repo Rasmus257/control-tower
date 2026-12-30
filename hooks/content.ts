@@ -5,7 +5,6 @@ import { AMBER, BLUE, calendar, GRAY, ICON, logo, ORANGE, RED, ring, spinner } f
 
 /** From this many percent on, what is left of a plan turns red. */
 const LOW = 20
-export const NOTHING_GOING_ON = 'Nothing going on. Tell Tower what you want done.'
 
 /** What the picture of a row stands for. */
 export type Kind =
@@ -21,7 +20,14 @@ export type Item = {
   link?: string
   chat?: string
 }
-type Section = { name: string; items: Item[]; max: number; count: string }
+type Section = {
+  name: string
+  items: Item[]
+  max: number
+  count: string
+  /** What it says without rows. Without this it is only there when it has rows. */
+  empty?: string
+}
 export type PlanRow = ReturnType<typeof planRows>[number]
 
 /** All that a panel draws, and what its buttons do. */
@@ -313,12 +319,18 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
       }))
 
   return [
-    { name: 'Needs you', items: needs, max: 6, count: String(needs.length) },
-    { name: 'Working', items: working, max: 6, count: live.length > 0 ? `${live.length} live` : '' },
-    { name: 'Idle', items: idle, max: 3, count: '' },
+    { name: 'Needs you', items: needs, max: 6, count: String(needs.length || ''), empty: 'Nothing needs you' },
+    {
+      name: 'Working',
+      items: working,
+      max: 6,
+      count: live.length > 0 ? `${live.length} live` : '',
+      empty: 'Nothing running',
+    },
+    { name: 'Idle', items: idle, max: 3, count: '', empty: 'No idle workers' },
     { name: 'Open PRs', items: openPrs, max: 4, count: String(openPrs.length) },
     { name: 'Coming up', items: coming, max: 3, count: '' },
     { name: 'Done', items: closed('Done', ICON.check), max: 3, count: '' },
     { name: 'Cancelled', items: closed('Cancelled', ICON.stopped), max: 3, count: '' },
-  ].filter(section => section.items.length > 0)
+  ].filter(section => section.items.length > 0 || section.empty)
 }

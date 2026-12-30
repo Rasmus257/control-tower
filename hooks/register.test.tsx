@@ -193,6 +193,8 @@ test('in a terminal it is rows of text, with the same buttons', async ($, on) =>
   expect(await texts()).toContain('Claude ' + '━'.repeat(7) + '─'.repeat(13) + ' 36% left')
   expect(await texts()).toContain('mod-fix  Luna · just started · mod-fix')
   expect((await ui.find({ type: 'Button', key: 'more Open PRs' }))?.text).toBe('and 1 more')
+  // Above the prompt there is no room for what is empty.
+  expect((await texts()).join('\n').includes('No idle workers')).toBe(false)
   await ui.press({ key: 'chat aaa' })
   await settle()
   expect(seen.ran.filter(argv => argv[2] === 'open').map(argv => argv[3])).toEqual(['aaa'])
@@ -201,6 +203,7 @@ test('in a terminal it is rows of text, with the same buttons', async ($, on) =>
   expect(await texts()).toContain('mod-fix')
   expect(await texts()).toContain('Luna · just started · mod-fix')
   expect(await ui.find({ type: 'Button', key: 'more Open PRs' })).toBe(undefined)
+  expect(await texts()).toContain('Idle  No idle workers')
   await ui.unmount()
 })
 

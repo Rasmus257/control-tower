@@ -1,7 +1,7 @@
 // The panel in a terminal: one size of text and no pictures, so rows of words and signs instead of cards.
 import type { Elements } from 'claude-code'
 
-import { linkName, NOTHING_GOING_ON, visibleRows, type Item, type Kind, type PlanRow, type Shown } from './content'
+import { linkName, visibleRows, type Item, type Kind, type PlanRow, type Shown } from './content'
 
 /** From this many columns on, a row fits on one line. */
 const WIDE = 90
@@ -107,16 +107,16 @@ export const terminalPane = (
         </Text>
         {plans.map(planRow)}
       </Box>
-      {sections.length === 0 && <Text dimColor>{NOTHING_GOING_ON}</Text>}
-      {sections.map(({ name, items, max, count }) => {
+      {sections.map(({ name, items, max, count, empty }) => {
+        if (isInline && items.length === 0) return null
         const { rows, button } = visibleRows(items, isInline ? Math.min(max, MAX_INLINE) : max, expanded.includes(name))
         return (
           <Box key={name} flexDirection="column">
             <Text>
-              <Text bold color={name === 'Needs you' ? 'warning' : undefined}>
+              <Text bold color={name === 'Needs you' && items.length > 0 ? 'warning' : undefined}>
                 {name}
               </Text>
-              <Text dimColor>{count && ` ${count}`}</Text>
+              <Text dimColor>{items.length === 0 ? `  ${empty}` : count && ` ${count}`}</Text>
             </Text>
             {rows.map(itemRow)}
             {button !== '' && (

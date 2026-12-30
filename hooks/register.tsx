@@ -183,7 +183,10 @@ export const register: Register = on => {
     const shown: Shown = {
       title: data.scope || 'All projects',
       repo: data.repo,
-      stats: [today > 0 && `${big(today)} tokens today`, data.merged > 0 && `${data.merged} PRs merged this week`]
+      stats: [
+        today > 0 && `${big(today)} tokens today`,
+        data.merged > 0 && `${data.merged} ${data.merged === 1 ? 'PR' : 'PRs'} merged this week`,
+      ]
         .filter(Boolean)
         .join(' · '),
       problem: error && `Could not refresh: ${error}`,

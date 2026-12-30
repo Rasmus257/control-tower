@@ -1,7 +1,7 @@
 // The panel in VS Code and the apps: cards with pictures.
 import type { Elements, RenderChildren } from 'claude-code'
 
-import { linkName, NOTHING_GOING_ON, visibleRows, type Item, type PlanRow, type Shown } from './content'
+import { linkName, visibleRows, type Item, type PlanRow, type Shown } from './content'
 import { ICON, ORANGE } from './icons'
 
 export const cardsPane = (
@@ -119,10 +119,9 @@ export const cardsPane = (
         )}
       </Box>
       {plans.length > 0 && card('userMessageBackground', plans.map(planRow))}
-      {sections.length === 0 && <Text dimColor>{NOTHING_GOING_ON}</Text>}
-      {sections.map(({ name, items, max, count }) => {
+      {sections.map(({ name, items, max, count, empty }) => {
         const { rows, button } = visibleRows(items, max, expanded.includes(name))
-        const isUrgent = name === 'Needs you'
+        const isUrgent = name === 'Needs you' && items.length > 0
         return (
           <Box key={name} flexDirection="column" rowGap={0.3}>
             <Box columnGap={0.6} alignItems="center">
@@ -131,6 +130,7 @@ export const cardsPane = (
               {count !== '' && <Text>{count}</Text>}
             </Box>
             {card(isUrgent ? 'warning' : 'userMessageBackground', [
+              items.length === 0 && <Text dimColor>{empty}</Text>,
               ...rows.map(item => itemRow(item, isUrgent ? 2 : 1)),
               button !== '' && (
                 <Box>

@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Overview, Row } from '../types'
-import { ago, big, briefly, day, linkName, plain, planRows, sections } from './content'
+import { ago, big, briefly, day, linkName, plain, planRows, sections as allSections } from './content'
 
 const now = new Date('2026-12-28T12:00').getTime()
 const row = { project: 'mod', builder: '', date: '', link: '', job: '', isCancelled: false }
@@ -24,6 +24,8 @@ const base: Overview = {
   prs: [],
   board: { needs: [], working: [], dates: [], done: [] },
 }
+const sections = (...about: Parameters<typeof allSections>) =>
+  allSections(...about).filter(part => part.items.length > 0)
 const names = (data: Overview) =>
   sections(data, now).map(
     part =>
@@ -39,8 +41,25 @@ test('words are plain', () => {
   expect(day('2026-12-27', now).words).toBe('Sun 27 Dec, overdue')
 })
 
-test('nothing going on draws no section', () => {
-  expect(names(base)).toEqual([])
+test('what needs you, works and is idle is always there, also with nothing in it', () => {
+  const said = (data: Overview) =>
+    allSections(data, now).map(part => [part.name, part.count, part.items.length || part.empty])
+  expect(said(base)).toEqual([
+    ['Needs you', '', 'Nothing needs you'],
+    ['Working', '', 'Nothing running'],
+    ['Idle', '', 'No idle workers'],
+  ])
+  expect(
+    said({
+      ...base,
+      board: { ...base.board, needs: [{ ...row, what: 'Merge it?' }], done: [{ ...row, what: 'Old' }] },
+    }),
+  ).toEqual([
+    ['Needs you', '1', 1],
+    ['Working', '', 'Nothing running'],
+    ['Idle', '', 'No idle workers'],
+    ['Done', '', 1],
+  ])
 })
 
 test('a worker that waits for an answer moves to Needs you and is shown once', () => {
