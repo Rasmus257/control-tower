@@ -320,7 +320,7 @@ test('what Astra writes for the PR is never a flag or a command, and names nobod
   commit()
   pc.report(
     'my-job/pr.md',
-    `${title}\nThanks @sam, &#64;kim and &commat;lee, see a@b.se and \`@types/node\`.\n--repo other/one`,
+    `${title}\nThanks @sam, &#64;kim and &commat;lee, _@ann_, /@bo, \`@cy and @&#111;tto, see a@b.se.\n--repo other/one`,
   )
   isDone()
   await review()
@@ -337,8 +337,8 @@ test('what Astra writes for the PR is never a flag or a command, and names nobod
     '-',
   ])
   assert.deepEqual(JSON.parse(open.input), {
-    title,
-    body: 'Thanks @\u200bsam, @\u200bkim and @\u200blee, see a@b.se and `@types/node`.\n--repo other/one',
+    title: title.replace('@', '@\u200b'),
+    body: 'Thanks @\u200bsam, @\u200bkim and @\u200blee, _@\u200bann_, /@\u200bbo, `@\u200bcy and @\u200b&#111;tto, see a@\u200bb.se.\n--repo other/one',
     head: 'my-job',
     base: 'main',
   })
@@ -390,6 +390,8 @@ test('what Astra left in the project runs in the sandbox only, and its git setti
   assert.deepEqual([at(remote, 'my-job'), git(evil, 'for-each-ref'), outside()], [made, '', []])
   // Both of the project's checks before a push ran, on the commit that goes out and with the rights that Astra had.
   assert.deepEqual([runs(pc, 'pre-push'), runs(pc, 'named')], [['yes'], ['yes']])
+  // The empty repo that the hook ran against was made in the sandbox too: it is in a folder where a job writes.
+  assert.ok(inSandbox(pc).some(call => call.args.includes('init')))
   const { args, cwd, key } = inSandbox(pc).find(call => call.args.includes('--dry-run'))!
   const rights = args.slice(0, args.indexOf('--')).join('\n')
   assert.ok(rights.includes(`${JSON.stringify(join(pc.root, '.ssh'))}="deny"`))
@@ -417,7 +419,7 @@ test('what Astra left in the project runs in the sandbox only, and its git setti
   assert.deepEqual([out, at(remote, 'my-job')], ['', made])
   assert.match(
     err,
-    /^tower: the project's own check before a push, its pre-push hook, failed in the sandbox: tests fail$/,
+    /^tower: the project's own check before a push, its pre-push hook, failed in the sandbox\. The hook said: tests fail$/,
   )
   // One that says nothing: git's own line about the empty repo that the hook ran against is of no use to anyone.
   plant(pc, join(tree, '.hooks'), 'pre-push', 'exit 1')
@@ -453,7 +455,7 @@ test('a hook that moves the new branch while Tower makes the worktree gets the j
   assert.equal(err, '')
   assert.match(
     out,
-    /\nTower could not make the worktree in Codex's sandbox \(its branch is not at the commit Tower chose\), so Astra makes its own, and nothing is pushed for this job\.$/m,
+    /\nTower could not make the worktree in Codex's sandbox, so Astra makes its own, and nothing is pushed for this job\. Its branch was not at the commit Tower chose\.$/m,
   )
   const record = JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/astra/my-job.json'), 'utf8'))
   assert.equal(record.branch, undefined)
@@ -498,6 +500,76 @@ test('a start that Tower did not get from the remote is not pushed by itself: wh
   )
 })
 
+test('starting a job takes no branch of yours away, also one that differs from the job only in capitals', async () => {
+  const { pc, start } = withRemote()
+  // Pushed nowhere, so only this computer has it.
+  git(pc.project, 'checkout', '-q', '-b', 'My-Job')
+  git(pc.project, 'commit', '-q', '--allow-empty', '-m', 'mine')
+  const mine = git(pc.project, 'rev-parse', 'HEAD')
+  git(pc.project, 'checkout', '-q', 'main')
+  assert.equal((await start()).err, '')
+  const yours = git(pc.project, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/My-Job')
+  assert.equal(yours, `refs/heads/My-Job ${mine}`)
+  // On a disk that does not tell the two names apart, the job gets the next free name.
+  const { name } = JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/astra/my-job.json'), 'utf8')).branch
+  assert.ok(['my-job', 'my-job-2'].includes(name), name)
+  assert.equal(at(pc.project, name), git(pc.project, 'rev-parse', 'main'))
+})
+
+test('which commit of a nested repo is used is shown as it is, whatever your own git settings say, and nothing in the nested repo runs', async () => {
+  const { pc, remote, tree, isDone, start, review } = withRemote()
+  // A repo inside the project, with a program of its own for showing changes: what a job can leave.
+  const lib = makeFolder(pc.project, 'lib')
+  git(lib, 'init', '-q', '-b', 'main')
+  git(lib, 'commit', '-q', '--allow-empty', '-m', 'one')
+  const one = git(lib, 'rev-parse', 'HEAD')
+  git(lib, 'commit', '-q', '--allow-empty', '-m', 'two')
+  const two = git(lib, 'rev-parse', 'HEAD')
+  git(lib, 'config', 'diff.external', `${noting(pc, 'nested')} #`)
+  git(pc.project, 'update-index', '--add', '--cacheinfo', `160000,${one},lib`)
+  git(pc.project, 'commit', '-q', '-m', 'lib')
+  git(pc.project, 'push', '-q', remote, 'main')
+  git(pc.project, 'update-ref', 'refs/remotes/origin/main', 'main')
+  await start()
+  git(tree, 'update-index', '--cacheinfo', `160000,${two},lib`)
+  git(tree, 'commit', '-q', '-m', 'newer lib')
+  isDone()
+  const shown = () => pc.calls().findLast(call => call.args[0] === '-p')!.input as string
+  for (const [setting, value] of [
+    ['diff.submodule', 'diff'],
+    ['diff.ignoreSubmodules', 'all'],
+  ]) {
+    git(pc.root, 'config', '--file', join(pc.root, '.gitconfig'), setting!, value!)
+    assert.equal((await review()).out, 'No problems found.')
+    assert.ok(shown().includes(`\n-Subproject commit ${one}\n+Subproject commit ${two}\n`), setting)
+  }
+  assert.deepEqual(runs(pc, 'nested'), [])
+})
+
+test('a project that keeps only a part of its files on this computer is reviewed and pushed all the same', async () => {
+  const { pc, remote, isDone, start, commit, review, push } = withRemote()
+  await start()
+  const made = commit()
+  // A file that the job did not touch is not here, as in a project that gets its files from the server when it needs them.
+  const id = git(pc.project, 'rev-parse', 'main:a.txt')
+  renameSync(join(pc.project, '.git/objects', id.slice(0, 2), id.slice(2)), join(pc.root, 'not-here'))
+  isDone()
+  assert.equal((await review()).out, 'No problems found.')
+  assert.equal((await push()).out, `Tower pushed its branch my-job. PR: ${PR}`)
+  assert.equal(at(remote, 'my-job'), made)
+})
+
+test('two addresses of one repo on GitHub, one to fetch from and one to push to, are one remote', async () => {
+  const { pc, isDone, start, commit, review } = withRemote()
+  git(pc.project, 'remote', 'set-url', 'origin', 'ssh://git@github.com/me/web.git')
+  git(pc.project, 'remote', 'set-url', '--push', 'origin', ADDRESS)
+  assert.equal((await start()).err, '')
+  commit()
+  isDone()
+  // Nothing that Claude could not read: the job began at a commit that this remote gave.
+  assert.equal((await review()).out, 'No problems found.')
+})
+
 test('where Codex has no sandbox that works, Astra makes its own worktree as before, and nothing is pushed', async () => {
   const { pc, tree, start } = withRemote()
   pc.answer({ service: { trusted: [pc.project] }, sandbox: { err: 'no sandbox here' } })
@@ -505,7 +577,7 @@ test('where Codex has no sandbox that works, Astra makes its own worktree as bef
   assert.equal(err, '')
   assert.match(
     out,
-    /\nTower could not make the worktree in Codex's sandbox \(no sandbox here\), so Astra makes its own, and nothing is pushed for this job\.$/,
+    /\nTower could not make the worktree in Codex's sandbox, so Astra makes its own, and nothing is pushed for this job\. Git or a hook of the project said: no sandbox here$/,
   )
   assert.ok(
     brief(pc).includes(

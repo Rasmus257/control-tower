@@ -3,11 +3,16 @@
 // of Tower's own, and where git has to read the project's settings, hooks or filters it runs in Codex's sandbox.
 import {
   appendFileSync,
+  closeSync,
+  constants,
   copyFileSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
+  readFileSync,
   rmdirSync,
   rmSync,
   writeFileSync,
@@ -30,9 +35,24 @@ const MAINS = ['origin/HEAD', 'origin/main', 'origin/master']
 // Next to its commits a project can keep a list of what each one holds and comes after. Git believes it, and a job could have written it.
 const NO_LIST = ['-c', 'core.commitGraph=false']
 
-const emptyRepo = async (project: string, dir: string) => {
+const emptyRepo = async (project: string, dir: string, run: Git = slowGit) => {
   const format = (await git(project, 'rev-parse', '--show-object-format')).out || 'sha1'
-  return slowGit('init', '--quiet', '--bare', '--template=', `--object-format=${format}`, dir)
+  return run('init', '--quiet', '--bare', '--template=', `--object-format=${format}`, dir)
+}
+
+/** The commit ids in a file of the project's git folder. A job can have put a link to another file there, so nothing else is taken. */
+const idsIn = (file: string) => {
+  try {
+    const opened = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+    try {
+      const lines = fstatSync(opened).isFile() ? readFileSync(opened, 'utf8').split(/\r?\n/) : []
+      return lines.filter(line => /^[0-9a-f]{40,64}$/.test(line))
+    } finally {
+      closeSync(opened)
+    }
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -47,10 +67,10 @@ const withOwnRepo = async <T>(project: string, work: (git: Git, own: string) => 
     mkdirSync(join(own, 'objects/info'), { recursive: true })
     writeFileSync(join(own, 'objects/info/alternates'), `${await gitPath(project, 'objects')}\n`)
     // A project that holds only the newest part of its history says in this file where it ends.
-    const shallow = await gitPath(project, 'shallow')
-    if (existsSync(shallow)) copyFileSync(shallow, join(own, 'shallow'))
-    // From the project's folder, for a remote that is a path from there. Git still reads nothing of the project: its repo is the new one.
-    return await work((...args) => slowGit('-C', project, '--git-dir', own, ...NO_LIST, ...args), own)
+    const ends = idsIn(await gitPath(project, 'shallow'))
+    if (ends.length > 0) writeFileSync(join(own, 'shallow'), ends.map(id => `${id}\n`).join(''))
+    // Git stands in its own repo, not in the project: there it finds no program, nested repo or setting that a job left.
+    return await work((...args) => slowGit('-C', own, '--git-dir', own, ...NO_LIST, ...args), own)
   } finally {
     rmSync(own, { recursive: true, force: true })
   }
@@ -94,7 +114,8 @@ const getNewest = (project: string, address: string, job: string, known: string[
     return { main, commit, taken, why: '' }
   })
 
-const AS_STORED = ['--no-ext-diff', '--no-textconv']
+// Also what your own settings could hide or hand to a nested repo: which commit of a submodule is used is shown as its id.
+const AS_STORED = ['--no-ext-diff', '--no-textconv', '--submodule=short', '--ignore-submodules=none']
 /**
  * What a push of this commit adds, for Claude to read: the change as a whole, and then each commit, because all of them are pushed.
  * Git reads it from Tower's own repo, so nothing a job left in the project decides what is shown: not the files in the folder, not
@@ -109,13 +130,14 @@ export const changesBetween = (project: string, { from, remote, isFromRemote }: 
     // The copy ends at the commit the job began at, with all its files. Git is told that nothing comes before that one.
     appendFileSync(join(dir, 'shallow'), `${from}\n`)
     const base = join(dir, 'objects/pack/pack')
-    const what = ['pack-objects', '--revs', '-q', base]
-    const packed = await longGit(`${commit}\n${from}\n`, '--git-dir', dir, ...NO_LIST, ...what)
+    // A project that keeps only a part of its files here lacks some that the change does not touch. Git stops at one that it needs.
+    const what = ['pack-objects', '--revs', '--missing=allow-any', '-q', base]
+    const packed = await longGit(`${commit}\n${from}\n`, '-C', dir, '--git-dir', dir, ...NO_LIST, ...what)
     if (!/^[0-9a-f]{40,64}$/.test(packed.out)) throw cannot(packed.err)
     const pack = `${base}-${packed.out}`
     for (const made of ['idx', 'rev']) rmSync(`${pack}.${made}`, { force: true })
     rmSync(join(dir, 'objects/info/alternates'))
-    const named = await longGit('', '--git-dir', dir, 'index-pack', `${pack}.pack`)
+    const named = await longGit('', '-C', dir, '--git-dir', dir, 'index-pack', `${pack}.pack`)
     if (!named.ok) throw cannot(named.err)
     const range = `${from}..${commit}`
     const listed = await own('rev-list', '--parents', range)
@@ -150,8 +172,8 @@ export const changesBetween = (project: string, { from, remote, isFromRemote }: 
   })
 
 /**
- * Git in the project, in the sandbox. What a job cannot write in is opened for this one command: the project's own .git, and the
- * file by that name in the worktree, which says where its branch is.
+ * Git in the project, in the sandbox. What a job cannot write in is opened for this one command, and for what a hook of the project
+ * leaves running after it: the project's own .git, and the file by that name in the worktree, which says where its branch is.
  */
 const inProject = async (project: string, tree: string, ...args: string[]) =>
   gitInSandbox(
@@ -196,9 +218,13 @@ export const newTree = async (project: string, tree: string, job: string): Promi
   // What is in a folder on this computer a job can have written, so git is not sent there with your rights. The push there runs in the sandbox.
   const isFolder = source !== '' && isLocal(source)
   const newest = source && !isFolder ? await getNewest(project, source, job, [...new Set(known)]) : null
+  // Asked for by name, not looked up in a list: on a disk that does not tell My-Job from my-job, git takes the one for the other,
+  // and a branch that Tower then cleans up would be yours.
+  const has = async (ref: string) => (await git(project, 'rev-parse', '--verify', '--quiet', ref)).ok
   const isTaken = async (branch: string) =>
     newest?.taken?.includes(branch) ||
-    (await git(project, 'for-each-ref', `refs/heads/${branch}`, `refs/remotes/origin/${branch}`)).out !== ''
+    (await has(`refs/heads/${branch}`)) ||
+    (await has(`refs/remotes/origin/${branch}`))
   let branch = job
   for (let n = 2; await isTaken(branch); n++) branch = `${job}-${n}`
   // The checkout runs the project's hooks and filters, so it happens in the sandbox. Git fills the folder, Tower makes it.
@@ -222,8 +248,11 @@ export const newTree = async (project: string, tree: string, job: string): Promi
   if (!start || (await tipOf(project, branch)) !== start || !existsSync(join(tree, '.git'))) {
     await dropTree(project, tree, branch)
     if (existsSync(tree) && readdirSync(tree).length === 0) rmdirSync(tree)
-    const why = made.err || 'its branch is not at the commit Tower chose'
-    const warning = `Tower could not make the worktree in Codex's sandbox (${why}), so Astra makes its own, and nothing is pushed for this job.`
+    // A hook of the project can have written the line, so it is given as what was said, not as Tower's own words.
+    const why = made.err
+      ? `Git or a hook of the project said: ${made.err}`
+      : 'Its branch was not at the commit Tower chose.'
+    const warning = `Tower could not make the worktree in Codex's sandbox, so Astra makes its own, and nothing is pushed for this job. ${why}`
     return { branch: '', remote: '', base: '', from: '', isFromRemote: false, warning }
   }
   return {
@@ -231,7 +260,10 @@ export const newTree = async (project: string, tree: string, job: string): Promi
     remote,
     base: newest?.main || (mains[0] ?? '').replace(/^origin\//, ''),
     from: start,
-    isFromRemote: start === newest?.commit && remote === source,
+    // Fetched from where it is pushed to: the same address, or two addresses of one repo on GitHub.
+    isFromRemote:
+      start === newest?.commit &&
+      (remote === source || (!!githubName(remote) && githubName(remote) === githubName(source))),
     warning: newest?.why
       ? `Could not get the newest code (${newest.why}), so it builds on what this computer has.`
       : isFolder
@@ -246,16 +278,20 @@ export const newTree = async (project: string, tree: string, job: string): Promi
  */
 const rehearse = async ({ name, cwd, project, tree, branch }: Gpt, commit: string) => {
   const empty = mkdtempSync(join(tmpdir(), 'tower-'))
+  const inSandbox = (...args: string[]) => gitInSandbox(cwd, [folderOf(name), tree], [], args, CHECK_MS)
   try {
-    await emptyRepo(project!, empty)
+    // Made in the sandbox too: a job writes in the folder for temporary files, and could put a link to another folder in its place.
+    const made = await emptyRepo(project!, empty, inSandbox)
+    if (!made.ok)
+      throw new Stop(`the sandbox could not make the empty repo that the project's pre-push hook runs against`)
     // Hooks look at the remote's name, so the empty repo is called origin. Where origin has a push address of its own, git would push
     // to both, so there it goes by its path.
     const isNamed = !(await git(tree, 'config', '--get', 'remote.origin.pushurl')).ok
     const named = isNamed ? ['-c', `remote.origin.url=${empty}`, '-c', `remote.origin.pushurl=${empty}`] : []
     const what = ['push', '--dry-run', isNamed ? 'origin' : empty, `${commit}:refs/heads/${branch!.name}`]
-    const { ok, err } = await gitInSandbox(cwd, [folderOf(name), tree], [], ['-C', tree, ...named, ...what], CHECK_MS)
+    const { ok, err } = await inSandbox('-C', tree, ...named, ...what)
     // A hook that says nothing leaves only git's own line, which names the empty repo and nothing of use.
-    const said = /^error: failed to push/.test(err) ? '' : `: ${err}`
+    const said = /^error: failed to push/.test(err) ? '' : `. The hook said: ${err}`
     if (!ok) throw new Stop(`the project's own check before a push, its pre-push hook, failed in the sandbox${said}`)
   } finally {
     rmSync(empty, { recursive: true, force: true })
@@ -292,20 +328,21 @@ const send = async ({ name: job, cwd, project, tree, branch }: Gpt, commit: stri
 }
 
 /**
- * GitHub tells a person when a text names them with @, also when the @ is written as a code, and workers never message anyone.
- * Astra's words also go no further than GitHub takes.
+ * GitHub tells a person when a text names them with @, also when the @ or the name is written as a code, and workers never message
+ * anyone. So every @ gets a sign behind it that is not seen and breaks the name. Astra's words also go no further than GitHub takes.
  */
 const asText = (text: string, most: number) =>
   text
     .replace(/&(#0*64|#x0*40|commat);/gi, '@')
-    .replace(/(^|[^\w`/])@(?=\w)/g, '$1@\u200b')
+    .replaceAll('@', '@\u200b')
     .slice(0, most)
 
 /**
  * Pushes the commit that Claude reviewed, and opens its PR. `words` is what Astra wrote for the PR, the title on the first line.
+ * `onPushed` hears of the push as soon as the remote has it.
  * When nothing could be pushed it throws one plain line, and the work stays where it is.
  */
-export const deliver = async (gpt: Gpt, words: string) => {
+export const deliver = async (gpt: Gpt, words: string, onPushed: (commit: string) => void) => {
   const { name, project, tree, branch } = gpt
   if (!project || !branch?.remote) throw new Stop(`${name} has no branch that Tower pushes`)
   if (!existsSync(tree)) throw new Stop(`the worktree of ${name} is gone: ${tree}`)
@@ -318,6 +355,8 @@ export const deliver = async (gpt: Gpt, words: string) => {
   if (commit !== branch.pushed) {
     await rehearse(gpt, commit)
     await send(gpt, commit)
+    // Written down before the PR step: stopped in that step, Tower would not know the branch on the remote as its own.
+    onPushed(commit)
   }
   const pushed = `Tower pushed its branch ${branch.name}`
   // A folder on this computer is no server, also when its path reads like GitHub's address.

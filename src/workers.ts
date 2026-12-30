@@ -421,9 +421,7 @@ const readReport = (name: string) => readOwn(name)
 export const push = async (name: string) => {
   const { gpt } = await existing(name)
   if (!gpt) throw new Stop(`${name} is built by Claude, which pushes its own work`)
-  const sent = await deliver(gpt, readOwn(name, 'pr.md'))
-  keepBranch(name, { pushed: sent.commit })
-  return sent
+  return deliver(gpt, readOwn(name, 'pr.md'), pushed => keepBranch(name, { pushed }))
 }
 
 /** Ends when the worker stops or writes a new report. Not on idle notices: a worker also goes idle while it waits for Astra. */
