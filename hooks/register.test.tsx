@@ -238,6 +238,7 @@ const settings: Settings = {
       effort: 'medium',
       options: ['haiku', 'sonnet'].map(value => ({ value, label: value })),
     },
+    { size: 'audit', model: 'opus', effort: 'xhigh', options: [{ value: 'opus', label: 'Opus 5.6' }] },
     { size: 'security', model: 'opus', effort: 'xhigh', options: [{ value: 'opus', label: 'Opus 5.6' }] },
   ],
   astra: [
@@ -271,14 +272,15 @@ for (const pane of [PANE, terminal]) {
     await ui.press({ key: 'settings' })
     await settle()
     expect([await says(/No idle workers/), await says(/control-tower/)]).toEqual([false, true])
-    // Security has a part of its own, with who builds it and who reviews it.
+    // Security has a part of its own, with who looks for holes, who fixes them and who reviews that.
     const names = (await ui.findAll({ type: 'Text' })).map(({ text }) => text)
-    expect(names.filter(text => /^(Easy|Security|Claude builds|Astra reviews|.* models)$/.test(text))).toEqual([
+    expect(names.filter(text => /^(Easy|Audit|Security|Claude .*|Astra .*)$/.test(text))).toEqual([
       'Claude models',
       'Easy',
       'Astra models',
       'Easy',
       'Security',
+      'Claude looks for holes',
       'Claude builds',
       'Astra reviews',
     ])

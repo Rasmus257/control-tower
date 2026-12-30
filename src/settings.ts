@@ -9,7 +9,7 @@ import { ALONE, findClaude, findCodex, parse, run, Stop } from './programs.ts'
 import { capital } from './shared.ts'
 
 /** Without fable, which is one model by name. */
-const SIZES: Size[] = ['easy', 'normal', 'hard', 'security']
+const SIZES: Size[] = ['easy', 'normal', 'hard', 'audit', 'security']
 
 /** A model this account has. A Claude one with a short name, like opus, also has a full one. */
 type Model = { value: string; label: string; fullName?: string }
@@ -61,7 +61,8 @@ const rowsOf = (builder: Builder, has: Model[], offered = has) => {
     const found = inOrder(names).map(name => has.find(({ value, fullName }) => value === name || fullName === name))
     return isLookedUp ? found.find(one => one !== undefined) : found[0]
   }
-  return SIZES.map((size): ModelRow => {
+  const sizes = builder === 'claude' ? SIZES : SIZES.filter(size => size !== 'audit')
+  return sizes.map((size): ModelRow => {
     const [model, effort] = modelsFor(size)[builder]
     // Tower's own choice can name a second model that steps in, and picking the first one keeps that.
     const own = [...new Set([model, usualModel(size, builder)])]

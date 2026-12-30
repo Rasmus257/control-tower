@@ -28,8 +28,9 @@ const ABOUT = {
   ],
   'Astra models': ['Builds when a job goes to GPT, and reviews what Claude builds.'],
   Security: [
-    "Jobs that look for holes, or change logins, permissions, secrets or access to people's data.",
-    'Claude always builds these. Astra only reviews them.',
+    'Looks for holes: finds them and fixes none. Mythos is the best at this, and costs twice as much as Opus.',
+    "Builds: fixes a hole that is known, or changes logins, permissions, secrets or access to people's data.",
+    'Claude does both. Astra only reviews.',
   ],
   'Your rules': ['From AGENTS.md in your folder. They win over the rules Tower comes with. Tell Tower what to change.'],
   'Your folder': ['Your board, rules, models and reports. An update never touches them.'],
@@ -84,7 +85,7 @@ export const settingsPane = (
         onSelect={picked => pickModel(size, builder, picked)}
       />,
     )
-  const isSecurity = ({ size }: ModelRow) => size === 'security'
+  const isSecurity = ({ size }: ModelRow) => size === 'audit' || size === 'security'
   const models = (builder: string, rows: ModelRow[]) =>
     rows.filter(one => !isSecurity(one)).map(one => modelRow(capital(one.size), builder, one))
 
@@ -102,7 +103,9 @@ export const settingsPane = (
       {data && data.astra.length > 0 && part('Astra models', models('astra', data.astra), logo('OpenAI', 'still'))}
       {data &&
         part('Security', [
-          ...data.claude.filter(isSecurity).map(one => modelRow('Claude builds', 'claude', one)),
+          ...data.claude
+            .filter(isSecurity)
+            .map(one => modelRow(one.size === 'audit' ? 'Claude looks for holes' : 'Claude builds', 'claude', one)),
           ...data.astra.filter(isSecurity).map(one => modelRow('Astra reviews', 'astra', one)),
         ])}
       {data &&

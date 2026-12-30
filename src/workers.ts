@@ -27,7 +27,7 @@ import { KEY, needCodex, serviceAt, withCodex } from './codex.ts'
 import { type Branch, type Gpt, gptWith, keepBranch, startGpt, stopGpt, tellGpt, wakeGpt } from './gpt.ts'
 import { changeBoard, folderOf, HOME, makeHome, readHome, REPORTS, slash } from './home.ts'
 import { endOfLog, modelIn, stepsIn } from './logs.ts'
-import { type Choice, inOrder, inWords, modelsFor, type Size, type Wanted } from './models.ts'
+import { type Choice, inOrder, inWords, isForClaude, modelsFor, type Size, type Wanted } from './models.ts'
 import { CMD, findClaude, findCodex, firstLine, newMark, run, Stop } from './programs.ts'
 import { changesIn, isInside, isSame, originalOf, scopeOf, tipOf, topOf } from './project.ts'
 import { openPrs } from './prs.ts'
@@ -57,13 +57,19 @@ const ROLES = {
   astra: 'You build this. Claude reviews your diff after your report, and real problems come back to you as a message.',
 }
 const EASY_ROLE = 'You build this. It is a small job, so check your own diff once and do not ask for a review.'
+const AUDIT_ROLE =
+  'You look for security holes and fix none. Before you finish, have Astra try to prove each finding wrong, or a fresh subagent if there is no Astra here, and check yourself what it says. Report for each hole how somebody would use it, what they get, how sure you are, and the smallest fix. The details go in the report only, nowhere other people can read them.'
 
 const astraHelp = (size: Size, end = newMark()) => `
 Calling Astra (GPT), always from the folder you are working in, with the prompt on stdin and exactly this end mark:
 - Review, read-only: node "${TOWER}" astra . review ${size} <<'${end}' ... ${end}
-- Build or edit files: node "${TOWER}" astra . build ${size} <<'${end}' ... ${end}
+${
+  isForClaude(size)
+    ? 'Astra only reviews here, because security work is for Claude.'
+    : `- Build or edit files: node "${TOWER}" astra . build ${size} <<'${end}' ... ${end}
 - Images: a build prompt that says $imagegen and which file to save. Add image paths after ${size} to show Astra pictures.
-- ${size} decides how strong a model Astra gets: easy, normal or hard. Go one up if a step turns out harder than the job looked.
+- ${size} decides how strong a model Astra gets: easy, normal or hard. Go one up if a step turns out harder than the job looked.`
+}
 Astra has web search and, in build mode, internet in the shell. It does not see this conversation, so put what it needs in the prompt. Here it cannot use the browser tools or git: you look at the UI, commit and push. It can take many minutes: run it in the background and wait for it. If its usage limit is reached, do its part yourself (for a review, use a fresh subagent) and say so in the report.
 `
 
@@ -90,11 +96,11 @@ const instructions = (
   branch?: Branch,
 ) => `You are a worker for Tower, the user's manager chat. Job name: ${name}.
 ${ownRules()}
-${size === 'easy' ? EASY_ROLE : ROLES[role]}
+${size === 'easy' ? EASY_ROLE : size === 'audit' ? AUDIT_ROLE : ROLES[role]}
 ${role === 'astra' ? gitHelp(name, tree, branch) : role === 'claude' ? astraHelp(size) : ''}
 Nobody sees this chat, so never wait for an answer in it. If you need something only the user can decide or allow, first do all you can without it. Then put the question in the report (what you want to do and why, the choices, what you recommend), with Status: needs a decision, and stop. Do the same if an action is blocked, never work around it. Tower asks the user, and the answer comes back here as a message.
 
-In a git repo, work in your own worktree and commit there${role === 'astra' ? '.' : ', and open a PR if it is on GitHub. Make it with git worktree add, in the place this project keeps its worktrees.'} Use its full path in every command and file edit. Never merge. Never send a message to a person. Do only this job.${size === 'easy' || size === 'normal' ? whenItGrows(size) : ''}
+${size === 'audit' ? 'Change nothing in the project, and open no PR. To try something out, make your own worktree with git worktree add, in the place this project keeps its worktrees.' : `In a git repo, work in your own worktree and commit there${role === 'astra' ? '.' : ', and open a PR if it is on GitHub. Make it with git worktree add, in the place this project keeps its worktrees.'}`} Use its full path in every command and file edit. Never merge. Never send a message to a person. Do only this job.${size === 'easy' || size === 'normal' ? whenItGrows(size) : ''}
 If the job has UI, look at it running and save screenshots as ${REPORTS}/${name}/<what>.png.
 Report before you wait. When the result can be looked at and what is left will take more than five minutes (slow tests, a push that stands in a queue, the checks of a PR), first write the report with Status: ready to look at, and what is still running. Only then start or wait for it. Nobody can see that you are waiting, and like this the user can look meanwhile. Write the report again when you are done.
 Last step, always, also if you are stuck: write ${reportOf(name)} with these lines, short and in plain words: Status (done, ready to look at, stuck or needs a decision), What changed, Where (folder, branch${role === 'astra' ? '' : ', PR link'}), How it was tested and what was not, ${role === 'astra' || size === 'easy' ? '' : 'What the review found, '}Screenshots, Needs from the user.
@@ -206,7 +212,7 @@ export const start = async (
   if (builder !== 'claude' && builder !== 'astra') throw new Stop('builder must be claude or astra')
   if (builder === 'astra') {
     needCodex()
-    if (size === 'security') throw new Stop(NO_SECURITY)
+    if (isForClaude(size)) throw new Stop(NO_SECURITY)
     if (!(await mayBuildIn(dir, true))) throw new Stop(`Astra only builds inside one project, not in ${dir}`)
   }
   const usual = modelsFor(size)
@@ -281,7 +287,7 @@ export const resume = async (name: string, wanted: Wanted | undefined, prompt: s
   if (!existsSync(worker.cwd))
     throw new Stop(`the folder ${name} worked in is gone: ${worker.cwd}. Start a new job instead`)
   if (worker.gpt) {
-    if (size === 'security') throw new Stop(NO_SECURITY)
+    if (isForClaude(size)) throw new Stop(NO_SECURITY)
     // The review holds the change against the brief, so what you add later has to be in there too.
     return tellAstra({ ...worker.gpt, brief: `${worker.gpt.brief}\n\nAdded later:\n${prompt}` }, wanted, prompt)
   }
