@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import type { Gpt } from './gpt.ts'
+import type { Branch, Gpt } from './gpt.ts'
 import { CACHE, folderOf } from './home.ts'
 import { firstLine, Stop } from './programs.ts'
 import { git, gitPath, githubName, longGit, slowGit, tipOf } from './project.ts'
@@ -100,7 +100,7 @@ const AS_STORED = ['--no-ext-diff', '--no-textconv']
  * Git reads it from Tower's own repo, so nothing a job left in the project decides what is shown: not the files in the folder, not
  * where main is now, not a setting, not another commit put in the place of one. `unseen` is what git does not show.
  */
-export const changesBetween = (project: string, from: string, commit: string) =>
+export const changesBetween = (project: string, { from, remote, isFromRemote }: Branch, commit: string) =>
   withOwnRepo(project, async (own, dir) => {
     if (commit === from) return { diff: '', unseen: [] }
     // The project's store of commits can hold one text under the name of another, and git does not notice: Claude would read what is
@@ -137,6 +137,11 @@ export const changesBetween = (project: string, from: string, commit: string) =>
     return {
       diff: `${whole.out}\n\nITS COMMITS, oldest first:\n${each.out}`,
       unseen: [
+        // A push sends all that the remote does not have, so also what came before a start that is only on this computer. Not to a
+        // folder here: that push has the rights of the job and no more.
+        !isFromRemote &&
+          !isLocal(remote) &&
+          'the remote may not have the commit the job began at, and what came before it is pushed too',
         !isOneLine && 'its commits do not go back in one line to where the job began',
         hidden.length > 0 &&
           `git shows no content of ${hidden.slice(0, 5).join(', ')}${hidden.length > 5 ? ` and ${hidden.length - 5} more` : ''}`,
@@ -162,7 +167,14 @@ export const dropTree = async (project: string, tree: string, branch: string) =>
   await inProject(project, tree, 'branch', '-D', branch).catch(() => {})
 }
 
-export type NewTree = { branch: string; remote: string; base: string; from: string; warning: string }
+export type NewTree = {
+  branch: string
+  remote: string
+  base: string
+  from: string
+  isFromRemote: boolean
+  warning: string
+}
 /**
  * Makes a job's worktree, on a branch of its own from the newest code. Tower does this and not Astra, which has no sign-in to fetch
  * with. Nothing when the project has no commit yet, and without a branch when it could not be made: then Astra makes its own, as before.
@@ -191,7 +203,9 @@ export const newTree = async (project: string, tree: string, job: string): Promi
   for (let n = 2; await isTaken(branch); n++) branch = `${job}-${n}`
   // The checkout runs the project's hooks and filters, so it happens in the sandbox. Git fills the folder, Tower makes it.
   mkdirSync(tree, { recursive: true })
-  const start = newest?.commit || mains[0] || 'HEAD'
+  // Which commit it starts at is decided here. Making the worktree runs the project's hooks, and one could move the new branch.
+  const at = await git(project, 'rev-parse', '--verify', '--quiet', `${newest?.commit || mains[0] || 'HEAD'}^{commit}`)
+  const start = at.out
   const made = await inProject(
     project,
     tree,
@@ -204,19 +218,20 @@ export const newTree = async (project: string, tree: string, job: string): Promi
     tree,
     start,
   ).catch((error: Error) => ({ err: error.message }))
-  const from = await tipOf(project, branch)
   // A hook of the project that fails makes git say no with the worktree made, so what is there counts.
-  if (!from || !existsSync(join(tree, '.git'))) {
+  if (!start || (await tipOf(project, branch)) !== start || !existsSync(join(tree, '.git'))) {
     await dropTree(project, tree, branch)
     if (existsSync(tree) && readdirSync(tree).length === 0) rmdirSync(tree)
-    const warning = `Tower could not make the worktree in Codex's sandbox (${made.err}), so Astra makes its own, and nothing is pushed for this job.`
-    return { branch: '', remote: '', base: '', from: '', warning }
+    const why = made.err || 'its branch is not at the commit Tower chose'
+    const warning = `Tower could not make the worktree in Codex's sandbox (${why}), so Astra makes its own, and nothing is pushed for this job.`
+    return { branch: '', remote: '', base: '', from: '', isFromRemote: false, warning }
   }
   return {
     branch,
     remote,
     base: newest?.main || (mains[0] ?? '').replace(/^origin\//, ''),
-    from,
+    from: start,
+    isFromRemote: start === newest?.commit && remote === source,
     warning: newest?.why
       ? `Could not get the newest code (${newest.why}), so it builds on what this computer has.`
       : isFolder

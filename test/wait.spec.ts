@@ -77,7 +77,7 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   const url = 'https://github.com/me/web/pull/4'
   const row = () => readFileSync(join(pc.home, 'board.md'), 'utf8').match(/## (.+)\n\n- New page.*/)
   const tree = `${pc.project}-worktrees/new-page`
-  const onRemote = () => git(remote, 'for-each-ref', '--format=%(refname:short) %(objectname)')
+  const onRemote = () => git(remote, 'for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads/new-page')
   const commit = (text: string) => {
     writeFileSync(join(tree, 'page.js'), text)
     git(tree, 'add', '.')
@@ -87,6 +87,7 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   git(pc.project, 'commit', '-q', '--allow-empty', '-m', 'first')
   // A GitHub that is a folder here, so a PR is opened and nothing reaches the network.
   const remote = gitHub(pc.root, pc.project)
+  git(pc.project, 'push', '-q', remote, 'HEAD:refs/heads/main')
   const pr = { ...openPr, title: 'New page', url }
   const isDone = (found: string) =>
     pc.answer({

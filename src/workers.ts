@@ -346,7 +346,7 @@ const lookAt = async (name: string): Promise<{ found: string; unseen: string }> 
   // Tower pushes a commit, so then the review is about exactly that commit: all it holds since the job began, as git stores it.
   const { branch } = gpt
   const commit = branch?.remote ? await tipOf(gpt.project, branch.name) : ''
-  const whole = commit ? await changesBetween(gpt.project, branch!.from, commit) : null
+  const whole = commit ? await changesBetween(gpt.project, branch!, commit) : null
   const changes = whole ? whole.diff : branch?.remote ? '' : await changesIn(dir)
   if (!changes) return { found: branch?.remote ? NO_COMMIT : NO_CHANGES, unseen: '' }
   const unseen = [whole && changes.length > MAX_DIFF && 'it is too long', ...(whole?.unseen ?? [])].filter(Boolean)

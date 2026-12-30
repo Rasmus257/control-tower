@@ -108,7 +108,13 @@ test('Tower gets the newest code and makes the branch, and Astra is told that it
   assert.ok(brief(pc).includes(`Write the PR's title on the first line of ${slash(pc.home)}/reports/my-job/pr.md`))
   assert.doesNotMatch(brief(pc), /git worktree add|pushing that branch|open a PR|PR link/)
   const { branch } = JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/astra/my-job.json'), 'utf8'))
-  assert.deepEqual(branch, { name: 'my-job', remote: ADDRESS, base: 'main', from: git(other, 'rev-parse', 'HEAD') })
+  assert.deepEqual(branch, {
+    name: 'my-job',
+    remote: ADDRESS,
+    base: 'main',
+    from: git(other, 'rev-parse', 'HEAD'),
+    isFromRemote: true,
+  })
   // The commit the job began at has all its files in common with the one before it. Claude reads the change against it all the same.
   commit()
   isDone()
@@ -433,6 +439,63 @@ test('a project that says the rest of it is on a server does not get git to fetc
   writeFileSync(join(pc.project, '.git/refs/heads/my-job'), `${'1'.repeat(40)}\n`)
   assert.match((await review()).out, /^nothing is committed on its branch/)
   assert.deepEqual(runs(pc, 'fetch'), [])
+})
+
+test('a hook that moves the new branch while Tower makes the worktree gets the job no push', async () => {
+  const { pc, start } = withRemote()
+  // What an earlier job left: a commit that is only on this computer, and a hook that puts the new branch on it.
+  git(pc.project, 'commit', '-q', '--allow-empty', '-m', 'left behind')
+  const left = git(pc.project, 'rev-parse', 'HEAD')
+  git(pc.project, 'reset', '-q', '--hard', 'HEAD~1')
+  git(pc.project, 'config', 'hook.post-checkout.command', `git update-ref refs/heads/my-job ${left} #`)
+  git(pc.project, 'config', 'hook.post-checkout.event', 'post-checkout')
+  const { out, err } = await start()
+  assert.equal(err, '')
+  assert.match(
+    out,
+    /\nTower could not make the worktree in Codex's sandbox \(its branch is not at the commit Tower chose\), so Astra makes its own, and nothing is pushed for this job\.$/m,
+  )
+  const record = JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/astra/my-job.json'), 'utf8'))
+  assert.equal(record.branch, undefined)
+})
+
+test('a start that Tower did not get from the remote is not pushed by itself: what came before it would go out unread', async () => {
+  const { pc, remote, tree, isDone, start, commit, review, push } = withRemote()
+  // The project says to fetch from a folder here and to push to GitHub, and has a commit that GitHub does not have.
+  const plain = makeFolder(pc.root, 'plain.git')
+  git(plain, 'init', '-q', '--bare', '-b', 'main')
+  git(pc.project, 'remote', 'set-url', 'origin', slash(plain))
+  git(pc.project, 'remote', 'set-url', '--push', 'origin', ADDRESS)
+  writeFileSync(join(pc.project, 'secret.txt'), 'hunter2\n')
+  git(pc.project, 'add', '.')
+  git(pc.project, 'commit', '-q', '-m', 'only here')
+  git(pc.project, 'update-ref', 'refs/remotes/origin/main', 'main')
+  await start()
+  assert.equal(git(tree, 'show', 'HEAD:secret.txt'), 'hunter2')
+  const made = commit()
+  isDone()
+  assert.equal(
+    (await review()).out,
+    'No problems found.\nClaude could not read all of it: the remote may not have the commit the job began at, and what came before it is pushed too',
+  )
+  // The user can still say that it is fine.
+  assert.equal((await push()).out, `Tower pushed its branch my-job. PR: ${PR}`)
+  assert.equal(at(remote, 'my-job'), made)
+
+  // The same when the newest code comes from another server than the push goes to: that one has it, and this one may not.
+  const elsewhere = makeFolder(pc.root, 'servers/github.com/other/web.git')
+  git(elsewhere, 'init', '-q', '--bare', '-b', 'main')
+  git(pc.project, 'push', '-q', elsewhere, 'main')
+  git(pc.project, 'remote', 'set-url', 'origin', 'git@github.com:other/web.git')
+  assert.equal((await pc.tower(['start', pc.project, 'next-job', 'astra'], 'x')).err, '')
+  const next = `${pc.project}-worktrees/next-job`
+  writeFileSync(join(next, 'page.js'), 'let page\n')
+  git(next, 'add', '.')
+  git(next, 'commit', '-q', '-m', 'page')
+  assert.match(
+    (await pc.tower(['review', 'next-job'])).out,
+    /\nClaude could not read all of it: the remote may not have the commit/,
+  )
 })
 
 test('where Codex has no sandbox that works, Astra makes its own worktree as before, and nothing is pushed', async () => {

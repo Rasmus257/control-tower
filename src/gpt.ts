@@ -20,6 +20,8 @@ export type Branch = {
   base: string
   /** The commit it started from. Claude's review shows all that the branch holds since then. */
   from: string
+  /** Tower got that commit from the remote it pushes to, so a push sends no more than what came after it. */
+  isFromRemote: boolean
   /** The commit that Claude's last review was about. Only that one is pushed. */
   reviewed?: string
   /** The commit Tower pushed last. */
@@ -231,7 +233,7 @@ export const startGpt = async (
       const made = place ? await newTree(top, place, name) : null
       const tree = made ? place : ''
       const branch = made?.branch
-        ? { name: made.branch, remote: made.remote, base: made.base, from: made.from }
+        ? { name: made.branch, remote: made.remote, base: made.base, from: made.from, isFromRemote: made.isFromRemote }
         : undefined
       const params = { cwd: dir, model: choice[0], ...settings({ name, tree }, config) }
       const started = await open(codex, 'thread/start', params, config).catch(async error => {
