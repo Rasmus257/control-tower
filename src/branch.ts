@@ -82,6 +82,17 @@ const isLocal = (address: string) =>
   /^[a-z]:[\\/]/i.test(address) ||
   !(/^[a-z][a-z0-9+.-]*:\/\//i.test(address) || /^[^/\\]*:/.test(address))
 
+/**
+ * owner/name, only for an address that is github.com itself in one of the forms GitHub gives. Stricter than githubName, which also
+ * takes an SSH name: this one decides what is pushed without Claude reading it, so no address that git could read as another server.
+ */
+const onGitHub = (address: string) =>
+  address
+    .match(
+      /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/,
+    )?.[1]
+    ?.toLowerCase() ?? ''
+
 type Newest = { main?: string; commit?: string; taken?: string[]; why: string }
 /** Gets the newest commit of the main branch on the remote into the project, and says which names like the job's are taken there. */
 const getNewest = (project: string, address: string, job: string, known: string[]) =>
@@ -262,8 +273,7 @@ export const newTree = async (project: string, tree: string, job: string): Promi
     from: start,
     // Fetched from where it is pushed to: the same address, or two addresses of one repo on GitHub.
     isFromRemote:
-      start === newest?.commit &&
-      (remote === source || (!!githubName(remote) && githubName(remote) === githubName(source))),
+      start === newest?.commit && (remote === source || (!!onGitHub(remote) && onGitHub(remote) === onGitHub(source))),
     warning: newest?.why
       ? `Could not get the newest code (${newest.why}), so it builds on what this computer has.`
       : isFolder

@@ -568,6 +568,21 @@ test('two addresses of one repo on GitHub, one to fetch from and one to push to,
   isDone()
   // Nothing that Claude could not read: the job began at a commit that this remote gave.
   assert.equal((await review()).out, 'No problems found.')
+
+  // A name that only reads like GitHub is another server to git, also when it holds a repo by the same name.
+  const alike = makeFolder(pc.root, 'servers/github-work/me/web.git')
+  git(alike, 'init', '-q', '--bare', '-b', 'main')
+  git(pc.project, 'push', '-q', alike, 'main')
+  git(pc.project, 'remote', 'set-url', 'origin', 'ssh://git@github-work/me/web.git')
+  assert.equal((await pc.tower(['start', pc.project, 'next-job', 'astra'], 'x')).err, '')
+  const next = `${pc.project}-worktrees/next-job`
+  writeFileSync(join(next, 'page.js'), 'let page\n')
+  git(next, 'add', '.')
+  git(next, 'commit', '-q', '-m', 'page')
+  assert.match(
+    (await pc.tower(['review', 'next-job'])).out,
+    /\nClaude could not read all of it: the remote may not have the commit/,
+  )
 })
 
 test('where Codex has no sandbox that works, Astra makes its own worktree as before, and nothing is pushed', async () => {
