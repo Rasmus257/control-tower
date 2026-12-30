@@ -25,11 +25,13 @@ const emptyRepo = async (project: string, dir: string) => {
 
 /**
  * Runs git with your sign-in from a new, empty repo of Tower's own, which only borrows the project's commits. It is in a folder that
- * is closed to Astra, so git reads no setting, hook or filter that a job could have left in the project.
+ * is closed to Astra, so git reads no setting, hook or filter that a job could have left in the project. `inSandbox` is for a remote
+ * that needs no sign-in: then git has none of your rights either.
  */
-const withOwnRepo = async <T>(project: string, work: (git: Git, own: string) => Promise<T>) => {
+const withOwnRepo = async <T>(project: string, work: (git: Git, own: string) => Promise<T>, inSandbox = false) => {
   mkdirSync(CACHE, { recursive: true, mode: 0o700 })
-  const own = mkdtempSync(join(CACHE, 'git-'))
+  // In the sandbox git has to see the folders above its repo, so there it is next to Tower's closed folder: a job reads it, and cannot write in it.
+  const own = mkdtempSync(inSandbox ? `${CACHE}-git-` : join(CACHE, 'git-'))
   try {
     await emptyRepo(project, own)
     mkdirSync(join(own, 'objects/info'), { recursive: true })
@@ -38,13 +40,14 @@ const withOwnRepo = async <T>(project: string, work: (git: Git, own: string) => 
     const shallow = await gitPath(project, 'shallow')
     if (existsSync(shallow)) copyFileSync(shallow, join(own, 'shallow'))
     // From the project's folder, for a remote that is a path from there. Git still reads nothing of the project: its repo is the new one.
+    if (inSandbox) return await work((...args) => gitInSandbox(project, [], [own], ['--git-dir', own, ...args]), own)
     return await work((...args) => slowGit('-C', project, '--git-dir', own, ...args), own)
   } finally {
     rmSync(own, { recursive: true, force: true })
   }
 }
 
-/** A remote that is a folder on this computer, as git sees it. A push there starts that folder's own programs, and needs no sign-in. */
+/** A remote that is a folder on this computer, as git sees it. A job can have written what is in it, and it needs no sign-in. */
 const isLocal = (address: string) =>
   /^file:\/\//i.test(address) ||
   /^[a-z]:[\\/]/i.test(address) ||
@@ -52,8 +55,8 @@ const isLocal = (address: string) =>
 
 type Newest = { main?: string; commit?: string; taken?: string[]; why: string }
 /** Gets the newest commit of the main branch on the remote into the project, and says which names like the job's are taken there. */
-const getNewest = (project: string, address: string, job: string, known: string[]) =>
-  withOwnRepo<Newest>(project, async (own, dir) => {
+const getNewest = (project: string, address: string, job: string, known: string[]) => {
+  const get = async (own: Git, dir: string): Promise<Newest> => {
     const listed = await own('ls-remote', '--symref', address, 'HEAD', `refs/heads/${job}*`)
     if (!listed.ok) return { why: listed.err }
     const main = listed.out.match(/^ref: refs\/heads\/(\S+)\tHEAD$/m)?.[1]
@@ -77,6 +80,41 @@ const getNewest = (project: string, address: string, job: string, known: string[
     for (const file of [...files.filter(name => !name.endsWith('.idx')), ...files.filter(name => name.endsWith('.idx'))])
       if (!existsSync(join(to, file))) copyFileSync(join(from, file), join(to, file))
     return { main, commit, taken, why: '' }
+  }
+  return withOwnRepo(project, get, isLocal(address))
+}
+
+const AS_STORED = ['--no-ext-diff', '--no-textconv']
+/**
+ * What a push of this commit adds, for Claude to read: the change as a whole, and then each commit, because all of them are pushed.
+ * Git reads it from Tower's own repo, as the push does, so nothing a job left in the project decides what is shown: not the files in
+ * the folder, not where main is now, not a setting, not another commit put in the place of one. `unseen` is what git does not show.
+ */
+export const changesBetween = (project: string, from: string, commit: string) =>
+  withOwnRepo(project, async own => {
+    const range = `${from}..${commit}`
+    const listed = await own('rev-list', '--parents', range)
+    const commits = listed.out.split('\n').flatMap(line => (line ? [line.split(' ')] : []))
+    if (listed.ok && commits.length === 0) return { diff: '', unseen: [] }
+    const log = (...how: string[]) => own('log', '--reverse', '--no-show-signature', ...AS_STORED, ...how, range, '--')
+    const [whole, each, counts] = await Promise.all([
+      own('diff', ...AS_STORED, from, commit, '--'),
+      log('--format=commit %H by %an <%ae>%n%B', commits.length > 1 ? '--patch' : '--no-patch'),
+      log('--format=', '--numstat'),
+    ])
+    const failed = [listed, whole, each, counts].find(({ ok }) => !ok)
+    if (failed) throw new Stop(`git cannot show what the commit holds: ${failed.err}`)
+    const hidden = [...new Set(counts.out.split('\n').flatMap(line => (line.startsWith('-\t-\t') ? [line.slice(4)] : [])))]
+    // One parent each, down to the commit the job began at. Git shows no change for a commit with two, and all before another start.
+    const isOneLine = commits.every(row => row.length === 2) && commits.at(-1)![1] === from
+    return {
+      diff: `${whole.out}\n\nITS COMMITS, oldest first:\n${each.out}`,
+      unseen: [
+        !isOneLine && 'its commits do not go back in one line to where the job began',
+        hidden.length > 0 &&
+          `git shows no content of ${hidden.slice(0, 5).join(', ')}${hidden.length > 5 ? ` and ${hidden.length - 5} more` : ''}`,
+      ].filter(Boolean) as string[],
+    }
   })
 
 /**
@@ -166,9 +204,9 @@ const rehearse = async ({ name, cwd, project, tree, branch }: Gpt, commit: strin
 const send = async ({ name: job, cwd, project, tree, branch }: Gpt, commit: string) => {
   const { name, remote, pushed } = branch!
   const ref = `refs/heads/${name}`
-  const go = async (push: Git, address: string) => {
+  const go = async (push: Git, address: string, more = '') => {
     const there = await push('ls-remote', address, ref)
-    if (!there.ok) throw new Stop(there.err)
+    if (!there.ok) throw new Stop(there.err + more)
     const at = there.out.split('\n').find(line => line.endsWith(`\t${ref}`))?.split('\t')[0] ?? ''
     if (at === commit) return
     // Without force git still moves a branch forward, so never one that this job did not push itself, like main.
@@ -176,13 +214,14 @@ const send = async ({ name: job, cwd, project, tree, branch }: Gpt, commit: stri
     const sent = await push('push', '--porcelain', '--no-verify', address, `${commit}:${ref}`)
     // Git's own line for a branch it did not take, like one that no longer holds what was pushed before.
     const refused = sent.out.match(/^!\t.*\t(.+)$/m)?.[1]
-    if (!sent.ok) throw new Stop(refused ? `the remote did not take the branch ${name}: ${refused}` : sent.err)
+    if (!sent.ok) throw new Stop((refused ? `the remote did not take the branch ${name}: ${refused}` : sent.err) + more)
   }
   if (!isLocal(remote)) return withOwnRepo(project!, own => go(own, remote))
   // A folder on this computer has hooks of its own that a push starts, and a job can have written them. That push needs no sign-in,
-  // so it runs in the sandbox, where the folder is opened for it.
+  // so it runs with the rights of the job and no more: a hook the job left then writes nowhere new, the remote's folder included.
   const folder = resolve(project!, /^file:/i.test(remote) ? fileURLToPath(remote) : remote)
-  return go((...args) => gitInSandbox(cwd, [folderOf(job), tree], [folder], ['-C', tree, ...args]), folder)
+  const why = '. The remote is a folder on this computer, so the push ran in the sandbox, which writes only where the job may'
+  return go((...args) => gitInSandbox(cwd, [folderOf(job), tree], [], ['-C', tree, ...args]), folder, why)
 }
 
 /**

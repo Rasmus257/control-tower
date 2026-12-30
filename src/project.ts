@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
 import { HOME, real, slash } from './home.ts'
-import { findGit, run, Stop } from './programs.ts'
+import { findGit, run } from './programs.ts'
 
 export type Scope = {
   /** The project's folder name, empty for all projects. */
@@ -24,26 +24,26 @@ export const isInside = (path: string, dir: string) => comparable(path).startsWi
 export const isSame = (one: string, other: string) => comparable(real(one)) === comparable(real(other))
 
 const GIT = findGit()
-// With GIT_DIR and the like set, git would answer about another folder than the one it is asked about. It never stops to ask for a password.
+// With GIT_DIR and the like set, git would answer about another folder than the one it is asked about. It never stops to ask for a
+// password. A project that is only partly on this computer would fetch the rest when git looks at it, with a program its settings name.
 const env = {
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name))),
   GIT_TERMINAL_PROMPT: '0',
+  GIT_NO_LAZY_FETCH: '1',
 }
-// A project that is only partly on this computer fetches the rest when git looks at it, with a program that its settings name.
-const LOOK = { ...env, GIT_NO_LAZY_FETCH: '1' }
 // A project's own settings can name programs that git starts by itself, and Tower also looks at projects you do not trust yet.
 const RUN_NOTHING = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null']
 const gitWith =
-  (options: { env: NodeJS.ProcessEnv; timeout?: number }) =>
+  (timeout?: number) =>
   async (...args: string[]) => {
     if (!GIT) return { ok: false, out: '', err: 'git not found' }
-    const { err, ...rest } = await run(GIT, [...RUN_NOTHING, ...args], options)
+    const { err, ...rest } = await run(GIT, [...RUN_NOTHING, ...args], { env, timeout })
     // A remote's address can hold a password, and what failed is shown to you and to Claude.
     return { ...rest, err: err.replace(/\/\/[^/@\s]+@/g, '//') }
   }
 /** Over the network, so it gets more time. */
-export const slowGit = gitWith({ env, timeout: 2 * 60_000 })
-const look = gitWith({ env: LOOK })
+export const slowGit = gitWith(2 * 60_000)
+const look = gitWith()
 export const git = (dir: string, ...args: string[]) => look('-C', dir, ...args)
 
 /** owner/name, for a remote on github.com or an SSH name for it like github-work. Another server's names stay on this computer. */
@@ -106,9 +106,9 @@ export const tipOf = async (dir: string, branch: string) => {
   return /^[0-9a-f]{40,64}$/.test(out) ? out : ''
 }
 
-/** Where a project keeps something of git's, like `objects` or `hooks/pre-push`, by its own settings. Asking runs nothing. */
+/** Where a project keeps something of git's, like `objects`. */
 export const gitPath = async (dir: string, name: string) => {
-  const { out } = GIT ? await run(GIT, ['-C', dir, 'rev-parse', '--git-path', name], { env: LOOK }) : { out: '' }
+  const { out } = await git(dir, 'rev-parse', '--git-path', name)
   return out && resolve(dir, out)
 }
 
@@ -128,18 +128,6 @@ export const changesIn = async (dir: string) => {
     git(dir, 'ls-files', '--others', '--exclude-standard'),
   ])
   return [diff.out, added.out && `New files that are not in git yet:\n${added.out}`].filter(Boolean).join('\n\n')
-}
-
-/**
- * What a commit holds that an earlier one did not, as git stores it. Nothing a job can change decides what is shown: not the files in
- * the folder, not where main is now, not another object put in the place of one. `unseen` are the files git shows no content of.
- */
-export const changesBetween = async (dir: string, from: string, commit: string) => {
-  const diff = (...how: string[]) => git(dir, '--no-replace-objects', 'diff', ...ONLY_READ, ...how, from, commit, '--')
-  const [text, counts] = await Promise.all([diff(), diff('--numstat')])
-  if (!text.ok || !counts.ok) throw new Stop(`git cannot show what the commit holds: ${text.err || counts.err}`)
-  const unseen = counts.out.split('\n').flatMap(line => (line.startsWith('-\t-\t') ? [line.slice(4)] : []))
-  return { diff: text.out, unseen }
 }
 
 /** So many times more than any other, or it is not clear. */

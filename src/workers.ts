@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url'
 
 import { mayBuildIn } from './astra.ts'
 import { isJobName, tooOld, withRow } from './board.ts'
-import { deliver } from './branch.ts'
+import { changesBetween, deliver } from './branch.ts'
 import { findWorker } from './chats.ts'
 import { KEY, needCodex, serviceAt, withCodex } from './codex.ts'
 import { type Branch, type Gpt, gptWith, keepBranch, startGpt, stopGpt, tellGpt, wakeGpt } from './gpt.ts'
@@ -29,7 +29,7 @@ import { changeBoard, folderOf, HOME, makeHome, readHome, REPORTS, slash } from 
 import { endOfLog, stepsIn } from './logs.ts'
 import { type Choice, modelsFor, type Size, type Wanted } from './models.ts'
 import { CMD, findClaude, findCodex, firstLine, newMark, run, Stop } from './programs.ts'
-import { changesBetween, changesIn, isInside, isSame, originalOf, scopeOf, tipOf, topOf } from './project.ts'
+import { changesIn, isInside, isSame, originalOf, scopeOf, tipOf, topOf } from './project.ts'
 import { openPrs } from './prs.ts'
 import { PR_WORDS } from './shared.ts'
 
@@ -349,14 +349,9 @@ const lookAt = async (name: string): Promise<{ found: string; unseen: string }> 
   const whole = commit ? await changesBetween(gpt.project, branch!.from, commit) : null
   const changes = whole ? whole.diff : branch?.remote ? '' : await changesIn(dir)
   if (!changes) return { found: branch?.remote ? NO_COMMIT : NO_CHANGES, unseen: '' }
-  const hidden = whole?.unseen ?? []
-  const unseen = [
-    whole && changes.length > MAX_DIFF && 'it is too long',
-    hidden.length > 0 &&
-      `git shows no content of ${hidden.slice(0, 5).join(', ')}${hidden.length > 5 ? ` and ${hidden.length - 5} more` : ''}`,
-  ].filter(Boolean)
+  const unseen = [whole && changes.length > MAX_DIFF && 'it is too long', ...(whole?.unseen ?? [])].filter(Boolean)
   const notes = [
-    commit && 'one commit, and what is not committed is not part of it',
+    commit && 'what is committed on its branch, and what is not committed is not part of it',
     changes.length > MAX_DIFF && 'only the first part because it is very long, read the rest in the files',
   ].filter(Boolean)
   const { ok, out, err } = await run(
@@ -375,7 +370,7 @@ const lookAt = async (name: string): Promise<{ found: string; unseen: string }> 
       cwd: dir,
       timeout: 20 * 60_000,
       input: `Another AI made the change below for the job below. Look for real problems only: bugs, parts of the job that are missing or broken, security holes, lost data. You are in its folder and can read the code around it. Leave out taste, style and praise. Answer with one line for each problem, worst first: file:line, what goes wrong and when. If there is none, answer exactly: No problems found.${commit ? `
-When you find none, this commit is pushed to the project's remote. The change below is exactly what is pushed, also where a file in the folder says something else. So also name what it adds that runs by itself and that the job did not ask for, like a CI workflow, a git hook or an install script.` : ''}
+When you find none, this commit is pushed to the project's remote. The change below is exactly what is pushed, also where a file in the folder says something else. So also name what it adds that runs by itself and that the job did not ask for, like a CI workflow, a git hook or an install script. Under the change are its commits, and each of them is pushed with its message: name what one of them holds that should not leave this computer, like a password, also when a later commit takes it away again.` : ''}
 
 THE JOB:
 ${gpt.brief}

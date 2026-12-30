@@ -152,18 +152,6 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   pc.report('new-page/report.md', '**Status:** needs a decision')
   assert.doesNotMatch(await follow('new-page', 5), /review|pushed/)
   assert.equal(reviews().length, 3)
-  // A commit that Claude could not read all of stays here until the user says that it is fine.
-  writeFileSync(join(pc.project, '.gitattributes'), '*.js -diff\n')
-  pc.report('new-page/report.md')
-  const unread = await follow('new-page', 5)
-  assert.ok(
-    unread.includes(
-      "\nClaude's review: No problems found.\nNot pushed, because Claude could not read all of it: git shows no content of page.js. If the user says it is fine as it is: push new-page\n",
-    ),
-    unread,
-  )
-  assert.equal(onRemote(), `new-page ${more}`)
-  rmSync(join(pc.project, '.gitattributes'))
   pc.report('new-page/report.md')
   git(remote, 'update-ref', 'refs/heads/new-page', fixed)
   const failed = await follow('new-page', 5)
@@ -173,6 +161,18 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
     ),
     failed,
   )
+  // A commit that Claude could not read all of stays here until the user says that it is fine.
+  git(remote, 'update-ref', 'refs/heads/new-page', more)
+  commit('let page\0\n')
+  pc.report('new-page/report.md')
+  const unread = await follow('new-page', 5)
+  assert.ok(
+    unread.includes(
+      "\nClaude's review: No problems found.\nNot pushed, because Claude could not read all of it: git shows no content of page.js. If the user says it is fine as it is: push new-page\n",
+    ),
+    unread,
+  )
+  assert.equal(onRemote(), `new-page ${more}`)
   // What a review found is not part of the job, or the next one would ask for it too.
   assert.doesNotMatch(reviews().at(-1)!.input, /it is empty/)
   assert.equal(sent().length, 1)
