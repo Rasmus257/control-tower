@@ -81,13 +81,15 @@ test('it shows your folder, your rules, and which models there are for each size
 
 test('you can pick what your account has, the newest of each kind', async () => {
   const mine = (await setUp().settings()).said
-  for (const size of ['easy', 'security'])
+  for (const size of ['easy', 'audit', 'security'])
     assert.deepEqual(labels(mine, size, 'claude'), ['Opus 5.6', 'Sonnet 5.6', 'Haiku 5.5', 'Mythos 5.2'])
-  assert.equal(picked(mine, 'security', 'claude'), 'Mythos 5.2')
+  assert.deepEqual([picked(mine, 'audit', 'claude'), picked(mine, 'security', 'claude')], ['Mythos 5.2', 'Opus 5.6'])
+  // Astra has one model for both, so there is one to pick.
+  assert.equal(rowOf(mine, 'audit', 'astra'), undefined)
   // Without Mythos the job runs on Opus, so that is what it says.
   const other = (await setUp(HAS).settings()).said
-  assert.deepEqual(labels(other, 'security', 'claude'), ['Opus 5.6', 'Sonnet 5.6', 'Haiku 5.5'])
-  assert.equal(picked(other, 'security', 'claude'), 'Opus 5.6')
+  assert.deepEqual(labels(other, 'audit', 'claude'), ['Opus 5.6', 'Sonnet 5.6', 'Haiku 5.5'])
+  assert.equal(picked(other, 'audit', 'claude'), 'Opus 5.6')
 })
 
 test('what you wrote in the file yourself shows as picked, whatever way it is written', async () => {
@@ -108,15 +110,15 @@ test('what you wrote in the file yourself shows as picked, whatever way it is wr
 test('when Claude does not look your account up, it never says that you do not have Mythos', async () => {
   const { write, kept, settings } = setUp(SHORT)
   const { said } = await settings()
-  assert.equal(picked(said, 'security', 'claude'), 'Mythos 5.2 or Opus')
-  assert.deepEqual(labels(said, 'security', 'claude'), ['Opus', 'Haiku', 'Mythos 5.2 or Opus'])
+  assert.equal(picked(said, 'audit', 'claude'), 'Mythos 5.2 or Opus')
+  assert.deepEqual(labels(said, 'audit', 'claude'), ['Opus', 'Haiku', 'Mythos 5.2 or Opus'])
   // Another pick can be taken back.
-  const other = (await settings('security', 'claude', 'opus')).said
-  assert.equal(picked(other, 'security', 'claude'), 'Opus')
-  await settings('security', 'claude', 'claude-mythos-5-2,opus')
-  assert.equal(JSON.parse(kept()).security.claude, undefined)
-  write('{ "security": { "claude": ["claude-mythos-5-2", "high"] } }')
-  assert.equal(picked((await settings()).said, 'security', 'claude'), 'Mythos 5.2')
+  const other = (await settings('audit', 'claude', 'opus')).said
+  assert.equal(picked(other, 'audit', 'claude'), 'Opus')
+  await settings('audit', 'claude', 'claude-mythos-5-2,opus')
+  assert.equal(JSON.parse(kept()).audit.claude, undefined)
+  write('{ "audit": { "claude": ["claude-mythos-5-2", "high"] } }')
+  assert.equal(picked((await settings()).said, 'audit', 'claude'), 'Mythos 5.2')
 })
 
 test('when Claude or Codex does not answer, what is set still shows', async () => {
@@ -127,12 +129,12 @@ test('when Claude or Codex does not answer, what is set still shows', async () =
   assert.equal(said.astra.length, 4)
 })
 
-test('going back to Mythos for security gives back the Opus that steps in for it', async () => {
+test('going back to Mythos for an audit gives back the Opus that steps in for it', async () => {
   const { kept, settings } = setUp()
-  const { said } = await settings('security', 'claude', 'opus')
-  const mythos = rowOf(said, 'security', 'claude').options.find((one: any) => one.label === 'Mythos 5.2').value
-  await settings('security', 'claude', mythos)
-  assert.equal(JSON.parse(kept()).security.claude, undefined)
+  const { said } = await settings('audit', 'claude', 'opus')
+  const mythos = rowOf(said, 'audit', 'claude').options.find((one: any) => one.label === 'Mythos 5.2').value
+  await settings('audit', 'claude', mythos)
+  assert.equal(JSON.parse(kept()).audit.claude, undefined)
 })
 
 test('another model for a size leaves the rest of your file as it is, and the next job gets it', async () => {
@@ -157,6 +159,8 @@ test('another reviewer for security leaves its builder as it is, and still build
   assert.deepEqual(JSON.parse(kept()).security, { claude: ['opus', 'high'], astra: ['gpt-6-luna', 'xhigh'] })
   const { out } = await pc.tower(['start', pc.project, 'one', 'claude', 'security'], 'x')
   assert.match(out, /Claude: opus, high effort\. Astra: gpt-6-luna, xhigh effort, reviews\./)
+  const audit = await pc.tower(['start', pc.project, 'look', 'claude', 'audit'], 'x')
+  assert.match(audit.out, /Astra: gpt-6-luna, xhigh effort, reviews\./)
   const { err } = await pc.tower(['start', pc.project, 'two', 'astra', 'security'], 'x')
   assert.match(err, /security work is for Claude/)
 })

@@ -7,7 +7,7 @@ import { join, parse, relative, resolve } from 'node:path'
 import { workerFolders } from './chats.ts'
 import { askOnce, codexEnv, needCodex } from './codex.ts'
 import { HOME, real } from './home.ts'
-import { modelsFor, type Size } from './models.ts'
+import { isForClaude, modelsFor, type Size } from './models.ts'
 import { type Program, Stop } from './programs.ts'
 import { isInside, originalOf, topOf } from './project.ts'
 import { asFlags, canClose, rights, TOO_OLD, type Windows } from './rights.ts'
@@ -60,6 +60,8 @@ const isStrong = async (codex: Program, dir: string) => {
 
 export const astra = async (dir: string, mode: string | undefined, size: Size, images: string[], prompt: string) => {
   if (mode !== 'review' && mode !== 'build') throw new Stop('mode must be review or build')
+  if (mode === 'build' && isForClaude(size))
+    throw new Stop('security work is for Claude, Astra only reviews it. Build this part yourself')
   if (mode === 'build' && !(await mayBuildIn(dir)))
     throw new Stop(
       `Astra only builds inside one project: a git repo, a worktree of one, or a folder Tower started a worker in, and never between the settings of programs. Not in ${dir}`,

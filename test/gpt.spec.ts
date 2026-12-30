@@ -121,10 +121,12 @@ test('trusted or not, Astra never works in your whole home, in settings or in th
 
 test('security work never goes to Astra', async () => {
   const { pc, service } = withCodex()
-  assert.match((await start(pc, 'my-job', 'security')).err, /security work is for Claude/)
+  for (const size of ['security', 'audit'])
+    assert.match((await start(pc, 'my-job', size)).err, /security work is for Claude/)
   await start(pc)
   service({ turn: { status: 'completed' } })
-  assert.match((await pc.tower(['resume', 'my-job', 'security'], 'x')).err, /security work is for Claude/)
+  for (const size of ['security', 'audit'])
+    assert.match((await pc.tower(['resume', 'my-job', size], 'x')).err, /security work is for Claude/)
   assert.equal(asked(pc, 'turn/start').length, 1)
 })
 

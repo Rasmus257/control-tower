@@ -74,20 +74,53 @@ test('a Claude model can be named for one job, and a GPT one is not taken for it
   assert.equal(pc.launches().length, 2)
 })
 
-test('security goes to Mythos, and to Opus for people who do not have it', async () => {
+test('looking for holes goes to Mythos, or Opus for people who do not have it, and fixing them to Opus', async () => {
   const pc = computer()
   const models = () => {
     const call = pc.launches().at(-1)!
     return [flag(call, '--model'), call.args.includes('--fallback-model') && flag(call, '--fallback-model')]
   }
-  const { out } = await pc.tower(['start', pc.project, 'one', 'claude', 'security'], 'x')
+  const { out } = await pc.tower(['start', pc.project, 'one', 'claude', 'audit'], 'x')
   assert.deepEqual(models(), ['claude-mythos-5-2', 'opus'])
   assert.match(out, /Claude: claude-mythos-5-2 \(or opus, if this account does not have it\), xhigh effort\./)
+  await pc.tower(['start', pc.project, 'fix', 'claude', 'security'], 'x')
+  assert.deepEqual(models(), ['opus', false])
   await pc.tower(['start', pc.project, 'two', 'claude', 'hard'], 'x')
   assert.deepEqual(models(), ['opus', false])
   pc.report('../models.json', '{ "hard": { "claude": ["fable, opus,sonnet", "high"] } }')
   await pc.tower(['start', pc.project, 'three', 'claude', 'hard'], 'x')
   assert.deepEqual(models(), ['fable', 'opus,sonnet'])
+})
+
+test('an audit is told to change nothing, and only a fix is told to open a PR', async () => {
+  const pc = computer()
+  const told = async (size: string) => {
+    await pc.tower(['start', pc.project, size, 'claude', size], 'x')
+    return promptOf(pc.launches().at(-1)!)
+  }
+  const [audit, fix] = [await told('audit'), await told('security')]
+  assert.match(audit, /You look for security holes and fix none\./)
+  assert.doesNotMatch(audit, /You build this|open a PR if/)
+  assert.match(fix, /You build this\..*open a PR if/s)
+  assert.doesNotMatch(fix, /fix none/)
+  // Astra only reviews both.
+  for (const prompt of [audit, fix]) {
+    assert.match(prompt, /astra \. review/)
+    assert.doesNotMatch(prompt, /astra \. build/)
+  }
+  assert.match(await told('hard'), /astra \. build hard/)
+  for (const size of ['audit', 'security'])
+    assert.match((await pc.tower(['astra', pc.project, 'build', size], 'x')).err, /security work is for Claude/)
+})
+
+test('a mistake in models.json stops an audit before its worker runs', async () => {
+  const pc = computer()
+  pc.report('../models.json', '{ "security": { "astra": "luna" } }')
+  assert.match(
+    (await pc.tower(['start', pc.project, 'look', 'claude', 'audit'], 'x')).err,
+    /needs \["model", "effort"\]/,
+  )
+  assert.equal(pc.launches().length, 0)
 })
 
 test('a very long brief goes into a file, a command has a limit', async () => {

@@ -13,7 +13,9 @@ const SIZES = {
   easy: { claude: ['sonnet', 'medium'], astra: ['gpt-6.2-sol', 'medium'] },
   normal: { claude: ['opus', 'high'], astra: ['gpt-6.3-astra', 'high'] },
   hard: { claude: ['opus', 'xhigh'], astra: ['gpt-6.3-astra', 'xhigh'] },
-  security: { claude: ['claude-mythos-5-2,opus', 'xhigh'], astra: ['gpt-6.3-astra', 'xhigh'] },
+  // Mythos finds what others miss, and costs twice as much. A hole that is known does not need it.
+  audit: { claude: ['claude-mythos-5-2,opus', 'xhigh'], astra: ['gpt-6.3-astra', 'xhigh'] },
+  security: { claude: ['opus', 'xhigh'], astra: ['gpt-6.3-astra', 'xhigh'] },
   fable: { claude: ['fable', 'high'], astra: ['gpt-6.3-astra', 'xhigh'] },
 } satisfies Record<string, Models>
 
@@ -29,6 +31,8 @@ export const inWords = ([models, effort]: Choice) => {
 
 export type Size = keyof typeof SIZES
 export const isSize = (text: string | undefined): text is Size => text !== undefined && Object.hasOwn(SIZES, text)
+/** Astra only reviews these. */
+export const isForClaude = (size: Size | undefined) => size === 'audit' || size === 'security'
 
 /** What a job gets: a size, and after a colon the model for the AI that builds, when the user named one: easy:luna. */
 export type Wanted = { size: Size; model: string }
@@ -51,7 +55,9 @@ const ownModels = () => {
 /** models.json in Tower's folder can name other ones, for example { "hard": { "claude": ["fable", "high"] } }. */
 export const modelsFor = (size: Size): Models => {
   const own = ownModels()
-  const models = { ...SIZES[size], ...own[size] }
+  // Astra has one model for both kinds of security work, so there is one to pick.
+  const shared = size === 'audit' && own.security?.astra ? { astra: own.security.astra } : {}
+  const models = { ...SIZES[size], ...shared, ...own[size] }
   for (const choice of [models.claude, models.astra]) {
     if (!Array.isArray(choice) || choice.length !== 2 || !choice.every(one => typeof one === 'string'))
       throw new Stop(`${HOME}/models.json: ${size} needs ["model", "effort"]`)

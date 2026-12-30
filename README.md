@@ -95,7 +95,8 @@ You do not have to pick a model. Tower looks at how hard the job is and picks fo
 | A text, a colour, a small fix | Sonnet | Sol |
 | Most jobs | Opus | Astra |
 | Strange bugs, expensive mistakes | Opus, thinking harder | Astra, thinking harder |
-| Security | Mythos, or Opus if you do not have it | Astra, only to review |
+| Looking for security holes | Mythos, or Opus if you do not have it | Astra, only to check |
+| Fixing one, logins, permissions | Opus, thinking harder | Astra, only to review |
 
 If a job turns into something bigger, the same worker moves up to a stronger model, or gets more time to think, and keeps everything it knows. That happens rarely.
 
@@ -163,7 +164,8 @@ By default Tower asks you before it merges or sends anything. To change that, or
 | `easy` | `sonnet`, medium | `gpt-6.2-sol`, medium |
 | `normal` | `opus`, high | `gpt-6.3-astra`, high |
 | `hard` | `opus`, xhigh | `gpt-6.3-astra`, xhigh |
-| `security` | `claude-mythos-5-2,opus`, xhigh | `gpt-6.3-astra`, xhigh |
+| `audit` | `claude-mythos-5-2,opus`, xhigh | the one of `security` |
+| `security` | `opus`, xhigh | `gpt-6.3-astra`, xhigh |
 | `fable` | `fable`, high | `gpt-6.3-astra`, xhigh |
 
 Pick another one in the panel's settings, or write it in `models.json`. Name only what you want to change:
