@@ -8,7 +8,7 @@ import { capital } from './shared.ts'
 
 type Option = Settings[Builder]['options'][number]
 
-/** Without fable, which is one model by name. Security work never goes to GPT. */
+/** Without fable, which is one model by name. GPT never builds security work. */
 const SIZES: Record<Builder, Size[]> = {
   claude: ['easy', 'normal', 'hard', 'security'],
   astra: ['easy', 'normal', 'hard'],

@@ -146,7 +146,7 @@ Your things are in `~/control-tower`, outside the plugin, so updates never touch
 | `models.json` | Your own choice of models. |
 | `reports/` | A folder for each job: what its worker wrote, with screenshots. Pictures of finished jobs go after a week. |
 
-**Press ⚙ at the top of the panel** to pick another model for a size of job, hide the sections that are empty, and see your rules.
+**Press ⚙ at the top of the panel**, or Settings in a terminal, to pick another model for a size of job, hide the sections that are empty, and see your rules.
 
 By default Tower asks you before it merges or sends anything. To change that, or anything else, just tell Tower, and it writes it in `AGENTS.md`. For example:
 
@@ -166,7 +166,7 @@ By default Tower asks you before it merges or sends anything. To change that, or
 | `security` | `claude-mythos-5-2,opus`, xhigh | `gpt-6.3-astra`, xhigh |
 | `fable` | `fable`, high | `gpt-6.3-astra`, xhigh |
 
-Pick another one under ⚙ in the panel, or write it in `models.json`. Name only what you want to change:
+Pick another one in the panel's settings, or write it in `models.json`. Name only what you want to change:
 
 ```json
 { "hard": { "claude": ["fable,opus", "high"] } }

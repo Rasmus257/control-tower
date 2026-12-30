@@ -52,7 +52,7 @@ export const modelsFor = (size: Size): Models => {
   return models
 }
 
-/** The rest of the file stays. What is Tower's own choice is not written down, so a newer Tower can still change it. */
+/** The rest of the file stays. Back on Tower's own choice nothing is written down, so a newer Tower can still change it. */
 export const saveModel = (size: Size, builder: Builder, model: string) => {
   const own = ownModels()
   const [, effort] = modelsFor(size)[builder]

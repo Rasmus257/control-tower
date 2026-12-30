@@ -41,7 +41,7 @@ test('it shows your folder, your rules, and which models there are for each size
     said.claude.options.map((one: any) => one.label),
     ['Haiku', 'Sonnet', 'Opus', 'Fable', 'Mythos 5.2 or Opus', 'Mythos 5.2'],
   )
-  // Security work never goes to GPT, so there is nothing to pick.
+  // GPT never builds security work, so there is nothing to pick.
   assert.ok(!said.astra.sizes.some((one: any) => one.size === 'security'))
 })
 

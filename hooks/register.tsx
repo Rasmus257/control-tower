@@ -104,7 +104,8 @@ const refreshTokens = async ($: EngineInterface) => {
 }
 
 const readSettings = async ($: EngineInterface, change: string[] = []) => {
-  const data = JSON.parse(await tower($, ['settings', ...change])) as Settings
+  // It asks Codex for its models, which takes a second, but far longer on a busy computer.
+  const data = JSON.parse(await tower($, ['settings', ...change], 150_000)) as Settings
   await update($, settings, () => ({ data, problem: '' }))
 }
 const lookAtSettings = ($: EngineInterface) =>
