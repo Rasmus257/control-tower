@@ -2,9 +2,10 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Overview, Plan, Seen, Tokens } from '../types'
+import type { Overview, Plan, Seen, Settings, SettingsSeen, Tokens } from '../types'
 import { cardsPane } from './cards'
 import { big, briefly, planRows, sections, type Shown } from './content'
+import { settingsPane } from './settings'
 import { terminalPane } from './terminal'
 
 const PANE = 'tower'
@@ -28,11 +29,25 @@ const view = atom({ plugin: 'control-tower', key: 'view' } as const, 'new' as 'n
 })
 // Only a Tower chat gets the overview along with its messages.
 const isTower = atom({ plugin: 'control-tower', key: 'isTower' } as const, false as boolean, { shape: 'isTower-1' })
+const isInSettings = atom({ plugin: 'control-tower', key: 'isInSettings' } as const, false as boolean, {
+  shape: 'isInSettings-1',
+})
+const showsEmpty = atom({ plugin: 'control-tower', key: 'showsEmpty' } as const, true as boolean, {
+  shape: 'showsEmpty-1',
+})
+const settings = atom(
+  { plugin: 'control-tower', key: 'settings' } as const,
+  { data: null, problem: '' } as SettingsSeen,
+  {
+    shape: 'settings-1',
+  },
+)
 
 const nextLook = { Claude: 0, Codex: 0 }
 let isReading = false
 let isCounting = false
 let lastNews = ''
+let saving = Promise.resolve()
 
 const tower = async ($: EngineInterface, args: string[], timeoutMs?: number) => {
   const { exitCode, stdout, stderr } = await $.process.run(['node', `${$.plugin.root}/tower.mjs`, ...args], {
@@ -88,12 +103,39 @@ const refreshTokens = async ($: EngineInterface) => {
   isCounting = false
 }
 
+const readSettings = async ($: EngineInterface, change: string[] = []) => {
+  const data = JSON.parse(await tower($, ['settings', ...change])) as Settings
+  await update($, settings, () => ({ data, problem: '' }))
+}
+const lookAtSettings = ($: EngineInterface) =>
+  readSettings($).catch(error => update($, settings, () => ({ data: null, problem: why(error) })))
+
+/** One after the other, because each reads the whole file and writes it again. */
+const pickModel = ($: EngineInterface, change: string[]) => {
+  saving = saving
+    .then(() => readSettings($, change))
+    .catch(async error => {
+      $.ui.toast(`Could not save that: ${why(error)}`)
+      // Gone for a moment, because a dropdown that is drawn the same again keeps the pick that failed.
+      await update($, settings, () => ({ data: null, problem: '' }))
+      await lookAtSettings($)
+    })
+}
+
+// Every chat has a panel of its own, and this is set for all of them.
+const setShowsEmpty = async ($: EngineInterface, value: boolean) => {
+  await $.store.set('showsEmpty', value)
+  await update($, showsEmpty, () => value)
+}
+
 const refresh = async ($: EngineInterface) => {
   void refreshPlans($)
   void refreshTokens($)
   if (isReading) return
   isReading = true
   try {
+    const isEmptyShown = (await $.store.get('showsEmpty')) !== false
+    await update($, showsEmpty, () => isEmptyShown)
     const data = JSON.parse(await tower($, ['status', await $.session.cwd(), '--json'])) as Overview
     const at = Date.now()
     await update($, seen, () => ({ at, data, error: data.jobError ?? data.prError ?? '' }))
@@ -106,6 +148,7 @@ const refresh = async ($: EngineInterface) => {
 
 const show = async ($: EngineInterface) => {
   await update($, view, () => 'open' as const)
+  await update($, isInSettings, () => false)
   await $.ui.open({ id: PANE, title: 'Tower' })
   void refresh($)
 }
@@ -174,6 +217,19 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const isEmptyShown = await read($, showsEmpty)
+    if (await read($, isInSettings))
+      return settingsPane(
+        $.ui.resolve(e),
+        {
+          ...(await read($, settings)),
+          showsEmpty: isEmptyShown,
+          toggleEmpty: () => setShowsEmpty($, !isEmptyShown),
+          pickModel: (...change) => pickModel($, change),
+          back: () => update($, isInSettings, () => false),
+        },
+        e.surface === 'terminal',
+      )
     const { at, data, error } = await read($, seen)
     if (!data) {
       const { Text } = $.ui.resolve(e)
@@ -191,12 +247,16 @@ export const register: Register = on => {
         .join(' · '),
       problem: error && `Could not refresh: ${error}`,
       plans: planRows(await read($, plans), at),
-      sections: sections(data, at, sessions),
+      sections: sections(data, at, sessions).filter(({ items }) => isEmptyShown || items.length > 0),
       expanded: await read($, expanded),
       toggle: section =>
         update($, expanded, names =>
           names.includes(section) ? names.filter(name => name !== section) : [...names, section],
         ),
+      openSettings: async () => {
+        await update($, isInSettings, () => true)
+        await lookAtSettings($)
+      },
     }
     const openChat = (session: string) =>
       tower($, ['open', session]).catch(problem => $.ui.toast(`Could not open the chat: ${why(problem)}`))

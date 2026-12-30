@@ -27,6 +27,15 @@ const read = (buffer, onText, onClose) => {
   }
 }
 
+export const MODELS = [
+  ...['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-5.6-luna'].map(id => ({
+    id,
+    displayName: id.toUpperCase(),
+    hidden: false,
+  })),
+  { id: 'gpt-secret', displayName: 'Secret', hidden: true },
+]
+
 /** What Codex says its settings are. On Windows it has more than one sandbox. */
 export const configOf = ({ trusted = [], sandbox = 'elevated' } = {}) => ({
   projects: Object.fromEntries(trusted.map(path => [path, { trust_level: 'trusted' }])),
@@ -55,9 +64,7 @@ export const serve = (address, keyFile, answers, log) => {
       case 'thread/resume':
         return rights
       case 'model/list':
-        return {
-          data: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-5.6-luna'].map(id => ({ id })),
-        }
+        return { data: MODELS }
       case 'turn/start':
         thread.turns.push({ id: `turn-${thread.turns.length + 1}`, status: 'inProgress', items: [] })
         return {}

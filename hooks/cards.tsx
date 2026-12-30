@@ -1,15 +1,11 @@
 // The panel in VS Code and the apps: cards with pictures.
 import type { Elements, RenderChildren } from 'claude-code'
 
-import { linkName, visibleRows, type Item, type PlanRow, type Shown } from './content'
+import { linkName, NOTHING_GOING_ON, visibleRows, type Item, type PlanRow, type Shown } from './content'
 import { ICON, ORANGE } from './icons'
 
-export const cardsPane = (
-  { Box, Text, Link, Button, Svg }: Elements['vscode'],
-  { title: heading, repo, stats, problem, plans, sections, expanded, toggle, openChat }: Shown,
-) => {
-  const picture = (source: string, alt = '', size = 16) => <Svg source={source} alt={alt} width={size} height={size} />
-  const card = (color: 'warning' | 'userMessageBackground', rows: RenderChildren) => (
+export const cardIn =
+  (Box: Elements['vscode']['Box']) => (color: 'warning' | 'userMessageBackground', rows: RenderChildren) => (
     <Box
       flexDirection="column"
       rowGap={0.4}
@@ -22,6 +18,13 @@ export const cardsPane = (
       {rows}
     </Box>
   )
+
+export const cardsPane = (
+  { Box, Text, Link, Button, Svg }: Elements['vscode'],
+  { title: heading, repo, stats, problem, plans, sections, expanded, toggle, openSettings, openChat }: Shown,
+) => {
+  const picture = (source: string, alt = '', size = 16) => <Svg source={source} alt={alt} width={size} height={size} />
+  const card = cardIn(Box)
 
   const planRow = ({ name, left, resets, others, isLow, icon }: PlanRow) => (
     <Box key={name} flexWrap="nowrap" columnGap={1} alignItems="flex-start">
@@ -104,19 +107,24 @@ export const cardsPane = (
 
   return (
     <Box flexDirection="column" rowGap={0.8}>
-      <Box flexDirection="column">
-        {repo ? (
-          <Link href={`https://github.com/${repo}`}>
+      <Box flexWrap="nowrap" justifyContent="space-between" alignItems="flex-start" columnGap={1}>
+        <Box flexDirection="column" flexShrink={1}>
+          {repo ? (
+            <Link href={`https://github.com/${repo}`}>
+              <Text bold>{heading}</Text>
+            </Link>
+          ) : (
             <Text bold>{heading}</Text>
-          </Link>
-        ) : (
-          <Text bold>{heading}</Text>
-        )}
-        {stats !== '' && (
-          <Text dimColor maxLines={1}>
-            {stats}
-          </Text>
-        )}
+          )}
+          {stats !== '' && (
+            <Text dimColor maxLines={1}>
+              {stats}
+            </Text>
+          )}
+        </Box>
+        <Box flexShrink={0}>
+          <Button key="settings" label="⚙" onPress={openSettings} />
+        </Box>
       </Box>
       {plans.length > 0 && card('userMessageBackground', plans.map(planRow))}
       {sections.map(({ name, items, max, count, empty }) => {
@@ -141,6 +149,7 @@ export const cardsPane = (
           </Box>
         )
       })}
+      {sections.length === 0 && <Text dimColor>{NOTHING_GOING_ON}</Text>}
       {problem !== '' && <Text color="error">{problem}</Text>}
     </Box>
   )

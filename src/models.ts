@@ -1,10 +1,13 @@
 // The only place that names models. A job's size picks them for both AIs.
-import { HOME, readHome } from './home.ts'
+import { writeFileSync } from 'node:fs'
+
+import { HOME, makeHome, readHome } from './home.ts'
 import { parse, Stop } from './programs.ts'
 
 /** Claude can have more models, with commas: the next one takes over when the account does not have the first, or it is busy. */
 export type Choice = [model: string, effort: string]
 type Models = { claude: Choice; astra: Choice }
+export type Builder = keyof Models
 
 const SIZES = {
   easy: { claude: ['sonnet', 'medium'], astra: ['gpt-6.2-sol', 'medium'] },
@@ -13,6 +16,9 @@ const SIZES = {
   security: { claude: ['claude-mythos-5-2,opus', 'xhigh'], astra: ['gpt-6.3-astra', 'xhigh'] },
   fable: { claude: ['fable', 'high'], astra: ['gpt-6.3-astra', 'xhigh'] },
 } satisfies Record<string, Models>
+
+/** What Claude can be set to in the panel. It has no list to ask for, Codex has. */
+export const CLAUDE_MODELS = ['haiku', 'sonnet', 'opus', 'fable', SIZES.security.claude[0]]
 
 export type Size = keyof typeof SIZES
 export const isSize = (text: string | undefined): text is Size => text !== undefined && Object.hasOwn(SIZES, text)
@@ -27,15 +33,33 @@ export const asWanted = (text: string): Wanted => {
   return { size, model: model?.toLowerCase() ?? '' }
 }
 
+type Own = Partial<Record<Size, Partial<Models>>>
+const ownModels = () => {
+  const text = readHome('models.json')
+  const own = text ? parse<Own>(text) : {}
+  if (!own) throw new Stop(`${HOME}/models.json is not valid JSON`)
+  return own
+}
+
 /** models.json in Tower's folder can name other ones, for example { "hard": { "claude": ["fable", "high"] } }. */
 export const modelsFor = (size: Size): Models => {
-  const text = readHome('models.json')
-  const own = text ? parse<Partial<Record<Size, Partial<Models>>>>(text) : {}
-  if (!own) throw new Stop(`${HOME}/models.json is not valid JSON`)
+  const own = ownModels()
   const models = { ...SIZES[size], ...own[size] }
   for (const choice of [models.claude, models.astra]) {
     if (!Array.isArray(choice) || choice.length !== 2 || !choice.every(one => typeof one === 'string'))
       throw new Stop(`${HOME}/models.json: ${size} needs ["model", "effort"]`)
   }
   return models
+}
+
+/** The rest of the file stays. What is Tower's own choice is not written down, so a newer Tower can still change it. */
+export const saveModel = (size: Size, builder: Builder, model: string) => {
+  const own = ownModels()
+  const [, effort] = modelsFor(size)[builder]
+  const [usual, usualEffort] = SIZES[size][builder]
+  const isUsual = model === usual && effort === usualEffort
+  own[size] = { ...own[size], [builder]: isUsual ? undefined : [model, effort] }
+  const lines = Object.entries(own).map(([name, models]) => `  ${JSON.stringify(name)}: ${JSON.stringify(models)}`)
+  makeHome()
+  writeFileSync(`${HOME}/models.json`, `{\n${lines.join(',\n')}\n}\n`)
 }

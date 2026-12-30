@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
-import { configOf, serve } from './codex-service.mjs'
+import { configOf, MODELS, serve } from './codex-service.mjs'
 
 const dir = process.env.STAND_IN
 const args = process.argv.slice(2)
@@ -40,7 +40,12 @@ if (args[0] === 'app-server') {
     if (method === 'permissionProfile/list' && answers.service?.isOld)
       console.log(JSON.stringify({ id, error: { message: 'unknown method' } }))
     else if (id)
-      console.log(JSON.stringify({ id, result: { rateLimits: answers.limits, config: configOf(answers.service) } }))
+      console.log(
+        JSON.stringify({
+          id,
+          result: { rateLimits: answers.limits, config: configOf(answers.service), data: MODELS },
+        }),
+      )
   }
   process.exit(0)
 }

@@ -1,5 +1,5 @@
 // What the panel says: one overview in, sections with rows out. No drawing here.
-import { DAY, planWords, PR_WORDS } from '../src/shared'
+import { capital, DAY, planWords, PR_WORDS } from '../src/shared'
 import type { Job, Overview, Plan, PrState, Row, Sessions } from '../types'
 import { AMBER, BLUE, calendar, GRAY, ICON, logo, ORANGE, RED, ring, spinner } from './icons'
 
@@ -28,6 +28,7 @@ type Section = {
   /** What it says without rows. Without this it is only there when it has rows. */
   empty?: string
 }
+export const NOTHING_GOING_ON = 'Nothing going on. Tell Tower what you want done.'
 export type PlanRow = ReturnType<typeof planRows>[number]
 
 /** All that a panel draws, and what its buttons do. */
@@ -41,6 +42,7 @@ export type Shown = {
   /** The names of the sections that show all their rows. */
   expanded: readonly string[]
   toggle: (section: string) => void
+  openSettings: () => void
   /** Left out where a chat cannot be opened. */
   openChat?: (session: string) => void
 }
@@ -51,7 +53,6 @@ export const visibleRows = (items: Item[], max: number, isExpanded: boolean) => 
   button: items.length <= max ? '' : isExpanded ? 'Show less' : `and ${items.length - max} more`,
 })
 
-const capital = <T extends string>(text: T) => (text.charAt(0).toUpperCase() + text.slice(1)) as Capitalize<T>
 /** "fix(billing): pay credits" reads better as "Pay credits". */
 export const plain = (title: string) =>
   capital(

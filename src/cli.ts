@@ -7,6 +7,7 @@ import { changeBoard } from './home.ts'
 import { asWanted, isSize } from './models.ts'
 import { plans } from './plans.ts'
 import { Stop } from './programs.ts'
+import { pickModel, settings } from './settings.ts'
 import { status } from './status.ts'
 import { tokens } from './tokens.ts'
 import { askTrust, logs, openChat, follow, resume, review, start, stop } from './workers.ts'
@@ -22,6 +23,7 @@ With a colon behind it you pick the builder's model yourself: easy:luna, easy:ha
   status [folder] [--json]                             workers, chats, open PRs and the board, for that folder's project
   plans [claude|codex]                                 how much is left of the Claude and the Codex plan
   tokens [folder]                                      new tokens today in that project, and per open Claude chat
+  settings [size claude|astra model]                   your folder, rules and models, and with words behind it another model for that size
   open <session-id>                                    open that worker in a terminal window
   trust <project-dir>                                  open a window where Codex asks the user if they trust that project
   logs <job-name>                                      the last things that worker did
@@ -84,6 +86,11 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
       return JSON.stringify(await plans(args[0]))
     case 'tokens':
       return JSON.stringify(await tokens(folder(args[0])))
+    case 'settings': {
+      usage(args.length === 0 || args.length === 3)
+      const [size = '', builder = '', model = ''] = args
+      return JSON.stringify(await (args.length === 0 ? settings() : pickModel(size, builder, model)))
+    }
     case 'open':
       return openChat(args[0] ?? '')
     case 'trust':

@@ -1,6 +1,8 @@
 // What the program and the panel both use. Nothing from Node in here, because the panel runs without it.
 import type { Plan, PrState } from '../types/index.d.ts'
 
+export const capital = <T extends string>(text: T) => (text.charAt(0).toUpperCase() + text.slice(1)) as Capitalize<T>
+
 export const DAY = 24 * 60 * 60_000
 export const WEEK = 7 * DAY
 

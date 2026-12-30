@@ -1,7 +1,7 @@
 import type { On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 
-import type { Overview } from '../types'
+import type { Overview, Settings } from '../types'
 
 declare const setTimeout: (run: (value?: unknown) => void, ms: number) => void
 // Opening the panel looks things up in the background.
@@ -32,7 +32,11 @@ const overview: Overview = {
 }
 
 /** Claude Code around the panel, with an answer for every command it runs. */
-const around = (on: On, answer: (command: string, about: string) => string | Error | Promise<string>) => {
+const around = (
+  on: On,
+  answer: (command: string, about: string, argv: readonly string[]) => string | Error | Promise<string>,
+  store: Record<string, unknown> = {},
+) => {
   const seen = { opened: [] as string[], commands: [] as string[], ran: [] as string[][], kept: [] as string[][] }
   on('command.register', (_, e) => {
     seen.commands.push(e.name)
@@ -44,15 +48,16 @@ const around = (on: On, answer: (command: string, about: string) => string | Err
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('clock.every', () => ({ value: undefined }))
-  on('store.get', () => ({ value: undefined }))
+  on('store.get', (_, e) => ({ value: store[e.key] }))
   on('store.set', (_, e) => {
-    seen.kept.push((e.value as { name: string }[]).map(plan => plan.name))
+    store[e.key] = e.value
+    if (e.key === 'plans') seen.kept.push((e.value as { name: string }[]).map(plan => plan.name))
     return { value: undefined }
   })
   on('session.cwd', () => ({ value: '/code/mod' }))
   on('process.run', async (_, e) => {
     seen.ran.push([...e.argv])
-    const said = await answer(e.argv[2]!, e.argv[3] ?? '')
+    const said = await answer(e.argv[2]!, e.argv[3] ?? '', e.argv.slice(3))
     if (said instanceof Error) throw said
     return {
       value: {
@@ -204,6 +209,116 @@ test('in a terminal it is rows of text, with the same buttons', async ($, on) =>
   expect(await texts()).toContain('Luna · just started · mod-fix')
   expect(await ui.find({ type: 'Button', key: 'more Open PRs' })).toBe(undefined)
   expect(await texts()).toContain('Idle  No idle workers')
+  await ui.unmount()
+})
+
+const settings: Settings = {
+  home: '/me/control-tower',
+  rules: '- Merge small fixes yourself.',
+  claude: {
+    sizes: [{ size: 'easy', model: 'sonnet', effort: 'medium' }],
+    options: ['haiku', 'sonnet'].map(value => ({ value, label: value })),
+  },
+  astra: {
+    sizes: [{ size: 'easy', model: 'gpt-6-luna', effort: 'medium' }],
+    options: [{ value: 'gpt-6-luna', label: 'GPT-6-Luna' }],
+  },
+}
+const terminal = {
+  ...PANE,
+  surface: 'terminal',
+  props: { ...PANE.props, bodyColumns: 50, placement: 'dock' },
+} as const
+const quiet = { ...overview, board: { ...overview.board, needs: [] } }
+
+for (const pane of [PANE, terminal]) {
+  test(`${pane.surface}: the settings say whether empty parts are shown, and that is kept`, async ($, on) => {
+    const store: Record<string, unknown> = {}
+    const said: Record<string, unknown> = { status: quiet, settings }
+    around(on, command => (said[command] ? JSON.stringify(said[command]) : ''), store)
+    await $.session.start(start)
+    await $.command.run(typed('tower-panel'))
+    await settle()
+    const ui = await $.ui.mount(pane)
+    const says = async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+    expect([await says(/No idle workers/), await says(/Nothing going on/)]).toEqual([true, false])
+    await ui.press({ key: 'settings' })
+    await settle()
+    expect([await says(/No idle workers/), await says(/control-tower/)]).toEqual([false, true])
+    await ui.press({ key: 'empty' })
+    await ui.press({ key: 'back' })
+    expect([await says(/No idle workers/), await says(/Nothing going on/)]).toEqual([false, true])
+    expect(store.showsEmpty).toBe(false)
+    // As another chat would change it.
+    store.showsEmpty = true
+    await $.command.run(typed('tower-panel'))
+    await settle()
+    expect(await says(/No idle workers/)).toBe(true)
+    await ui.unmount()
+  })
+
+  test(`${pane.surface}: another model is saved one after the other, and a refusal puts the old one back`, async ($, on) => {
+    let running = 0
+    let model = 'sonnet'
+    const said = () => {
+      const [easy] = settings.claude.sizes
+      return JSON.stringify({ ...settings, claude: { ...settings.claude, sizes: [{ ...easy, model }] } })
+    }
+    const saved: string[] = []
+    const toasts: string[] = []
+    on('ui.toast', (_, e) => {
+      toasts.push(e.text)
+      return { value: undefined }
+    })
+    around(on, async (command, _, argv) => {
+      if (command === 'status') return JSON.stringify(quiet)
+      if (command !== 'settings') return ''
+      if (argv.length === 0) return said()
+      expect(++running).toBe(1)
+      await new Promise(done => setTimeout(done, 20))
+      running--
+      saved.push(argv.join(' '))
+      if (argv[2] === 'sonnet') return ''
+      model = argv[2]!
+      return said()
+    })
+    await $.session.start(start)
+    await $.command.run(typed('tower-panel'))
+    await settle()
+    const ui = await $.ui.mount(pane)
+    const picked = async () => (await ui.find({ type: 'Select', key: 'claude easy' }))?.props.value
+    await ui.press({ key: 'settings' })
+    await settle()
+    expect(await picked()).toBe('sonnet')
+    void ui.select({ key: 'claude easy', value: 'haiku' })
+    void ui.select({ key: 'claude easy', value: 'sonnet' })
+    await new Promise(done => setTimeout(done, 150))
+    expect(saved).toEqual(['easy claude haiku', 'easy claude sonnet'])
+    expect(await picked()).toBe('haiku')
+    expect(toasts).toEqual(['Could not save that: Claude Code not found'])
+    await ui.unmount()
+  })
+}
+
+test('the settings say why they cannot be read, and leave out Astra without Codex', async ($, on) => {
+  let said = ''
+  around(on, command => (command === 'status' ? JSON.stringify(quiet) : command === 'settings' ? said : ''))
+  await $.session.start(start)
+  await $.command.run(typed('tower-panel'))
+  await settle()
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'settings' })
+  await settle()
+  expect((await ui.find({ type: 'Text', text: /not found/ }))?.text).toBe('Claude Code not found')
+  await ui.press({ key: 'back' })
+  said = JSON.stringify({ ...settings, rules: '', astra: { sizes: [], options: [] } })
+  await ui.press({ key: 'settings' })
+  await settle()
+  const texts = (await ui.findAll({ type: 'Text' })).map(text => text.text)
+  expect(texts.filter(text => /models$|None yet/.test(text))).toEqual([
+    'Claude models',
+    'None yet. Tell Tower how you want things, for example: merge small fixes yourself when the tests pass.',
+  ])
   await ui.unmount()
 })
 
