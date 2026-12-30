@@ -21,6 +21,12 @@ const SIZES = {
 export const usualModel = (size: Size, builder: Builder): string => SIZES[size][builder][0]
 export const inOrder = (models: string) => models.split(/\s*,\s*/)
 
+/** A choice as Tower's chat reads it. */
+export const inWords = ([models, effort]: Choice) => {
+  const [model, ...others] = inOrder(models)
+  return `${model}${others.length ? ` (or ${others.join(' or ')}, if this account does not have it)` : ''}, ${effort} effort`
+}
+
 export type Size = keyof typeof SIZES
 export const isSize = (text: string | undefined): text is Size => text !== undefined && Object.hasOwn(SIZES, text)
 

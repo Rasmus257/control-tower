@@ -1,7 +1,7 @@
 // The panel in VS Code and the apps: cards with pictures.
 import type { Elements, RenderChildren } from 'claude-code'
 
-import { linkName, NOTHING_GOING_ON, visibleRows, type Item, type PlanRow, type Shown } from './content'
+import { linkName, NOTHING_GOING_ON, SIGNS, visibleRows, type Item, type PlanRow, type Shown } from './content'
 import { ICON, ORANGE } from './icons'
 
 export const cardIn =
@@ -23,7 +23,11 @@ export const cardsPane = (
   { Box, Text, Link, Button, Svg }: Elements['vscode'],
   { title: heading, repo, stats, problem, plans, sections, expanded, toggle, openSettings, openChat }: Shown,
 ) => {
-  const picture = (source: string, alt = '', size = 16) => <Svg source={source} alt={alt} width={size} height={size} />
+  // The words beside a picture say what it means, so its own text is only what stands there when VS Code cannot draw it. Without any,
+  // VS Code writes a whole sentence there.
+  const picture = (source: string, sign = ' ', size = 16) => (
+    <Svg source={source} alt={sign} width={size} height={size} />
+  )
   const card = cardIn(Box)
 
   const planRow = ({ name, left, resets, others, isLow, icon }: PlanRow) => (
@@ -50,7 +54,7 @@ export const cardsPane = (
           {others.map(model => (
             <Box flexShrink={0} flexWrap="nowrap" columnGap={0.6} alignItems="center">
               <Text dimColor>{model.name}</Text>
-              {picture(model.icon, '', 12)}
+              {picture(model.icon, ' ', 12)}
               <Text dimColor={!model.isLow} color={model.isLow ? 'error' : undefined}>
                 {model.left}%
               </Text>
@@ -64,7 +68,7 @@ export const cardsPane = (
   const itemRow = ({ icon, alt, title, sub, now, where, right, link, chat }: Item, maxLines: number) => (
     <Box flexWrap="nowrap" columnGap={1} alignItems="flex-start">
       <Box paddingTop={0.1} flexShrink={0}>
-        {picture(icon, alt)}
+        {picture(icon, SIGNS[alt][0])}
       </Box>
       <Box flexDirection="column" flexGrow={1} flexShrink={1}>
         <Text maxLines={maxLines}>{title}</Text>
@@ -80,7 +84,7 @@ export const cardsPane = (
         )}
         {where && (
           <Box flexWrap="nowrap" columnGap={0.5} alignItems="center">
-            <Box flexShrink={0}>{picture(ICON.branch, 'Worktree', 12)}</Box>
+            <Box flexShrink={0}>{picture(ICON.branch, ' ', 12)}</Box>
             <Text dimColor maxLines={1}>
               {where}
             </Text>

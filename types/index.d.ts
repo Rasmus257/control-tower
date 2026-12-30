@@ -7,6 +7,8 @@ export type Job = {
   started: number
   session: string
   isOpen: boolean
+  /** Tower waits for it, and has its work checked when it is done. */
+  isFollowed: boolean
   /** The folder name of its git worktree, empty when it has none or it is not clear yet. */
   worktree: string
   /** What a worker did last, in its own words. Empty for a chat of your own. */

@@ -28,16 +28,25 @@ export const endOfLog = (session: string): string => {
 }
 
 type Part = { text?: string; input?: { description?: string } }
-type Line = { type: string; timestamp?: string; message?: { content?: Part[] } }
+type Line = { type: string; timestamp?: string; message?: { model?: string; content?: Part[] } }
+
+const answersIn = (log: string) =>
+  log.split('\n').flatMap(raw => {
+    const line = raw.includes('"type":"assistant"') ? parse<Line>(raw) : null
+    return line?.type === 'assistant' ? [line] : []
+  })
 
 /** What a chat wrote itself. What its commands answered is left out, that is full of what others do. */
 export const ownParts = (log: string) =>
-  log.split('\n').flatMap(raw => {
-    const line = raw.includes('"type":"assistant"') ? parse<Line>(raw) : null
-    return line?.type === 'assistant'
-      ? (line.message?.content ?? []).map(part => ({ part, at: line.timestamp ?? '' }))
-      : []
-  })
+  answersIn(log).flatMap(({ message, timestamp = '' }) =>
+    (message?.content ?? []).map(part => ({ part, at: timestamp })),
+  )
+
+/** The model that answered last, empty when that is not known. Claude Code's own words in a chat have no real one. */
+export const modelIn = (log: string) =>
+  answersIn(log)
+    .map(({ message }) => message?.model ?? '')
+    .findLast(model => model.startsWith('claude-')) ?? ''
 
 /** What it did, in its own words: what it said, and what it called its commands. */
 export const stepsIn = (log: string) =>

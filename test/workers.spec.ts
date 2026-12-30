@@ -244,7 +244,18 @@ test('an answer goes to the same worker, also when it starts with a dash', async
 test('with a size it goes on with stronger models, under the same name', async () => {
   const pc = computer()
   pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'done', pc.project)]) } })
-  await pc.tower(['resume', 'my-job', 'hard'], 'x')
+  const logs = join(pc.root, '.claude/projects/some-project')
+  mkdirSync(logs, { recursive: true })
+  writeFileSync(
+    join(logs, 'session-of-my-job.jsonl'),
+    ['claude-sonnet-5-6', 'claude-opus-5-6', '<synthetic>']
+      .map(model => `${JSON.stringify({ type: 'assistant', message: { model, content: [] } })}\n`)
+      .join(''),
+  )
+  assert.equal(
+    (await pc.tower(['resume', 'my-job', 'hard'], 'x')).out,
+    'started abc123\nClaude: opus, xhigh effort. Before: claude-opus-5-6.',
+  )
   const [call] = pc.launches()
   assert.deepEqual(
     [
@@ -283,6 +294,49 @@ test('starting a job puts it on the board, and more work brings its row back und
     ['row', 'done', ' '],
   ])
     assert.match((await pc.tower(wrong)).err, /usage: +row/)
+})
+
+test('a job that is over closes its worker, without anyone asking', async () => {
+  const pc = computer()
+  const closed = () =>
+    pc
+      .calls()
+      .filter(call => call.args[0] === 'stop')
+      .map(call => call.args[1])
+  const has = (state: string, more = {}) =>
+    pc.answer({ agents: { out: JSON.stringify([worker('my-job', state, pc.project, more)]) } })
+  const row = (place: string, what = 'my-job') => pc.tower(['row', place, what])
+  pc.board(
+    '# Board\n\n## Needs you\n\n- Blue button | my project | claude | my-job\n\n## Working\n\n## Dates\n\n## Done\n',
+  )
+  has('blocked', { pid: 1 })
+  await row('working')
+  assert.deepEqual(closed(), [])
+  assert.deepEqual(await row('done'), { code: 0, out: '', err: '' })
+  assert.deepEqual(closed(), ['id-of-my-job'])
+  // A whole row, and one that nobody wants any more, also while it works.
+  await row('done', 'Blue button | my project | claude | my-job')
+  has('working', { pid: 1 })
+  await row('cancelled')
+  assert.equal(closed().length, 3)
+  // Something slow of a finished job may go on. A closed one is left alone, and a row does not need a worker.
+  await row('done')
+  has('done')
+  await row('done')
+  await row('done', 'Send the invoice | my project')
+  assert.equal(closed().length, 3)
+  // The row has moved, whatever happens to the worker.
+  pc.answer({
+    agents: { out: JSON.stringify([worker('my-job', 'done', pc.project, { pid: 1 })]) },
+    stop: { code: 1, err: 'busy' },
+  })
+  await row('working')
+  const failed = await row('done')
+  assert.deepEqual(
+    [failed.code, failed.out],
+    [0, 'On the board, but its worker is still open: my-job could not be closed: busy'],
+  )
+  assert.match(readFileSync(join(pc.home, 'board.md'), 'utf8'), /## Done\n\n(- Send.*\n)?- Blue button/)
 })
 
 test('a worker that cannot go on is not closed first, and if it was, the message says so', async () => {

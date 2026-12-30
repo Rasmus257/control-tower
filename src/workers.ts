@@ -20,14 +20,14 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 import { mayBuildIn } from './astra.ts'
-import { isJobName, tooOld, withRow } from './board.ts'
+import { isJobName, jobOf, type Place, tooOld, withRow } from './board.ts'
 import { changesBetween, deliver } from './branch.ts'
-import { findWorker } from './chats.ts'
+import { findWorker, isOpen, noteFollowed } from './chats.ts'
 import { KEY, needCodex, serviceAt, withCodex } from './codex.ts'
 import { type Branch, type Gpt, gptWith, keepBranch, startGpt, stopGpt, tellGpt, wakeGpt } from './gpt.ts'
 import { changeBoard, folderOf, HOME, makeHome, readHome, REPORTS, slash } from './home.ts'
-import { endOfLog, stepsIn } from './logs.ts'
-import { type Choice, inOrder, modelsFor, type Size, type Wanted } from './models.ts'
+import { endOfLog, modelIn, stepsIn } from './logs.ts'
+import { type Choice, inOrder, inWords, modelsFor, type Size, type Wanted } from './models.ts'
 import { CMD, findClaude, findCodex, firstLine, newMark, run, Stop } from './programs.ts'
 import { changesIn, isInside, isSame, originalOf, scopeOf, tipOf, topOf } from './project.ts'
 import { openPrs } from './prs.ts'
@@ -74,7 +74,7 @@ Never run git fetch, pull or push, and never gh: your sandbox has no sign-in for
 `
 
 const whenItGrows = (size: Size) => `
-This was handed out as an ${size} job, and your model was picked for that. If it turns out clearly bigger or harder, do not push on: write what you found in the report with Status: needs a bigger size, and stop. You then get a stronger model and go on from there.`
+This was handed out as an ${size} job, and your model was picked for that. If it turns out clearly bigger or harder, do not push on: write what you found in the report with Status: needs a bigger size, and stop. You then get a stronger model or more time to think, and go on from there.`
 
 const ownRules = () =>
   readHome('AGENTS.md').trim() &&
@@ -155,11 +155,6 @@ const modelFlags = ([models, effort]: Choice) => {
   return ['--model', model!, ...(others.length ? ['--fallback-model', others.join()] : []), '--effort', effort]
 }
 const flagsFor = (name: string, choice: Choice) => [...NOT_FOR_WORKERS, ...modelFlags(choice), '--name', name]
-
-const inWords = ([models, effort]: Choice) => {
-  const [model, ...others] = inOrder(models)
-  return `${model}${others.length ? ` (or ${others.join(' or ')}, if this account does not have it)` : ''}, ${effort} effort`
-}
 
 type File = { name: string; changed: number }
 /** Never through a link: it can lead to a folder that is not Tower's. */
@@ -290,7 +285,8 @@ export const resume = async (name: string, wanted: Wanted | undefined, prompt: s
     // The review holds the change against the brief, so what you add later has to be in there too.
     return tellAstra({ ...worker.gpt, brief: `${worker.gpt.brief}\n\nAdded later:\n${prompt}` }, wanted, prompt)
   }
-  const flags = wanted ? flagsFor(name, claudeFor(wanted)) : []
+  const choice = wanted && claudeFor(wanted)
+  const before = choice && modelIn(endOfLog(worker.sessionId))
   makeHome()
   const text =
     [fitting(name, prompt), size && `From Tower: this is a ${size} job now, so call Astra with ${size} too.`]
@@ -299,9 +295,11 @@ export const resume = async (name: string, wanted: Wanted | undefined, prompt: s
   // Resuming a worker that is still open would start a second copy of it.
   if (worker.pid) await stop(name)
   try {
-    const said = await withNewReport(name, () => launch(worker.cwd, [...flags, '--resume', worker.sessionId], text))
+    const said = await withNewReport(name, () =>
+      launch(worker.cwd, [...(choice ? flagsFor(name, choice) : []), '--resume', worker.sessionId], text),
+    )
     worksAgain(name)
-    return said
+    return choice ? `${said}\nClaude: ${inWords(choice)}.${before && ` Before: ${before}.`}` : said
   } catch (error) {
     throw new Stop(
       `${name} did not go on: ${(error as Error).message}\nIt is closed now, nothing is lost. Run the same resume again.`,
@@ -316,6 +314,21 @@ export const stop = async (name: string) => {
   const { ok, out, err } = await run(findClaude(), ['stop', id])
   if (!ok) throw new Stop(`${name} could not be closed: ${err}`)
   return out
+}
+
+/** Moves a row on the board. A job that is over needs its worker no more, so that one is closed. */
+export const moveRow = async (place: Place, row: string, note?: string) => {
+  if (!changeBoard(text => withRow(text, place, row, { note })))
+    throw new Stop(`${row} has no row on the board yet, so write a whole one: what | project | builder | job name`)
+  const name = jobOf(row)
+  if ((place !== 'done' && place !== 'cancelled') || !name) return
+  try {
+    const worker = await findWorker(name)
+    // Of a job that is done something slow can still run, like the last tests.
+    if (worker && isOpen(worker) && (worker.state !== 'working' || place === 'cancelled')) await stop(name)
+  } catch (error) {
+    return `On the board, but its worker is still open: ${(error as Error).message}`
+  }
 }
 
 const stepsOf = ({ gpt, sessionId }: Awaited<ReturnType<typeof existing>>) => gpt?.steps ?? stepsIn(endOfLog(sessionId))
@@ -424,7 +437,6 @@ export const push = async (name: string) => {
 
 /** Ends when the worker stops or writes a new report. Not on idle notices: a worker also goes idle while it waits for Astra. */
 const waitFor = async (name: string, every = 15_000) => {
-  checkName(name)
   const before = writtenAt(name)
   let worker: Awaited<ReturnType<typeof findWorker>>
   for (let misses = 0, hasNew = false; ;) {
@@ -493,6 +505,16 @@ const prIn = async (report: string, dir: string) => {
  * looks at what Astra built, its row goes to Needs you, and the answer has all there is to know.
  */
 export const follow = async (name: string, every?: number): Promise<string> => {
+  checkName(name)
+  const end = noteFollowed(name)
+  try {
+    return await seeThrough(name, every)
+  } finally {
+    end()
+  }
+}
+
+const seeThrough = async (name: string, every?: number): Promise<string> => {
   let worker = await waitFor(name, every)
   const reviews: Reviewed[] = []
   const hasRemote = () => !!worker?.gpt?.branch?.remote
@@ -518,7 +540,10 @@ export const follow = async (name: string, every?: number): Promise<string> => {
 
   const report = readReport(name)
   const pr = worker && (await prIn(`${made ?? ''}\n${report}`, worker.cwd))
-  const onBoard = report !== '' && changeBoard(board => withRow(board, 'needs', name, { link: pr?.url ?? made }))
+  // One that stopped without a report goes there too, or it stays under Working with nobody on it.
+  const onBoard =
+    (report !== '' || worker?.state !== 'working') &&
+    changeBoard(board => withRow(board, 'needs', name, { link: pr?.url ?? made }))
   const state =
     worker?.state === 'working'
       ? 'still working, but it wrote a report. Wait for it again'

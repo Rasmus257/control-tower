@@ -1,30 +1,12 @@
 // The panel in a terminal: one size of text and no pictures, so rows of words and signs instead of cards.
 import type { Elements } from 'claude-code'
 
-import { linkName, NOTHING_GOING_ON, visibleRows, type Item, type Kind, type PlanRow, type Shown } from './content'
+import { linkName, NOTHING_GOING_ON, SIGNS, visibleRows, type Item, type PlanRow, type Shown } from './content'
 
 /** From this many columns on, a row fits on one line. */
 const WIDE = 90
 /** Above the prompt there is less room than beside the chat. */
 const MAX_INLINE = 3
-
-type Color = 'warning' | 'success' | 'error' | 'suggestion' | 'inactive'
-const SIGNS: Record<Kind, [sign: string, color: Color]> = {
-  'Needs you': ['!', 'warning'],
-  Working: ['●', 'success'],
-  Stopped: ['○', 'inactive'],
-  Idle: ['○', 'inactive'],
-  'Tests pass': ['✓', 'success'],
-  'Changes asked for': ['!', 'warning'],
-  'Tests fail': ['✗', 'error'],
-  'Clashes with newer code': ['✗', 'error'],
-  'No tests': ['○', 'inactive'],
-  'Tests running': ['●', 'inactive'],
-  'Not finished': ['○', 'inactive'],
-  Date: ['◇', 'suggestion'],
-  Done: ['✓', 'success'],
-  Cancelled: ['✗', 'inactive'],
-}
 
 type Room = { columns: number; isInline: boolean }
 

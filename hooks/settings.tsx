@@ -50,7 +50,7 @@ export const settingsPane = (
     ) : (
       <Box key={name} flexDirection="column" rowGap={0.3}>
         <Box columnGap={0.6} alignItems="center">
-          {icon !== '' && <Svg source={icon} alt="" width={14} height={14} />}
+          {icon !== '' && <Svg source={icon} alt=" " width={14} height={14} />}
           <Text dimColor>{name}</Text>
           <Button key={`about ${name}`} label="ⓘ" plain dimColor onPress={() => toggle(name)} />
         </Box>

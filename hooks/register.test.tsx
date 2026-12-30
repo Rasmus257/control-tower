@@ -158,6 +158,22 @@ test('the rest of a long list opens and closes again', async ($, on) => {
   await ui.unmount()
 })
 
+test('a picture that VS Code cannot draw leaves a sign or nothing, never words in the row', async ($, on) => {
+  const plan = { name: 'Claude', left: 36, resets: '', others: [{ name: 'Fable', left: 12 }] }
+  around(on, command =>
+    command === 'status' ? JSON.stringify(overview) : command === 'plans' ? JSON.stringify([plan]) : '',
+  )
+  await $.session.start(start)
+  await $.command.run(typed('tower-panel'))
+  await settle()
+  const ui = await $.ui.mount(PANE)
+  const alts = (await ui.findAll({ type: 'Svg' })).map(({ props }) => props.alt as string)
+  expect(alts.length > 2).toBe(true)
+  // Without any text VS Code writes "Picture not shown in this editor" there.
+  expect(alts.filter(alt => alt.length !== 1)).toEqual([])
+  await ui.unmount()
+})
+
 test('in a terminal it is rows of text, with the same buttons', async ($, on) => {
   const prs = ['One', 'Two', 'Three', 'Four'].map((title, i) => ({
     project: 'mod',

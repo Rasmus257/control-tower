@@ -120,6 +120,14 @@ export const run = (
     child.stdin?.on('error', () => {}).end(input)
   })
 
+export const isAlive = (pid: number) => {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
+
 /** A line that nobody can guess, so a text with something like it in it does not end early. */
 export const newMark = () => `P-${randomBytes(8).toString('hex')}`
 

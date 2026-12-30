@@ -97,7 +97,7 @@ You do not have to pick a model. Tower looks at how hard the job is and picks fo
 | Strange bugs, expensive mistakes | Opus, thinking harder | Astra, thinking harder |
 | Security | Mythos, or Opus if you do not have it | Astra, only to review |
 
-If a job turns into something bigger, the same worker can move up to a stronger model and keep everything it knows. That happens rarely.
+If a job turns into something bigger, the same worker moves up to a stronger model, or gets more time to think, and keeps everything it knows. That happens rarely.
 
 Want a certain model? Say its name: "use Luna for this", "let Haiku do it". Any model your Claude and ChatGPT plans have works, for one job at a time. Fable is only used when you ask for it.
 
@@ -174,7 +174,7 @@ Pick another one in the panel's settings, or write it in `models.json`. Name onl
 
 The second word is how hard it thinks. For Claude you can name more models with commas: the next one takes over when you do not have the first, or it is busy.
 
-Tower calls the GPT builder Astra, after its model. A job for Astra is a session of its own in Codex, and the Chat button opens it. When it is done, Claude reads the diff and looks for problems. Small jobs skip that, unless there is a branch to push.
+Tower calls the GPT builder Astra, after its model. A job for Astra is a session of its own in Codex. The Chat button opens it, and once the job is over the Codex app can open it too. When it is done, Claude reads the diff and looks for problems. Small jobs skip that, unless there is a branch to push.
 
 </details>
 

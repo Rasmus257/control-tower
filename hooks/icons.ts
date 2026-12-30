@@ -20,6 +20,7 @@ export const ICON = {
     `<circle cx="8" cy="8" r="5.8" stroke="${GRAY}"/><path d="M6.1 6.1l3.8 3.8M9.9 6.1l-3.8 3.8" stroke="${GRAY}"/>`,
   ),
   ring: svg(`<circle cx="8" cy="8" r="5.8" stroke="${GRAY}" stroke-dasharray="2.6 3.4"/>`),
+  clock: svg(`<circle cx="8" cy="8" r="5.8" stroke="${GRAY}"/><path d="M8 5v3.2l2 1.3" stroke="${GRAY}"/>`),
   branch: svg(
     `<circle cx="4.6" cy="3.4" r="1.7" stroke="${GRAY}"/><circle cx="4.6" cy="12.6" r="1.7" stroke="${GRAY}"/><circle cx="11.6" cy="5.4" r="1.7" stroke="${GRAY}"/><path d="M4.6 5.2v5.6M11.6 7.2c0 2.4-3.4 2-6.4 3.8" stroke="${GRAY}"/>`,
   ),

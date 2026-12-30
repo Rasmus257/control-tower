@@ -5,7 +5,7 @@ import { basename } from 'node:path'
 import { dropTree, newTree } from './branch.ts'
 import { type Codex, loadedIn, lookAtCodex, withCodex } from './codex.ts'
 import { CACHE, folderOf, slash } from './home.ts'
-import { type Choice, modelsFor, type Size, type Wanted } from './models.ts'
+import { type Choice, inWords, modelsFor, type Size, type Wanted } from './models.ts'
 import { firstLine, parse, Stop } from './programs.ts'
 import { isSame, originalOf, topOf, treePlace } from './project.ts'
 import { CANNOT_CLOSE, canClose, PROFILE, rights, TOO_OLD, type Windows } from './rights.ts'
@@ -176,7 +176,12 @@ const settings = ({ name, tree }: Pick<Gpt, 'name' | 'tree'>, config: Config) =>
   },
 })
 
-type Opened = { thread: { id: string }; activePermissionProfile?: { id: string } | null }
+type Opened = {
+  thread: { id: string }
+  activePermissionProfile?: { id: string } | null
+  model?: string
+  reasoningEffort?: string | null
+}
 /** Starts a session or opens it again, with its rights. An older Codex skips settings it does not know, and would give it more. */
 const open = async (codex: Codex, method: 'thread/start' | 'thread/resume', params: object, config: Config) => {
   const opened = await codex.call<Opened>(method, params)
@@ -203,11 +208,12 @@ const say = (codex: Codex, thread: string, config: Config, choice: Choice | unde
     ...(choice && { model: choice[0], effort: choice[1] }),
   })
 
-/** Opens it with its own settings. */
+/** Opens it with its own settings. `before` is what it worked with last, empty when Codex does not say. */
 const load = async (codex: Codex, worker: Gpt) => {
   const config = await configFor(codex, worker.cwd)
-  await open(codex, 'thread/resume', { threadId: worker.thread, ...settings(worker, config) }, config)
-  return config
+  const params = { threadId: worker.thread, ...settings(worker, config) }
+  const { model, reasoningEffort } = await open(codex, 'thread/resume', params, config)
+  return { config, before: model && reasoningEffort ? inWords([model, reasoningEffort]) : '' }
 }
 
 /**
@@ -269,18 +275,36 @@ export const tellGpt = async (
       return `${worker.name} is still working and has it now`
     }
     const choice = wanted && (await choiceFor(codex, wanted))
-    await begin(async () => {
-      const config = await load(codex, worker)
-      await say(codex, worker.thread, config, choice, text + whenStopped)
+    const before = await begin(async () => {
+      const loaded = await load(codex, worker)
+      await say(codex, worker.thread, loaded.config, choice, text + whenStopped)
+      return loaded.before
     })
     keepGpt({ ...worker, size: wanted?.size ?? worker.size, isClosed: false })
-    return `${worker.name} goes on`
+    return `${worker.name} goes on${choice ? `\nAstra: ${inWords(choice)}.${before && ` Before: ${before}.`}` : ''}`
   })
+
+/** Which rights the next message in it has. The simple sandbox on Windows has none with a name. */
+const giveRights = async (codex: Codex, { thread, cwd }: Gpt, permissions: string) => {
+  const { windows } = await configFor(codex, cwd)
+  if (canClose(windows)) await codex.call('thread/settings/update', { threadId: thread, permissions })
+}
 
 /** Before a terminal joins it, because that would open it with other settings. */
 export const wakeGpt = async (worker: Gpt) =>
   withCodex(async codex => {
     if (!(await loadedIn(codex)).includes(worker.thread)) await load(codex, worker)
+    else if (worker.isClosed) await giveRights(codex, worker, PROFILE)
+  })
+
+/**
+ * Codex writes down the name of a session's rights, and its other apps refuse to open one with a name they do not know. So a closed
+ * job gets Codex's own rights, the ones any chat of yours starts with. Tower gives it its own again before it does more.
+ */
+const freeGpt = (worker: Gpt) =>
+  withCodex(async codex => {
+    if (!(await loadedIn(codex)).includes(worker.thread)) await load(codex, worker)
+    await giveRights(codex, worker, ':workspace')
   })
 
 export const stopGpt = async (worker: Gpt) => {
@@ -293,5 +317,7 @@ export const stopGpt = async (worker: Gpt) => {
       await codex.call('thread/backgroundTerminals/clean', { threadId: worker.thread })
   })
   keepGpt({ ...worker, isClosed: true })
+  // It is closed either way. Without this only the Chat button opens it.
+  await freeGpt(worker).catch(() => {})
   return `${worker.name} is closed`
 }

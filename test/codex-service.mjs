@@ -62,11 +62,12 @@ export const serve = (address, keyFile, answers, log) => {
         return { thread: { id }, ...rights }
       }
       case 'thread/resume':
-        return rights
+        return { ...rights, model: thread.model, reasoningEffort: thread.effort }
       case 'model/list':
         return { data: MODELS }
       case 'turn/start':
         thread.turns.push({ id: `turn-${thread.turns.length + 1}`, status: 'inProgress', items: [] })
+        Object.assign(thread, { model: params.model ?? thread.model, effort: params.effort ?? thread.effort })
         return {}
       case 'thread/loaded/list':
         return { data: isLoaded ? [...threads.keys()] : [] }

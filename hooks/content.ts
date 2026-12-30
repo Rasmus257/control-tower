@@ -1,6 +1,6 @@
 // What the panel says: one overview in, sections with rows out. No drawing here.
 import { capital, DAY, planWords, PR_WORDS } from '../src/shared'
-import type { Job, Overview, Plan, PrState, Row, Sessions } from '../types'
+import type { Board, Job, Overview, Plan, PrState, Row, Sessions } from '../types'
 import { AMBER, BLUE, calendar, GRAY, ICON, logo, ORANGE, RED, ring, spinner } from './icons'
 
 /** From this many percent on, what is left of a plan turns red. */
@@ -8,7 +8,15 @@ const LOW = 20
 
 /** What the picture of a row stands for. */
 export type Kind =
-  'Needs you' | 'Working' | 'Stopped' | 'Idle' | 'Date' | 'Done' | 'Cancelled' | Capitalize<(typeof PR_WORDS)[PrState]>
+  | 'Needs you'
+  | 'Working'
+  | 'Stopped'
+  | 'Waiting'
+  | 'Idle'
+  | 'Date'
+  | 'Done'
+  | 'Cancelled'
+  | Capitalize<(typeof PR_WORDS)[PrState]>
 export type Item = {
   icon: string
   alt: Kind
@@ -58,6 +66,26 @@ export const plain = (title: string) =>
   capital(
     title.replace(/^(feat|fix|chore|docs|refactor|perf|test|build|ci|style|revert|release)(\([^)]*\))?!?:\s*/i, ''),
   )
+
+type Color = 'warning' | 'success' | 'error' | 'suggestion' | 'inactive'
+/** For where no picture can be drawn: in a terminal, and in VS Code when it is too busy to draw. */
+export const SIGNS: Record<Kind, [sign: string, color: Color]> = {
+  'Needs you': ['!', 'warning'],
+  Working: ['●', 'success'],
+  Stopped: ['○', 'inactive'],
+  Waiting: ['○', 'inactive'],
+  Idle: ['○', 'inactive'],
+  'Tests pass': ['✓', 'success'],
+  'Changes asked for': ['!', 'warning'],
+  'Tests fail': ['✗', 'error'],
+  'Clashes with newer code': ['✗', 'error'],
+  'No tests': ['○', 'inactive'],
+  'Tests running': ['●', 'inactive'],
+  'Not finished': ['○', 'inactive'],
+  Date: ['◇', 'suggestion'],
+  Done: ['✓', 'success'],
+  Cancelled: ['✗', 'inactive'],
+}
 
 export const linkName = (url: string) => {
   const number = url.match(/\/pull\/(\d+)/)?.[1]
@@ -133,6 +161,12 @@ const builderLogo = (builder: string, isRunning: boolean) =>
   logo(aiName(builder) === 'Astra' ? 'OpenAI' : 'Claude', isRunning ? 'runs' : 'stopped')
 
 const isWaiting = (job: Job) => job.waitingFor !== '' || job.state === 'waiting' || job.state === 'blocked'
+/** Its job is done, or it was closed and the board does not know it any more. Then nobody has to answer what it said last. */
+const isOver = (job: Job, { needs, working, done }: Board) =>
+  job.kind === 'worker' &&
+  job.state !== 'working' &&
+  ![...needs, ...working].some(row => row.job === job.name) &&
+  (!job.isOpen || done.some(row => row.job === job.name))
 /** Workers ask through Tower. Only a dialog, or one of your own chats, has to be answered where it is. */
 const waitWords = (job: Job) => {
   if (job.waitingFor === 'permission prompt') return 'Asks for permission in its chat'
@@ -163,7 +197,7 @@ export const briefly = ({ jobs, prs, board }: Overview, plans: readonly Plan[], 
     ...board.needs.map(row => line('Needs you', row)),
     ...board.working.map(row => line('Working', row)),
     ...workers
-      .filter(job => !onBoard.has(job.name) && (job.isOpen || job.state === 'working'))
+      .filter(job => !onBoard.has(job.name) && !isOver(job, board) && (job.isOpen || job.state === 'working'))
       .map(job => [`Not on the board: ${job.project}`, ...about(job)].filter(Boolean).join(' | ')),
     ...jobs
       .filter(job => job.kind === 'chat' && isWaiting(job))
@@ -175,7 +209,7 @@ export const briefly = ({ jobs, prs, board }: Overview, plans: readonly Plan[], 
 /** Everything the panel shows, in order. A job sits in one place only. */
 export const sections = ({ scope, jobs, prs, board }: Overview, now: number, sessions: Sessions = {}): Section[] => {
   const workers = jobs.filter(job => job.kind === 'worker')
-  const waiting = jobs.filter(isWaiting)
+  const waiting = jobs.filter(job => isWaiting(job) && !isOver(job, board))
   const live = workers.filter(job => job.state === 'working' && !job.waitingFor)
   const rows = [...board.working, ...board.needs]
   const onBoard = new Set(rows.map(row => row.job))
@@ -254,6 +288,23 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
       chat: job?.session,
     }
   }
+  /** Nobody works on it now. It waits for something else, like a release or an answer from somebody. */
+  const restItem = (row: Row): Item => {
+    const job = workerOf(row)
+    const pr = prs.find(({ url }) => url === row.link)
+    const facts = [
+      job && `${modelOf(row.builder || job.builder, job)} ${job.state === 'done' ? 'is done' : 'has stopped'}`,
+      pr && PR_WORDS[pr.state],
+    ].filter(Boolean)
+    return {
+      icon: ICON.clock,
+      alt: 'Waiting',
+      title: row.what,
+      ...about(row.project, job, capital(facts.join(' · '))),
+      link: row.link,
+      chat: job?.session,
+    }
+  }
   const looseItem = (job: Job): Item => ({
     icon: builderLogo(job.builder, true),
     alt: 'Working',
@@ -275,12 +326,18 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
     ...waiting.filter(job => !board.needs.some(row => row.job === job.name)).map(waitItem),
     ...board.needs.map(needItem),
   ]
+  const isBusy = (row: Row) => {
+    const job = workerOf(row)
+    return job?.state === 'working' || job?.isFollowed
+  }
+  const rest = board.working.filter(row => !waitingFor(row) && !isBusy(row)).map(restItem)
   const working = [
-    ...board.working.filter(row => !waitingFor(row)).map(workItem),
+    ...board.working.filter(row => !waitingFor(row) && isBusy(row)).map(workItem),
     ...live.filter(job => !onBoard.has(job.name)).map(looseItem),
   ]
   const idle = workers
-    .filter(job => job.isOpen && job.state === 'done' && !job.waitingFor && !onBoard.has(job.name))
+    .filter(job => job.isOpen && !onBoard.has(job.name))
+    .filter(job => isOver(job, board) || (job.state === 'done' && !job.waitingFor))
     .map(idleItem)
   const openPrs = prs
     .filter(pr => !linked.has(pr.url))
@@ -328,6 +385,7 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
       count: live.length > 0 ? `${live.length} live` : '',
       empty: 'Nothing running',
     },
+    { name: 'Waiting', items: rest, max: 3, count: '' },
     { name: 'Idle', items: idle, max: 3, count: '', empty: 'No idle workers' },
     { name: 'Open PRs', items: openPrs, max: 4, count: String(openPrs.length) },
     { name: 'Coming up', items: coming, max: 3, count: '' },

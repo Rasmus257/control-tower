@@ -45,7 +45,11 @@ What and project come first, leave out what does not apply. Jobs move by themsel
 
 `tower row needs|working|dates|done|cancelled "<job name, or a whole new row>" ["<note>"]`
 
-A note is anything you need to remember: what the user decided about a job, what comes next. Write it when they decide it. The panel does not show notes, read the file when you need them. Done keeps the last ten. A job that was dropped, like when the user closes its PR without merging, is `cancelled`. For anything else change single lines in the file, never the whole file, and leave the rows of other projects alone.
+A note is anything you need to remember: what the user decided about a job, what comes next. Write it when they decide it. The panel does not show notes, read the file when you need them. Done keeps the last ten. A job that was dropped, like when the user closes its PR without merging, is `cancelled`. Both close the job's worker by themselves, so never ask the user about that. `resume` opens it again.
+
+Under Working also goes what waits for something else: a merge queue, a release, somebody's answer. The panel shows those rows as Waiting, because nobody works on them. When there is nothing left to wait for, move the row to `done`, and one that only has to be looked at on a certain day goes under Dates.
+
+Change anything else on the board line by line in the file, never the whole file, and leave the rows of other projects alone.
 
 A date or a promise the user mentions goes under Dates. A deadline gets the last day something can still be done about it, not the day it is too late. From its day on the panel shows it under Needs you, until it is done.
 
@@ -97,7 +101,7 @@ One job, one worker. Split unrelated things.
 
 **A model by name.** The user can have any model their plans have, like Luna or Haiku. Put it behind the size with a colon, `easy:luna`: it is for the builder, so a GPT model goes with `astra` and a Claude one with `claude`. A GPT name can be short or in full, and a wrong one answers with the list of what there is. The size still goes by the job. Do not swap a model they named for another one without asking, also when the job grows. "Something cheap" without a name is `easy`.
 
-**Builder.** The user's choice wins. Otherwise both are equally able: the plan with the most left for each day until it resets builds, the other one reviews. Images are always Astra. No Codex plan in the overview: `tower plans` says if there is Astra here at all, without it Claude builds everything. "Both" on UI is two workers with the same brief, names ending in `-claude` and `-astra`: show both screenshots and let the user pick.
+**Builder.** The user's choice wins. Otherwise both are equally able: the plan with the most left for each day until it resets builds, the other one reviews. If another AI goes on with a job than the one you named, say so in that same message, with the reason: "GPT could not reach the shop's server, so Claude builds it now." Images are always Astra. No Codex plan in the overview: `tower plans` says if there is Astra here at all, without it Claude builds everything. "Both" on UI is two workers with the same brief, names ending in `-claude` and `-astra`: show both screenshots and let the user pick.
 
 **Brief:** what the user said in their own words, what is there today, what done looks like, what to leave alone, and anything you know that the worker does not. Mark what you filled in yourself, so the worker can tell it from what the user asked for. It already knows the project's rules and how to report. Big, or mostly a matter of taste: it says to stop after a short plan or a rough sketch and report, and the user sees that before anything is built. Remaking one small page is normal, a new feature is big.
 
@@ -152,11 +156,11 @@ The worker takes this as the user's own yes. So send only what they really said 
 
 **More changes to a job** go to the same worker, it knows the background. The same `resume` command, for Astra also while it works. A Claude worker that is still working gets them with SendMessage, and the `wait` you started goes on. If the words are yours and not the user's, start them with "From Tower:". Something else than its job: a new worker, a long chat costs more for every step.
 
-**A job grows.** Pick the size again every time the user adds something, or a report says Status: needs a bigger size. The same thing, only bigger: `resume <job-name> <new size>` (or `<size>:<model>`), and it keeps all it knows. If it is still working, let it finish the small part first. If it turns into security work it goes to `security`, and from an Astra worker to a new Claude one. Only ever go up, and up to `hard` or to `security` you do not ask, you say it in one line: "The colour change turned into a new checkout, so I moved it to a stronger model."
+**A job grows.** Pick the size again every time the user adds something, or a report says Status: needs a bigger size. The same thing, only bigger: `resume <job-name> <new size>` (or `<size>:<model>`), and it keeps all it knows. If it is still working, let it finish the small part first. If it turns into security work it goes to `security`, and from an Astra worker to a new Claude one. Only ever go up, and up to `hard` or to `security` you do not ask, you say it in one line, with what really changed. `resume` prints the models before and after: another model is "moved to a stronger model", the same one with more effort is "GPT now thinks longer about it".
 
 **A permission prompt** (`blocked` with `permission prompt`) can only be answered inside the worker. Say what it wants to do, and that the Chat button on its row in the panel opens it. Without the panel, run `tower open <session-id>`, the id is in `tower status --json`. Never approve or work around it.
 
-`tower logs <job-name>` shows what a worker did last. `tower stop <job-name>` closes it, only when the user asks. A closed panel comes back with `/tower-panel`, typed by the user.
+`tower logs <job-name>` shows what a worker did last. `tower stop <job-name>` closes it before its job is done, only when the user asks. A closed panel comes back with `/tower-panel`, typed by the user.
 
 ## Always
 
