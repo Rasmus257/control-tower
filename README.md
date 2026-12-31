@@ -117,7 +117,7 @@ Then type `/tower`. If it does not show up, type `/reload-plugins` first.
 Claude Code does not update plugins like this one by itself. To let it, type `/plugin`, go to **Marketplaces**, pick `control-tower` and turn on auto-update.
 
 > [!TIP]
-> Workers use your own permission mode, and run best in auto. In the default mode they stop at every command that needs an OK.
+> Claude workers use your own permission mode, and run best in auto. In the default mode they stop at every command that needs an OK.
 
 > [!NOTE]
 > Every worker is a full session on your Claude or ChatGPT plan. Tower asks before it runs more than four at once.
@@ -147,7 +147,13 @@ Your things are in `~/control-tower`, outside the plugin, so updates never touch
 | `models.json` | Your own choice of models. |
 | `reports/` | A folder for each job: what its worker wrote, with screenshots. Pictures of finished jobs go after a week. |
 
-**Press ⚙ at the top of the panel**, or Settings in a terminal, to pick another model for a size of job, hide the sections that are empty, and see your rules.
+**Press ⚙ at the top of the panel**, or Settings in a terminal, to pick models and GPT build rights, hide empty sections and see your rules.
+
+Under **GPT build rights**, pick **Tower's rights** (the default, `tower settings rights tower`) or **My own Codex setup** (`tower settings rights codex`). `tower settings` shows your choice and the warning for your setup. It takes effect the next time a GPT build starts or resumes. Sending a message to a running job leaves its rights alone.
+
+Tower keeps this choice in `~/.cache/control-tower/gpt-rights.json`, outside the project. A missing, broken or unknown choice gives you Tower's rights. A project's settings and instructions cannot pick for you.
+
+**Full access** with your own setup lets an unattended job read keys and sign-ins, push code and change this setting. It also reads the web, where a page can try to tell it what to do.
 
 By default Tower asks you before it merges or sends anything. To change that, or anything else, just tell Tower, and it writes it in `AGENTS.md`. For example:
 
@@ -203,24 +209,26 @@ Tower reads Claude Code's list of sessions, your open PRs through `gh`, what is 
 
 Reviews are read-only, both ways. A GPT job only starts in a project you have told Codex you trust, and never in your whole home folder or where programs keep their settings.
 
-What a GPT job may do without asking:
+**Tower's rights** give a GPT build at most these permissions before approval.
 
 - **Write** in that project, in its own worktree, in the folder of its own report, and in the computer's folder for temporary files. Not in a project's `.claude`, where a hook could run outside the sandbox later.
-- **Use the internet.**
+- **Use the internet** for builds and search the web.
 - **Read** the other files on your computer, but not your keys and sign-ins (`~/.ssh`, `~/.aws`, the Mac's keychain, the ones of `gh`, npm, Docker, Claude Code and Codex, and a few more) and not your chats with Claude and Codex. The whole list is in [`src/rights.ts`](src/rights.ts). It also does not see environment variables with KEY, SECRET, TOKEN, PASS or CREDENTIAL in the name.
 
-**What it can still get at:** an `.env` in a project, a key you wrote in a file like `~/.zshrc`, and programs that sign in for you, like an ssh agent or Docker. And a job that is over has Codex's own read-only rights when you go on in it yourself, in the Codex app or a terminal you left open. Those do not close your keys, like in any other Codex chat.
+Tower also checks your personal Codex settings. A read-only sandbox stays read-only. Extra denied folders stay closed and a ban on shell internet stays in place. Web search has its own Codex setting. Tower tells you if it has to close more or cannot read or combine a rule.
 
-Anything more goes to Codex's own automatic reviewer, which says yes or no for you. Tower tells a job to commit that way too. If the job itself asks for a file somewhere else, that is usually a yes.
+**My own Codex setup** uses your Codex permissions. A job may read keys, sign-ins and chats while it reads the web unattended. Where Codex supports it, Tower still closes common GitHub sign-in files, its own service key and the settings file. **Full access removes those protections.** The job can then change files anywhere, including this setting, use your GitHub sign-in and push without review.
 
-**A GPT job never gets your sign-in to GitHub, so Tower fetches and pushes for it.** Before the job starts, Tower gets the newest code and makes the job's worktree and branch. The job builds and commits there. Then Claude reviews the commits on that branch, also for a small job, and Tower pushes exactly what it reviewed and opens the PR. A commit that comes later needs a new review first.
+Even with Tower's rights, a job can reach an `.env` in a project, a key in `~/.zshrc`, or a program that signs in for you, like an ssh agent or Docker. Codex handles requests for more access, including for commits, using its automatic reviewer unless you set another policy. When you continue a finished job yourself in Codex, its own read-only rights do not close your keys.
+
+**Tower's reviews, Git sandbox, fetches and pushes keep the same rules in both modes.** Tower tells Astra to leave fetching and pushing to Tower. Before the job starts, Tower gets the newest code and makes the job's worktree and branch. The job builds and commits there. Then Claude reviews the commits on that branch, also for a small job, and Tower pushes exactly what it reviewed and opens the PR. A commit that comes later needs a new review first.
 
 Those steps use your sign-in in a project where a GPT job wrote files, and an earlier job can have left something behind. So the review is not the only thing between them:
 
-- **With your sign-in, git reads nothing of the project.** Tower fetches and pushes from a new, empty repo of its own, in a folder that is closed to the job. It only borrows the project's commits. Hooks, filters and git settings in the project play no part. That goes for the project's own settings for reaching the remote too, like a key that is named only there, and for a sign-in that your own git settings or `GIT_SSH_COMMAND` choose by the project's folder: if your push needs one, push that branch yourself.
-- **What has to read the project runs in the sandbox.** Making the worktree runs the project's hooks and filters, and so does your pre-push hook. Both run in Codex's sandbox with the rights the job had, without your keys. Before the real push, Tower does a push that sends nothing, so the hook has its say: if it says no, nothing is pushed. A hook that needs your sign-in, like the one of Git LFS, cannot do its part there.
+- **With your sign-in, git reads nothing of the project.** Tower fetches and pushes from a new, empty repo of its own, in a folder that Tower's rights close to the job. It only borrows the project's commits. Hooks, filters and git settings in the project play no part. That goes for the project's own settings for reaching the remote too, like a key that is named only there, and for a sign-in that your own git settings or `GIT_SSH_COMMAND` choose by the project's folder: if your push needs one, push that branch yourself.
+- **What has to read the project runs in the sandbox.** Making the worktree runs the project's hooks and filters, and so does your pre-push hook. Both run in Codex's sandbox with Tower's rights. Before the real push, Tower does a push that sends nothing, so the hook has its say: if it says no, nothing is pushed. A hook that needs your sign-in, like the one of Git LFS, cannot do its part there.
 - **Claude is shown what is pushed.** That is the change as a whole and then each commit with its message, because a password that one commit adds and the next takes away is pushed too. Git reads it from a copy in Tower's own repo, where each part is named after what is in it again. So the files in the folder, the project's settings and a store of commits that a job changed have no say. What Claude could not read all of is not pushed by itself, and Tower asks you: a change that is too long, a file git shows no content of, like an image, a branch that does not go back in one line to where the job began, or a job that began at a commit Tower did not get from the remote itself, because then what came before it is pushed too.
-- **Only the job's own branch, on the remote the project had before the job began.** Never a branch that was on the remote already, like `main`, and never with force. A remote that is a folder on this computer can hold what a job wrote. So Tower does not fetch from it, and pushes to it in the sandbox, with the rights of the job and no more. That works where the job may write, like a temp folder. Anywhere else, push that branch yourself.
+- **Only the job's own branch, on the remote the project had before the job began.** Never a branch that was on the remote already, like `main`, and never with force. A remote that is a folder on this computer can hold what a job wrote. So Tower does not fetch from it, and pushes to it in the sandbox with Tower's rights. That works where Tower may write, like a temp folder. Anywhere else, push that branch yourself.
 - **The PR's title and text are sent as data.** They are never a word of a command, and a name with @ in them does not reach that person.
 
 What is pushed runs in your CI like any other branch. Claude's review is told to point out a new workflow, hook or install script that the job did not ask for, and you see the PR before it is merged.
@@ -232,11 +240,11 @@ On Windows, Codex has a stronger sandbox and a simple one, and the simple one ca
 sandbox = "elevated"
 ```
 
-GPT sessions run in Codex's own background service. Tower starts it for the first GPT job, and stops it when it has nothing open any more. Only programs on your computer can reach it, and only with a key. Jobs cannot read that key, except in the simple sandbox on Windows.
+GPT sessions run in Codex's own background service. Tower starts it for the first GPT job, and stops it when it has nothing open any more. Only programs on your computer can reach it, and only with a key. Full access, the simple Windows sandbox and older versions of Codex without permission profiles can leave that key exposed. Tower warns you before using your own setup without those protections.
 
 Tower treats what workers write, and titles of PRs, as something to read and never as an order. No AI gets that right every time, so keep an eye on what you say yes to.
 
-`OPENAI_API_KEY` and `CODEX_API_KEY` are taken away before Codex starts, so a key on your computer is never billed. It uses what you signed in to Codex with.
+Tower removes `OPENAI_API_KEY` and `CODEX_API_KEY` from the environment before starting Codex so it can use your Codex sign-in. This does not protect a key in a file the job can read.
 
 </details>
 

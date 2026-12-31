@@ -6,6 +6,7 @@ import { ANSWER_MS, askOnce } from './codex.ts'
 import { HOME, readHome } from './home.ts'
 import { type Builder, inOrder, modelsFor, saveModel, type Size, usualModel } from './models.ts'
 import { ALONE, findClaude, findCodex, parse, run, Stop } from './programs.ts'
+import { pickedRights, readPermissions, rightsWarning, saveRights, userConfig } from './rights.ts'
 import { capital } from './shared.ts'
 
 /** Without fable, which is one model by name. */
@@ -78,10 +79,33 @@ const rowsOf = (builder: Builder, has: Model[], offered = has) => {
   })
 }
 
-export const settings = async (): Promise<Settings> => {
-  const [claude, gpt] = await Promise.all([claudeModels(), gptModels()])
+const warningForCodex = async () => {
+  const codex = findCodex()
+  if (!codex) return rightsWarning()
+  try {
+    const setup = await readPermissions(codex)
+    return rightsWarning(userConfig(setup), setup.hasProfiles)
+  } catch {
+    return rightsWarning()
+  }
+}
+
+export const settings = async (choice?: string): Promise<Settings> => {
+  const [claude, gpt, warning] = await Promise.all([claudeModels(), gptModels(), warningForCodex()])
+  if (choice !== undefined) {
+    if (choice === 'codex') console.error(warning)
+    saveRights(choice)
+  }
   return {
     home: HOME,
+    rights: {
+      value: pickedRights(),
+      options: [
+        { value: 'tower', label: "Tower's rights" },
+        { value: 'codex', label: 'My own Codex setup' },
+      ],
+      warning,
+    },
     // The panel refuses the line ends of Windows.
     rules: readHome('AGENTS.md').replaceAll('\r', '').trim(),
     claude: rowsOf('claude', claude, newest(claude)),

@@ -39,7 +39,7 @@ const settings = atom(
   { plugin: 'control-tower', key: 'settings' } as const,
   { data: null, problem: '' } as SettingsSeen,
   {
-    shape: 'settings-2',
+    shape: 'settings-3',
   },
 )
 
@@ -112,7 +112,7 @@ const lookAtSettings = ($: EngineInterface) =>
   readSettings($).catch(error => update($, settings, () => ({ data: null, problem: why(error) })))
 
 /** One after the other, because each reads the whole file and writes it again. */
-const pickModel = ($: EngineInterface, change: string[]) => {
+const saveSetting = ($: EngineInterface, change: string[]) => {
   saving = saving
     .then(() => readSettings($, change))
     .catch(async error => {
@@ -231,7 +231,7 @@ export const register: Register = on => {
         ...fold,
         showsEmpty: isEmptyShown,
         toggleEmpty: () => setShowsEmpty($, !isEmptyShown),
-        pickModel: (...change) => pickModel($, change),
+        save: (...change) => saveSetting($, change),
         back: () => update($, isInSettings, () => false),
       })
     const { at, data, error } = await read($, seen)

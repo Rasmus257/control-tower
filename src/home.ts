@@ -102,14 +102,18 @@ export const readCache = <T>(name: string): T | null => {
   }
 }
 
-/** Swapped in whole, so another panel never reads half of it. When that fails, the next look just takes longer. */
-export const saveCache = (name: string, data: unknown) => {
+/** Swapped in whole, so another panel never reads half of it. */
+export const writeCache = (name: string, data: unknown) => {
   const file = join(CACHE, name)
   const next = `${file}.${process.pid}`
+  mkdirSync(CACHE, { recursive: true, mode: 0o700 })
+  writeFileSync(next, JSON.stringify(data), { mode: 0o600, flag: 'wx' })
+  renameSync(next, file)
+}
+
+export const saveCache = (name: string, data: unknown) => {
   try {
-    mkdirSync(CACHE, { recursive: true, mode: 0o700 })
-    writeFileSync(next, JSON.stringify(data))
-    renameSync(next, file)
+    writeCache(name, data)
   } catch {
     // Another panel has it open.
   }

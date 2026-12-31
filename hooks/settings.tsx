@@ -13,7 +13,7 @@ export type SettingsShown = SettingsSeen & {
   toggle: (part: string) => void
   showsEmpty: boolean
   toggleEmpty: () => void
-  pickModel: (size: string, builder: string, model: string) => void
+  save: (...change: string[]) => void
   back: () => void
 }
 
@@ -27,6 +27,7 @@ const ABOUT = {
     'Hard: a mistake would be expensive.',
   ],
   'Astra models': ['Builds when a job goes to GPT, and reviews what Claude builds.'],
+  'GPT build rights': ["Reviews and Git keep Tower's rights."],
   Security: [
     'Looks for holes: finds them and fixes none. Mythos is the best at this, and costs twice as much as Opus.',
     "Builds: fixes a hole that is known, or changes logins, permissions, secrets or access to people's data.",
@@ -38,7 +39,7 @@ const ABOUT = {
 
 export const settingsPane = (
   { Box, Text, Button, Select, Markdown, Svg }: Elements['vscode'],
-  { isTerminal, expanded, toggle, data, problem, showsEmpty, toggleEmpty, pickModel, back }: SettingsShown,
+  { isTerminal, expanded, toggle, data, problem, showsEmpty, toggleEmpty, save, back }: SettingsShown,
 ) => {
   const card = cardIn(Box)
   const part = (name: keyof typeof ABOUT, rows: RenderChildren, icon = '') =>
@@ -82,7 +83,7 @@ export const settingsPane = (
         key={`${builder} ${size}`}
         options={options}
         value={model}
-        onSelect={picked => pickModel(size, builder, picked)}
+        onSelect={picked => save(size, builder, picked)}
       />,
     )
   const isSecurity = ({ size }: ModelRow) => size === 'audit' || size === 'security'
@@ -101,6 +102,24 @@ export const settingsPane = (
       )}
       {data && part('Claude models', models('claude', data.claude), logo('Claude', 'still'))}
       {data && data.astra.length > 0 && part('Astra models', models('astra', data.astra), logo('OpenAI', 'still'))}
+      {data &&
+        data.astra.length > 0 &&
+        part(
+          'GPT build rights',
+          <Box flexDirection="column" rowGap={0.5}>
+            {row(
+              'On start or resume',
+              '',
+              <Select
+                key="rights"
+                options={data.rights.options}
+                value={data.rights.value}
+                onSelect={picked => save('rights', picked)}
+              />,
+            )}
+            <Text>{data.rights.warning}</Text>
+          </Box>,
+        )}
       {data &&
         part('Security', [
           ...data.claude

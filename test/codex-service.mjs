@@ -37,9 +37,10 @@ export const MODELS = [
 ]
 
 /** What Codex says its settings are. On Windows it has more than one sandbox. */
-export const configOf = ({ trusted = [], sandbox = 'elevated' } = {}) => ({
+export const configOf = ({ trusted = [], sandbox = 'elevated', config } = {}) => ({
   projects: Object.fromEntries(trusted.map(path => [path, { trust_level: 'trusted' }])),
   windows: { sandbox },
+  ...config,
 })
 
 /** `answers()` is what the test wants right now: { slowToStart: ms, trusted: [folders], sandbox, isOld, isLoaded, flags, turn: { status, error, items }, fails: { method: message } } */
@@ -51,18 +52,28 @@ export const serve = (address, keyFile, answers, log) => {
     if (fails[method]) throw Error(fails[method])
     const thread = threads.get(params.threadId) ?? { turns: [] }
     const last = thread.turns.at(-1) && { ...thread.turns.at(-1), ...turn }
-    const profile = params.config?.default_permissions
-    const rights = { activePermissionProfile: profile && !isOld ? { id: profile } : null }
+    const profile = (isLoaded && thread.profile) || params.config?.default_permissions
+    const rights = {
+      activePermissionProfile: profile && !isOld ? { id: profile } : null,
+      sandbox: { type: profile === ':danger-full-access' ? 'dangerFullAccess' : 'workspaceWrite' },
+    }
     switch (method) {
       case 'config/read':
         return { config: configOf(answers()) }
+      case 'permissionProfile/list':
+        if (isOld) throw Object.assign(new Error('unknown method'), { code: -32601 })
+        return { data: [] }
       case 'thread/start': {
         const id = `01a2c200-0000-7000-8000-${String(threads.size + 1).padStart(12, '0')}`
-        threads.set(id, { turns: [] })
+        threads.set(id, { turns: [], profile })
         return { thread: { id }, ...rights }
       }
       case 'thread/resume':
+        thread.profile = profile
         return { ...rights, model: thread.model, reasoningEffort: thread.effort }
+      case 'thread/settings/update':
+        thread.profile = params.sandboxPolicy?.type === 'dangerFullAccess' ? ':danger-full-access' : params.permissions
+        return {}
       case 'model/list':
         return { data: MODELS }
       case 'turn/start':
@@ -108,7 +119,7 @@ export const serve = (address, keyFile, answers, log) => {
             try {
               socket.write(frame(JSON.stringify({ id, result: reply(method, params) })))
             } catch (error) {
-              socket.write(frame(JSON.stringify({ id, error: { message: error.message } })))
+              socket.write(frame(JSON.stringify({ id, error: { code: error.code, message: error.message } })))
             }
           },
           () => socket.end(Buffer.from([0x88, 0])),

@@ -12,7 +12,7 @@ import { findCodex, isAlive, parse, Stop, type Program } from './programs.ts'
 
 export type Codex = { call: <T>(method: string, params?: object) => Promise<T> }
 type Service = { port: number; pid: number; since: number }
-type Message = { id?: number; method?: string; result?: unknown; error?: { message: string } }
+type Message = { id?: number; method?: string; result?: unknown; error?: { code?: number; message: string } }
 
 const SERVICE = 'codex.json'
 const LOG = `${CACHE}/codex.log`
@@ -34,7 +34,10 @@ const addressOf = (port?: number) => `ws://127.0.0.1:${port}`
 export const codexEnv = () =>
   Object.fromEntries(
     Object.entries(process.env).filter(
-      ([name]) => !/^(OPENAI_API_KEY$|CODEX_API_KEY$|CLAUDE)|PASS|CREDENTIAL|_PAT$/i.test(name),
+      ([name]) =>
+        !/^(OPENAI_API_KEY$|CODEX_API_KEY$|(?:GH|GITHUB)_(?:ENTERPRISE_)?TOKEN$|CLAUDE)|PASS|CREDENTIAL|_PAT$/i.test(
+          name,
+        ),
     ),
   )
 
@@ -74,7 +77,7 @@ const connect = (port: number) =>
     socket.onmessage = ({ data }) => {
       const { id, method, result, error } = parse<Message>(String(data)) ?? {}
       const one = method ? undefined : waiting.get(id ?? 0)
-      if (error) one?.fail(new Stop(`Codex: ${error.message}`))
+      if (error) one?.fail(new Stop(`Codex: ${error.message}`, { cause: error }))
       else one?.done(result as never)
     }
     socket.onopen = async () => {
@@ -174,7 +177,7 @@ export const needCodex = () => {
 }
 
 /** One question to a Codex of its own, for what needs no session. Nothing comes back when it cannot answer. */
-export const askOnce = <T>([file, ...before]: Program, method: string, params?: object) =>
+export const askOnce = <T>([file, ...before]: Program, method: string, params?: object, ifUnsupported?: T) =>
   new Promise<T | undefined>(done => {
     const child = spawn(file, [...before, 'app-server'], {
       cwd: tmpdir(),
@@ -192,12 +195,12 @@ export const askOnce = <T>([file, ...before]: Program, method: string, params?: 
     child.on('error', () => end()).on('exit', () => end())
     child.stdin.on('error', () => end())
     createInterface({ input: child.stdout }).on('line', line => {
-      const got = parse<{ id?: number; result?: T }>(line)
+      const got = parse<{ id?: number; result?: T; error?: { code: number } }>(line)
       if (got?.id === 1) {
         say({ method: 'initialized' })
         say({ id: 2, method, params })
       }
-      if (got?.id === 2) end(got.result)
+      if (got?.id === 2) end(got.error?.code === -32601 ? ifUnsupported : got.result)
     })
     say({ id: 1, method: 'initialize', params: CLIENT })
   })

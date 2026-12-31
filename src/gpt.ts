@@ -8,10 +8,19 @@ import { CACHE, folderOf, slash } from './home.ts'
 import { type Choice, inWords, modelsFor, type Size, type Wanted } from './models.ts'
 import { firstLine, parse, Stop } from './programs.ts'
 import { isSame, originalOf, topOf, treePlace } from './project.ts'
-import { CANNOT_CLOSE, canClose, PROFILE, rights, TOO_OLD, type Windows, withoutProject } from './rights.ts'
+import {
+  buildRights,
+  canClose,
+  type Config,
+  type ConfigRead,
+  FULL,
+  TOO_OLD,
+  userConfig,
+  withoutProject,
+} from './rights.ts'
 import { WEEK } from './shared.ts'
 
-/** The branch Tower made for a job. Astra cannot read or change what stands here. */
+/** The branch Tower made for a job. Tower keeps this record outside the project. */
 export type Branch = {
   name: string
   /** Where Tower pushes it: the project's remote as it was before the job began. Empty when it had none. */
@@ -112,7 +121,7 @@ const stateIn = async (codex: Codex, worker: Gpt, loaded: string[]): Promise<Gpt
     steps: (turn?.items ?? [])
       .filter(item => item.type === 'agentMessage' && item.text?.trim())
       .map(item => ({ at: item.startedAtMs ?? 0, text: firstLine(item.text!).slice(0, 200) })),
-    // Codex puts an idle one away after some minutes. That costs nothing and it comes back by itself, so it still counts as open.
+    // Codex can put an idle one away. It comes back by itself, so it still counts as open.
     isOpen: !worker.isClosed && (loaded.includes(worker.thread) || Date.now() - changed(worker) < HOUR),
   }
 }
@@ -141,12 +150,19 @@ export const recentGpt = async (): Promise<(Gpt & GptState)[]> => {
   return workers.map((worker, index) => ({ ...worker, ...(states?.[index] ?? AWAY) }))
 }
 
-type Config = {
-  projects?: Record<string, { trust_level?: string }>
-  project_doc_fallback_filenames?: string[] | null
-  windows?: Windows
+const configFor = async (codex: Codex) => {
+  const answer = await codex.call<ConfigRead>('config/read', { includeLayers: true }).catch(() => null)
+  if (!answer?.config)
+    throw new Stop('Tower could not read your Codex permissions. Check your Codex settings and try again')
+  const hasProfiles = await codex.call('permissionProfile/list', {}).then(
+    () => true,
+    error => {
+      if (error.cause?.code === -32601) return false
+      throw new Stop('Tower could not check which permissions your Codex supports. Try again')
+    },
+  )
+  return { ...userConfig(answer), hasProfiles }
 }
-const configFor = async (codex: Codex) => (await codex.call<{ config: Config }>('config/read', {})).config
 
 /**
  * Codex runs what a project's own settings say, so it asks you once if you trust the project. Starting a session through the service
@@ -164,28 +180,55 @@ const checkTrust = ({ projects = {} }: Config, dir: string, top: string, origina
 }
 
 /** The same every time: Codex forgets these when it puts a session away. */
-const settings = ({ name, tree, cwd }: Pick<Gpt, 'name' | 'tree' | 'cwd'>, config: Config) => ({
-  // Inside its folders it works freely. A step outside them, which a commit is too, goes to Codex's own reviewer and not to you.
-  approvalPolicy: 'on-request',
-  approvalsReviewer: 'auto_review',
-  config: {
-    ...withoutProject(cwd),
-    ...rights('build', canClose(config.windows), [folderOf(name), tree].filter(Boolean)),
-    web_search: 'live',
-    project_doc_fallback_filenames: [...new Set([...(config.project_doc_fallback_filenames ?? []), 'CLAUDE.md'])],
-  },
-})
+const settings = (
+  { name, tree, cwd }: Pick<Gpt, 'name' | 'tree' | 'cwd'>,
+  config: Awaited<ReturnType<typeof configFor>>,
+  forChat = false,
+) => {
+  const build = buildRights(config, [folderOf(name), tree].filter(Boolean), config.hasProfiles)
+  const approvals = {
+    approvalPolicy: config.approval_policy ?? 'on-request',
+    approvalsReviewer: config.approvals_reviewer ?? 'auto_review',
+  }
+  return {
+    warning: build.warning,
+    turn: { ...approvals, ...build.turn },
+    params: {
+      cwd,
+      ...approvals,
+      config: {
+        ...withoutProject(cwd),
+        ...build.settings,
+        // Reload idle jobs with fresh definitions. A terminal needs time to join the session Tower just opened.
+        ...(!forChat && { thread_unload_delay_secs: 0 }),
+        project_doc_fallback_filenames: [...new Set([...(config.project_doc_fallback_filenames ?? []), 'CLAUDE.md'])],
+      },
+    },
+  }
+}
 
 type Opened = {
   thread: { id: string }
   activePermissionProfile?: { id: string } | null
+  sandbox?: { type: string }
   model?: string
   reasoningEffort?: string | null
 }
 /** Starts a session or opens it again, with its rights. An older Codex skips settings it does not know, and would give it more. */
-const open = async (codex: Codex, method: 'thread/start' | 'thread/resume', params: object, config: Config) => {
-  const opened = await codex.call<Opened>(method, params)
-  if (canClose(config.windows) && opened.activePermissionProfile?.id !== PROFILE) throw new Stop(TOO_OLD)
+const open = async (codex: Codex, build: ReturnType<typeof settings>, id: { threadId: string } | { model: string }) => {
+  const method = 'threadId' in id ? 'thread/resume' : 'thread/start'
+  const params = { ...id, ...build.params }
+  let opened = await codex.call<Opened>(method, params)
+  const expected = build.turn.permissions
+  const matches = () =>
+    expected === FULL ? opened.sandbox?.type === 'dangerFullAccess' : opened.activePermissionProfile?.id === expected
+  if ('threadId' in id && expected && !matches()) {
+    // A terminal can keep it loaded. Selecting full access by name can leave its old file restrictions in place.
+    const change = expected === FULL ? { sandboxPolicy: { type: 'dangerFullAccess' } } : { permissions: expected }
+    await codex.call('thread/settings/update', { ...id, ...change })
+    opened = await codex.call<Opened>(method, params)
+  }
+  if (expected && !matches()) throw new Stop(TOO_OLD)
   return opened
 }
 
@@ -199,21 +242,27 @@ const choiceFor = async (codex: Codex, { size, model }: Wanted): Promise<Choice>
   return [found, effort]
 }
 
-const say = (codex: Codex, thread: string, config: Config, choice: Choice | undefined, text: string) =>
+const say = (
+  codex: Codex,
+  thread: string,
+  build: ReturnType<typeof settings>,
+  choice: Choice | undefined,
+  text: string,
+) =>
   codex.call('turn/start', {
     threadId: thread,
     input: [{ type: 'text', text }],
     // Said again, because in a terminal that joined it other rights can have been picked.
-    ...(canClose(config.windows) && { permissions: PROFILE }),
+    ...build.turn,
     ...(choice && { model: choice[0], effort: choice[1] }),
   })
 
 /** Opens it with its own settings. `before` is what it worked with last, empty when Codex does not say. */
-const load = async (codex: Codex, worker: Gpt) => {
+const load = async (codex: Codex, worker: Gpt, forChat = false) => {
   const config = await configFor(codex)
-  const params = { threadId: worker.thread, cwd: worker.cwd, ...settings(worker, config) }
-  const { model, reasoningEffort } = await open(codex, 'thread/resume', params, config)
-  return { config, before: model && reasoningEffort ? inWords([model, reasoningEffort]) : '' }
+  const build = settings(worker, config, forChat)
+  const { model, reasoningEffort } = await open(codex, build, { threadId: worker.thread })
+  return { build, before: model && reasoningEffort ? inWords([model, reasoningEffort]) : '' }
 }
 
 /**
@@ -241,17 +290,20 @@ export const startGpt = async (
       const branch = made?.branch
         ? { name: made.branch, remote: made.remote, base: made.base, from: made.from, isFromRemote: made.isFromRemote }
         : undefined
-      const params = { cwd: dir, model: choice[0], ...settings({ name, tree, cwd: dir }, config) }
-      const started = await open(codex, 'thread/start', params, config).catch(async error => {
+      let build, started
+      try {
+        build = settings({ name, tree, cwd: dir }, config)
+        started = await open(codex, build, { model: choice[0] })
+      } catch (error) {
         if (branch) await dropTree(top, place, branch.name)
         throw error
-      })
+      }
       const thread = started.thread.id
       const project = original || top
       keepGpt({ name, thread, cwd: slash(dir), project, tree, branch, size: wanted.size, brief, started: Date.now() })
       await codex.call('thread/name/set', { threadId: thread, name })
-      await say(codex, thread, config, choice, prompt(tree, branch))
-      const warnings = [made?.warning, canClose(config.windows) ? '' : CANNOT_CLOSE]
+      await say(codex, thread, build, choice, prompt(tree, branch))
+      const warnings = [made?.warning, build.warning]
       return { id: thread, choice, warning: warnings.filter(Boolean).join('\n'), hasRemote: !!branch?.remote }
     })
   })
@@ -275,13 +327,14 @@ export const tellGpt = async (
       return `${worker.name} is still working and has it now`
     }
     const choice = wanted && (await choiceFor(codex, wanted))
-    const before = await begin(async () => {
+    const { before, build } = await begin(async () => {
       const loaded = await load(codex, worker)
-      await say(codex, worker.thread, loaded.config, choice, text + whenStopped)
-      return loaded.before
+      await say(codex, worker.thread, loaded.build, choice, text + whenStopped)
+      return loaded
     })
     keepGpt({ ...worker, size: wanted?.size ?? worker.size, isClosed: false })
-    return `${worker.name} goes on${choice ? `\nAstra: ${inWords(choice)}.${before && ` Before: ${before}.`}` : ''}`
+    const result = `${worker.name} goes on${choice ? `\nAstra: ${inWords(choice)}.${before && ` Before: ${before}.`}` : ''}`
+    return [result, build.warning].filter(Boolean).join('\n')
   })
 
 /** Which rights the next message in it has. The simple sandbox on Windows has none with a name. */
@@ -293,8 +346,7 @@ const giveRights = async (codex: Codex, { thread }: Gpt, permissions: string) =>
 /** Before a terminal joins it, because that would open it with other settings. */
 export const wakeGpt = async (worker: Gpt) =>
   withCodex(async codex => {
-    if (!(await loadedIn(codex)).includes(worker.thread)) await load(codex, worker)
-    else if (worker.isClosed) await giveRights(codex, worker, PROFILE)
+    if (worker.isClosed || !(await loadedIn(codex)).includes(worker.thread)) await load(codex, worker, true)
   })
 
 /**

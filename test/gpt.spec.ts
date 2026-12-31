@@ -50,6 +50,180 @@ test("Astra's job is a session of its own in Codex, and no Claude is started for
   assert.match(asked(pc, 'turn/start')[1]!.input[0].text, /do not ask for a review/)
 })
 
+test('full access needs a personal choice and changes only at the next idle resume', async () => {
+  const { pc, service } = withCodex()
+  const config = { default_permissions: ':danger-full-access' }
+  service({ config })
+  const pick = (choice: string) => pc.tower(['settings', 'rights', choice])
+  const resume = () => pc.tower(['resume', 'my-job'], 'x')
+  const turns = () => asked(pc, 'turn/start').map(turn => turn.permissions)
+  const warning = /your own Codex setup.*full access/i
+  assert.doesNotMatch((await start(pc)).out, warning)
+  assert.equal(asked(pc, 'thread/start')[0]!.config.thread_unload_delay_secs, 0)
+  assert.equal((await pick('codex')).code, 0)
+  assert.match((await resume()).out, /still working/)
+  assert.deepEqual(asked(pc, 'thread/settings/update'), [])
+  service({ config, turn: { status: 'completed' } })
+  assert.match((await resume()).out, warning)
+  assert.match((await start(pc, 'other')).out, warning)
+  await pick('tower')
+  assert.doesNotMatch((await resume()).out, warning)
+  assert.deepEqual(turns(), ['tower', ':danger-full-access', ':danger-full-access', 'tower'])
+  assert.deepEqual(
+    asked(pc, 'thread/settings/update').map(p => p.permissions ?? p.sandboxPolicy.type),
+    ['dangerFullAccess', 'tower'],
+  )
+})
+
+test('a personal legacy sandbox still works with a warning when Codex has no profiles', async () => {
+  const { pc, service } = withCodex()
+  service({ isOld: true, config: { sandbox_mode: 'read-only' } }, { codex: { out: 'ok' } })
+  const warning = /cannot protect your GitHub sign-in/
+  assert.match((await pc.tower(['settings', 'rights', 'codex'])).err, warning)
+  const job = await start(pc)
+  assert.equal(job.code, 0)
+  assert.match(job.out, warning)
+  assert.equal(asked(pc, 'turn/start')[0]!.sandboxPolicy.type, 'readOnly')
+  assert.match((await pc.tower(['astra', pc.project, 'build'], 'x')).err, warning)
+  assert.match((await pc.tower(['astra', pc.project, 'review'], 'x')).err, /too old/)
+})
+
+test('a one-off build follows the choice but a review keeps its read-only profile', async () => {
+  const { pc, service } = withCodex()
+  service({ config: { sandbox_mode: 'danger-full-access' } }, { codex: { out: 'ok' } })
+  await pc.tower(['settings', 'rights', 'codex'])
+  const run = (mode: string) => pc.tower(['astra', pc.project, mode], 'x')
+  assert.match((await run('build')).err, /your own Codex setup with full access/)
+  assert.equal((await run('review')).err, '')
+  const [build, review] = pc
+    .calls()
+    .filter(call => call.args[0] === 'exec')
+    .map(call => call.args)
+  assert.ok(build!.includes('default_permissions=":danger-full-access"'))
+  assert.ok(review!.includes('default_permissions="tower"'))
+  assert.match(review!.join(' '), /":read-only"/)
+})
+
+test('a stricter custom profile can also request more writes without widening Tower', async () => {
+  const { pc, service } = withCodex()
+  const config = {
+    default_permissions: 'local',
+    permissions: {
+      local: { extends: 'base', workspace_roots: { '/extra': true }, filesystem: { '/elsewhere': 'write' } },
+      base: {
+        extends: ':read-only',
+        filesystem: { '/private': 'deny', ':workspace_roots': { '.env': 'deny' } },
+        network: { enabled: false },
+      },
+      tower: { extends: ':workspace', filesystem: { ':root': 'write' } },
+    },
+  }
+  service({ config })
+  assert.equal((await start(pc)).code, 0)
+  const { config: given } = asked(pc, 'thread/start')[0]!
+  const selected = given.permissions[given.default_permissions]
+  assert.notEqual(given.default_permissions, 'tower')
+  assert.equal(selected.extends, ':read-only')
+  assert.equal(selected.filesystem['/private'], 'deny')
+  assert.equal(selected.workspace_roots['/extra'], undefined)
+  assert.equal(selected.filesystem[join('/extra', '.env')], 'deny')
+  assert.ok(!JSON.stringify(selected).includes('"write"'))
+})
+
+test('a scoped network rule never turns into unrestricted shell internet', async () => {
+  const { pc, service } = withCodex()
+  service({
+    config: {
+      default_permissions: 'local',
+      permissions: {
+        local: { extends: ':workspace', network: { enabled: true, domains: { 'example.org': 'allow' } } },
+      },
+    },
+  })
+  const { code, out } = await start(pc)
+  assert.equal(code, 0)
+  assert.match(out, /turned off shell internet/)
+  const { config } = asked(pc, 'thread/start')[0]!
+  assert.equal(config.permissions[config.default_permissions].network.enabled, false)
+})
+
+test('an unreadable profile explains why it stopped and leaves no worktree behind', async () => {
+  const { pc, service } = withCodex()
+  service({ config: { default_permissions: 'missing' } })
+  assert.match((await start(pc)).err, /could not read your Codex permission profile/)
+  assert.equal(asked(pc, 'thread/start').length, 0)
+  assert.equal(git(pc.project, 'branch', '--list', 'my-job'), '')
+})
+
+test('a read-only or offline Codex stays that way under Tower', async () => {
+  const { pc, service } = withCodex()
+  service({ config: { sandbox_mode: 'read-only', web_search: 'disabled', approval_policy: 'never' } })
+  assert.equal((await start(pc)).code, 0)
+  const first = asked(pc, 'thread/start')[0]!
+  const profile = first.config.permissions[first.config.default_permissions]
+  assert.equal(profile.extends, ':read-only')
+  assert.equal(profile.network.enabled, false)
+  assert.equal(first.approvalPolicy, 'never')
+  assert.equal(first.config.web_search, 'disabled')
+  assert.ok(!JSON.stringify(profile).includes('"write"'))
+  service({
+    config: {
+      sandbox_mode: 'workspace-write',
+      sandbox_workspace_write: { network_access: false, exclude_slash_tmp: true },
+    },
+  })
+  assert.equal((await start(pc, 'offline')).code, 0)
+  const next = asked(pc, 'thread/start')[1]!.config
+  const offline = next.permissions[next.default_permissions]
+  assert.equal(offline.network.enabled, false)
+  assert.equal(offline.filesystem[':slash_tmp'], 'read')
+})
+
+test('an extra denial survives both choices and only the build may open other keys', async () => {
+  const { pc, service } = withCodex()
+  const key = join(pc.root, '.aws')
+  const gh = join(pc.root, '.config/gh')
+  for (const dir of [key, gh]) mkdirSync(dir, { recursive: true })
+  const config = {
+    default_permissions: 'local',
+    permissions: {
+      local: {
+        extends: ':workspace',
+        filesystem: { '~/private': 'deny', ':workspace_roots': { '.env': 'deny' } },
+        network: { enabled: false },
+      },
+    },
+  }
+  service({ config }, { codex: { out: 'ok' } })
+  assert.equal((await start(pc)).code, 0)
+  const current = () => {
+    const c = asked(pc, 'thread/start').at(-1)!.config
+    return c.permissions[c.default_permissions]
+  }
+  assert.equal(current().filesystem[key], 'deny')
+  assert.equal(current().filesystem['~/private'], 'deny')
+  assert.equal(current().filesystem[':workspace_roots']['.env'], 'deny')
+  assert.equal(current().network.enabled, false)
+  await pc.tower(['settings', 'rights', 'codex'])
+  assert.match((await start(pc, 'own')).out, /your own Codex setup/i)
+  assert.equal(current().extends, 'local')
+  assert.equal(current().filesystem[key], undefined)
+  const cache = join(pc.root, '.cache/control-tower')
+  for (const path of [gh, cache, join(cache, 'codex.key'), join(cache, 'gpt-rights.json')])
+    assert.equal(current().filesystem[path], 'deny')
+  await pc.tower(['astra', pc.project, 'review'], 'x')
+  for (const mode of ['exec', 'sandbox']) {
+    const args = pc
+      .calls()
+      .filter(c => c.args[0] === mode)
+      .at(-1)!
+      .args.join(' ')
+    assert.ok(args.includes(`${JSON.stringify(key)}="deny"`))
+    assert.ok(args.includes('default_permissions="tower"'))
+    if (mode === 'exec') assert.ok(args.includes('":read-only"'))
+  }
+})
+
 test('any model Codex has can be named, short or in full, and keeps the effort of the size', async () => {
   const { pc, service } = withCodex()
   const last = () => {

@@ -599,7 +599,7 @@ test('where Codex has no sandbox that works, Astra makes its own worktree as bef
       `make your worktree at exactly this place, it is the only one outside the project you can write in: git worktree add "${slash(tree)}" -b <branch>`,
     ),
   )
-  assert.match(brief(pc), /\ngit worktree add, git add and git commit only work outside your sandbox\./)
+  assert.match(brief(pc), /\ngit worktree add, git add and git commit need sandbox_permissions "require_escalated"/)
   assert.match(brief(pc), /Nothing is pushed for this job/)
   const kept = JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/astra/my-job.json'), 'utf8'))
   assert.deepEqual(

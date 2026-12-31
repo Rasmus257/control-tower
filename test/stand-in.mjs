@@ -49,7 +49,7 @@ if (args[0] === 'app-server') {
     const { id, method } = JSON.parse(line)
     if (method === 'account/rateLimits/read' && !answers.limits) process.exit(1)
     if (method === 'permissionProfile/list' && answers.service?.isOld)
-      console.log(JSON.stringify({ id, error: { message: 'unknown method' } }))
+      console.log(JSON.stringify({ id, error: { code: -32601, message: 'unknown method' } }))
     else if (id)
       console.log(
         JSON.stringify({
