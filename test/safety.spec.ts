@@ -194,7 +194,9 @@ test('a Codex that is too old for that gets no job, and one that cannot do it on
   )
   assert.deepEqual(config.shell_environment_policy, { ignore_default_excludes: false })
   if (WINDOWS)
-    assert.ok(pc.calls().some(call => call.args[0] === 'sandbox' && call.args.includes('sandbox_mode="workspace-write"')))
+    assert.ok(
+      pc.calls().some(call => call.args[0] === 'sandbox' && call.args.includes('sandbox_mode="workspace-write"')),
+    )
   pc.answer({ service: { sandbox: null, isOld: WINDOWS }, codex: { out: 'fine' } })
   await pc.tower(['astra', pc.project, 'review'], 'x')
   const { args } = pc.calls().find(call => call.args[0] === 'exec')!

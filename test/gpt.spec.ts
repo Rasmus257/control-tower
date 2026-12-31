@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -63,7 +64,7 @@ test('full access needs a personal choice and changes only at the next idle resu
   assert.equal((await pick('codex')).code, 0)
   assert.match((await resume()).out, /still working/)
   assert.deepEqual(asked(pc, 'thread/settings/update'), [])
-  service({ config, turn: { status: 'completed' } })
+  service({ config, turn: { status: 'completed' }, chatOpen: true })
   assert.match((await resume()).out, warning)
   assert.match((await start(pc, 'other')).out, warning)
   await pick('tower')
@@ -80,7 +81,7 @@ test('Tower can still review Git approvals when personal full access needs none'
   const config = { sandbox_mode: 'danger-full-access', approval_policy: 'never', approvals_reviewer: 'user' }
   service({ config })
   assert.equal((await start(pc)).code, 0)
-  service({ config, turn: { status: 'completed' } })
+  service({ config, turn: { status: 'completed' }, chatOpen: true })
   await pc.tower(['settings', 'rights', 'codex'])
   const resume = () => pc.tower(['resume', 'my-job'], 'x')
   assert.equal((await resume()).code, 0)
@@ -122,14 +123,63 @@ test('a loaded job never resumes with earlier file rules, even if the personal p
   service({ config: config('~/old') })
   await start(pc)
   const update = { turn: { status: 'completed' }, config: config('~/new') }
-  service({ ...update, isLoaded: true })
-  assert.match((await resume()).err, /earlier permissions/)
+  service({ ...update, isLoaded: true, chatOpen: true })
+  assert.match((await resume()).err, /earlier permissions.*chat/i)
   assert.equal(asked(pc, 'turn/start').length, 1)
-  service({ ...update, isLoaded: false })
+  service({ ...update, isLoaded: true, chatOpen: false })
   assert.equal((await resume()).code, 0)
   const next = asked(pc, 'thread/resume').at(-1)!.config
   assert.equal(next.permissions[next.default_permissions].filesystem['~/new'], 'deny')
   assert.equal(asked(pc, 'turn/start').at(-1)!.permissions, next.default_permissions)
+})
+
+test('on Codex before idle reload, retries leave the 30 minute timer alone', async () => {
+  const { pc, service } = withCodex()
+  service({ beforeReload: true })
+  await start(pc)
+  const update = { beforeReload: true, turn: { status: 'completed' }, config: { sandbox_mode: 'read-only' } }
+  service(update)
+  const resume = () => pc.tower(['resume', 'my-job'], 'x')
+  for (let i = 0; i < 2; i++) assert.match((await resume()).err, /30 minutes.*no chat/i)
+  assert.deepEqual(asked(pc, 'thread/resume'), [])
+  assert.equal(asked(pc, 'turn/start').length, 1)
+  service({ ...update, isLoaded: false })
+  assert.equal((await resume()).code, 0)
+  const next = asked(pc, 'thread/resume')[0]!.config
+  assert.equal(next.permissions[next.default_permissions].extends, ':read-only')
+  service(update)
+  assert.equal((await resume()).code, 0)
+})
+
+test('a change to web search needs a reload even when full access keeps the same name', async () => {
+  const { pc, service } = withCodex()
+  const config = { sandbox_mode: 'danger-full-access' }
+  service({ config })
+  await pc.tower(['settings', 'rights', 'codex'])
+  await start(pc)
+  const update = { turn: { status: 'completed' }, config: { ...config, web_search: 'disabled' } }
+  const resume = () => pc.tower(['resume', 'my-job'], 'x')
+  service({ ...update, chatOpen: true })
+  assert.match((await resume()).err, /earlier permissions.*chat/i)
+  assert.equal(asked(pc, 'turn/start').length, 1)
+  service(update)
+  assert.equal((await resume()).code, 0)
+  assert.equal(asked(pc, 'thread/resume').at(-1)!.config.web_search, 'disabled')
+  assert.equal(asked(pc, 'turn/start').length, 2)
+})
+
+test('Chat can show a closed job without restoring old build rights', async () => {
+  const { pc, service } = withCodex()
+  await start(pc)
+  service({ turn: { status: 'completed' } })
+  await pc.tower(['stop', 'my-job'])
+  service({ turn: { status: 'completed' }, config: { web_search: 'disabled' }, chatOpen: true })
+  // Run the same preparation as the Chat button without opening a terminal.
+  const gpt = new URL('../src/gpt.ts', import.meta.url)
+  const code = `import { wakeGpt, gptCalled } from ${JSON.stringify(gpt.href)}; await wakeGpt(gptCalled('my-job'))`
+  execFileSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', code], { env: pc.env })
+  assert.equal(asked(pc, 'thread/settings/update').at(-1)!.permissions, ':read-only')
+  assert.equal(asked(pc, 'turn/start').length, 1)
 })
 
 test('a different invalid request cannot turn off the profile checks', async () => {

@@ -57,19 +57,22 @@ export const profileError = service =>
 export const serve = (address, keyFile, answers, log) => {
   const threads = new Map()
   const key = readFileSync(keyFile, 'utf8')
-  const reply = (method, params) => {
-    const { isOld, isLoaded, flags = [], turn, fails = {}, unloadOnInterrupt } = answers()
+  const reply = (method, params, notify) => {
+    const { isOld, isLoaded, chatOpen, beforeReload, flags = [], turn, fails = {}, unloadOnInterrupt } = answers()
     if (fails[method]) throw Error(fails[method])
     const thread = threads.get(params.threadId) ?? { turns: [] }
     const last = thread.turns.at(-1) && { ...thread.turns.at(-1), ...turn }
     const loaded = one =>
       isLoaded ?? (!one.unloaded && !(one.immediate && turn?.status && turn.status !== 'inProgress'))
-    const profile = (loaded(thread) && thread.profile) || params.config?.default_permissions
+    const reload = method === 'thread/resume' && !chatOpen && !beforeReload && !isOld && last?.status !== 'inProgress'
+    const profile = (!reload && loaded(thread) && thread.profile) || params.config?.default_permissions
     const rights = {
       activePermissionProfile: profile && !isOld ? { id: profile } : null,
       sandbox: { type: profile === ':danger-full-access' ? 'dangerFullAccess' : 'workspaceWrite' },
     }
     switch (method) {
+      case 'initialize':
+        return { userAgent: `control-tower/${isOld ? '0.132.0' : beforeReload ? '0.134.0' : '0.180.0'} (test)` }
       case 'config/read':
         return { config: configOf(answers()) }
       case 'permissionProfile/list': {
@@ -88,7 +91,12 @@ export const serve = (address, keyFile, answers, log) => {
         return { thread: { id }, ...rights }
       }
       case 'thread/resume':
-        if (!loaded(thread)) thread.profiles = params.config.permissions
+        if (reload && loaded(thread))
+          notify({
+            method: 'thread/status/changed',
+            params: { threadId: params.threadId, status: { type: 'notLoaded' } },
+          })
+        if (reload || !loaded(thread)) thread.profiles = params.config.permissions
         thread.profile = profile
         return { ...rights, model: thread.model, reasoningEffort: thread.effort }
       case 'thread/settings/update':
@@ -145,7 +153,8 @@ export const serve = (address, keyFile, answers, log) => {
             if (id === undefined) return
             log(method, params)
             try {
-              socket.write(frame(JSON.stringify({ id, result: reply(method, params) })))
+              const send = message => socket.write(frame(JSON.stringify(message)))
+              send({ id, result: reply(method, params, send) })
             } catch (error) {
               socket.write(frame(JSON.stringify({ id, error: { code: error.code, message: error.message } })))
             }

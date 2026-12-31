@@ -288,7 +288,7 @@ const limits = (config: Config) => {
   return { write, network, files, workspace, chain, warning: [...warnings].join(' ') }
 }
 
-/** A loaded thread can switch profiles, but Codex ignores new definitions on resume. */
+/** A connected chat can switch profiles, but Codex ignores new definitions until it reloads the thread. */
 export const buildRights = (config: Config, more: string[], hasProfiles: boolean) => {
   const own = pickedRights() === 'codex'
   const full = fullAccess(config)
@@ -320,6 +320,7 @@ export const buildRights = (config: Config, more: string[], hasProfiles: boolean
       : ''
   const standard = unusedName(config, PROFILE + version)
   const custom = unusedName(config, 'tower-own' + version)
+  const revision = full ? FULL + version : standard
   const permissions = own ? (full ? FULL : custom) : standard
   const notice = own ? `This job uses your own Codex setup${full ? ' with full access' : ''}.` : warning
   const common = { ...ENVIRONMENT, web_search: config.web_search ?? 'live' }
@@ -331,6 +332,7 @@ export const buildRights = (config: Config, more: string[], hasProfiles: boolean
   }
   if (strong)
     return {
+      revision,
       settings: {
         ...common,
         default_permissions: permissions,
@@ -348,6 +350,7 @@ export const buildRights = (config: Config, more: string[], hasProfiles: boolean
     .join('\n')
   if (own && config.default_permissions && !full)
     return {
+      revision,
       settings: { ...common, default_permissions: config.default_permissions },
       turn: { permissions: config.default_permissions },
       approvals,
@@ -369,6 +372,7 @@ export const buildRights = (config: Config, more: string[], hasProfiles: boolean
             excludeSlashTmp: !!legacy?.exclude_slash_tmp,
           }
   return {
+    revision,
     settings: {
       ...common,
       sandbox_mode: own && full ? 'danger-full-access' : write ? 'workspace-write' : 'read-only',

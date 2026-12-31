@@ -10,9 +10,19 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { CACHE, readCache } from './home.ts'
 import { findCodex, isAlive, parse, Stop, type Program } from './programs.ts'
 
-export type Codex = { call: <T>(method: string, params?: object) => Promise<T> }
+export type Codex = {
+  call: <T>(method: string, params?: object) => Promise<T>
+  reloadsIdle: boolean
+  unloaded: Set<string>
+}
 type Service = { port: number; pid: number; since: number }
-type Message = { id?: number; method?: string; result?: unknown; error?: { code?: number; message: string } }
+type Message = {
+  id?: number
+  method?: string
+  params?: { threadId: string; status?: { type: string } }
+  result?: unknown
+  error?: { code?: number; message: string }
+}
 
 const SERVICE = 'codex.json'
 const LOG = `${CACHE}/codex.log`
@@ -44,6 +54,7 @@ export const codexEnv = () =>
 const connect = (port: number) =>
   new Promise<Codex & { close: () => void }>((done, fail) => {
     const waiting = new Map<number, { done: (result: never) => void; fail: (error: Error) => void }>()
+    const unloaded = new Set<string>()
     // Node takes headers here, the type from the browser does not know them.
     const socket = new WebSocket(addressOf(port), {
       headers: { Authorization: `Bearer ${readFileSync(KEY, 'utf8')}` },
@@ -75,17 +86,24 @@ const connect = (port: number) =>
     socket.onerror = failAll
     socket.onclose = failAll
     socket.onmessage = ({ data }) => {
-      const { id, method, result, error } = parse<Message>(String(data)) ?? {}
+      const { id, method, params, result, error } = parse<Message>(String(data)) ?? {}
+      if (method === 'thread/status/changed' && params?.status?.type === 'notLoaded') unloaded.add(params.threadId)
       const one = method ? undefined : waiting.get(id ?? 0)
       if (error) one?.fail(new Stop(`Codex: ${error.message}`, { cause: error }))
       else one?.done(result as never)
     }
     socket.onopen = async () => {
       try {
-        await call('initialize', { ...CLIENT, capabilities: { experimentalApi: true } })
+        const { userAgent } = await call<{ userAgent: string }>('initialize', {
+          ...CLIENT,
+          capabilities: { experimentalApi: true },
+        })
+        // Since 0.135 a config override on resume reloads an idle thread with no subscribers.
+        const version = /\/(\d+)\.(\d+)\./.exec(userAgent)
+        const reloadsIdle = !!version && (Number(version[1]) > 0 || Number(version[2]) >= 135)
         socket.send(JSON.stringify({ method: 'initialized' }))
         clearTimeout(silent)
-        done({ call, close: () => socket.close() })
+        done({ call, reloadsIdle, unloaded, close: () => socket.close() })
       } catch (error) {
         fail(error)
       }

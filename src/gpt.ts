@@ -40,6 +40,8 @@ export type Branch = {
 export type Gpt = {
   name: string
   thread: string
+  /** The personal rules Codex loaded, independent of which choice Tower selected. */
+  rightsVersion?: string
   cwd: string
   /** The git project it was started in, empty when it was in none. */
   project?: string
@@ -74,11 +76,11 @@ const HOUR = 60 * 60_000
 const fileOf = (name: string) => `${DIR}/${name}.json`
 
 /** A file for each, so two that start at the same moment never lose each other. */
-const keepGpt = ({ name, thread, cwd, project, tree, branch, size, brief, started, isClosed }: Gpt) => {
+const keepGpt = ({ name, thread, rightsVersion, cwd, project, tree, branch, size, brief, started, isClosed }: Gpt) => {
   mkdirSync(DIR, { recursive: true, mode: 0o700 })
   writeFileSync(
     fileOf(name),
-    JSON.stringify({ name, thread, cwd, project, tree, branch, size, brief, started, isClosed }),
+    JSON.stringify({ name, thread, rightsVersion, cwd, project, tree, branch, size, brief, started, isClosed }),
   )
 }
 export const gptCalled = (name: string) =>
@@ -192,6 +194,7 @@ const settings = (
       ? 'Codex cannot approve access to Git under your policy. This job may be unable to commit.'
       : approvals.approvalsReviewer === 'user' && 'Codex may wait for you to approve a commit. Open Chat to answer.')
   return {
+    revision: build.revision,
     warning: [build.warning, approvalWarning].filter(Boolean).join('\n'),
     turn: { ...approvals, ...build.turn },
     params: {
@@ -214,25 +217,26 @@ type Opened = {
   reasoningEffort?: string | null
 }
 /** Starts a session or opens it again, with its rights. An older Codex skips settings it does not know, and would give it more. */
-const open = async (codex: Codex, build: ReturnType<typeof settings>, id: { threadId: string } | { model: string }) => {
+const open = async (
+  codex: Codex,
+  build: ReturnType<typeof settings>,
+  id: { threadId: string } | { model: string },
+  reload = false,
+) => {
   const method = 'threadId' in id ? 'thread/resume' : 'thread/start'
   const params = { ...id, ...build.params }
+  if ('threadId' in id && reload) codex.unloaded.delete(id.threadId)
   let opened = await codex.call<Opened>(method, params)
+  // Full access and legacy sandboxes can keep the same name even if web search changed.
+  if ('threadId' in id && reload && !codex.unloaded.has(id.threadId))
+    throw new Stop("Codex kept this job's earlier permissions. Close any chat connected to this job and try again.")
   const { permissions: expected, ...policy } = build.turn
   const matches = () =>
     expected === FULL ? opened.sandbox?.type === 'dangerFullAccess' : opened.activePermissionProfile?.id === expected
   if ('threadId' in id && expected && !matches()) {
     // A terminal can keep it loaded. Selecting full access by name can leave its old file restrictions in place.
     const change = expected === FULL ? { sandboxPolicy: { type: 'dangerFullAccess' } } : { permissions: expected }
-    try {
-      await codex.call('thread/settings/update', { ...id, ...policy, ...change })
-    } catch (error) {
-      if (error instanceof Stop && (error.cause as { code?: number })?.code === -32600)
-        throw new Stop(
-          "Codex still has this job's earlier permissions. Close its chat and resume after Codex unloads it.",
-        )
-      throw error
-    }
+    await codex.call('thread/settings/update', { ...id, ...policy, ...change })
     opened = await codex.call<Opened>(method, params)
   }
   if (expected && !matches()) throw new Stop(TOO_OLD)
@@ -265,10 +269,23 @@ const say = (
   })
 
 /** Opens it with its own settings. `before` is what it worked with last, empty when Codex does not say. */
-const load = async (codex: Codex, worker: Gpt) => {
+const load = async (codex: Codex, worker: Gpt, forChat = false) => {
   const config = await configFor(codex)
   const build = settings(worker, config)
-  const { model, reasoningEffort } = await open(codex, build, { threadId: worker.thread })
+  const changed = worker.rightsVersion !== build.revision
+  const reload = changed && (await loadedIn(codex)).includes(worker.thread)
+  // A closed job can still be read with the rights it got at stop.
+  if (reload && forChat) return { build, before: '' }
+  // Reattaching to an older server would restart its idle timer on every retry.
+  if (reload && !codex.reloadsIdle)
+    throw new Stop(
+      'This version of Codex keeps the earlier permissions until the job has been idle for 30 minutes with no chat open. Resume then.',
+    )
+  const { model, reasoningEffort } = await open(codex, build, { threadId: worker.thread }, reload)
+  if (changed) {
+    worker.rightsVersion = build.revision
+    keepGpt(worker)
+  }
   return { build, before: model && reasoningEffort ? inWords([model, reasoningEffort]) : '' }
 }
 
@@ -307,7 +324,18 @@ export const startGpt = async (
       }
       const thread = started.thread.id
       const project = original || top
-      keepGpt({ name, thread, cwd: slash(dir), project, tree, branch, size: wanted.size, brief, started: Date.now() })
+      keepGpt({
+        name,
+        thread,
+        rightsVersion: build.revision,
+        cwd: slash(dir),
+        project,
+        tree,
+        branch,
+        size: wanted.size,
+        brief,
+        started: Date.now(),
+      })
       await codex.call('thread/name/set', { threadId: thread, name })
       await say(codex, thread, build, choice, prompt(tree, branch))
       const warnings = [made?.warning, build.warning]
@@ -353,7 +381,7 @@ const giveRights = async (codex: Codex, { thread }: Gpt, permissions: string) =>
 /** Before a terminal joins it, because that would open it with other settings. */
 export const wakeGpt = async (worker: Gpt) =>
   withCodex(async codex => {
-    if (worker.isClosed || !(await loadedIn(codex)).includes(worker.thread)) await load(codex, worker)
+    if (worker.isClosed || !(await loadedIn(codex)).includes(worker.thread)) await load(codex, worker, true)
   })
 
 /**
@@ -381,8 +409,9 @@ export const stopGpt = async (worker: Gpt) => {
       }
     }
   })
-  keepGpt({ ...worker, isClosed: true })
+  const closed = { ...worker, isClosed: true }
+  keepGpt(closed)
   // It is closed either way. Without this only the Chat button opens it.
-  await freeGpt(worker).catch(() => {})
+  await freeGpt(closed).catch(() => {})
   return `${worker.name} is closed`
 }
