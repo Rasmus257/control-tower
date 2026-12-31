@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { commandAnswer } from '../hooks/notice.ts'
 import { computer, git, gitHub, openPr, prs, worker } from './helpers.ts'
 
 const pc = computer()
@@ -242,19 +243,55 @@ test('a refused resume keeps the review, report and board row, and retries only 
   assert.equal(reviews().length, 3)
 })
 
-test('wait reports personal full access when it resumes a job with review findings', async () => {
+test('the notice keeps the rights from start, resume and a review that resumes with full access', async () => {
+  const notice = (output: string) => commandAnswer('<output-file>job.output</output-file>', async () => output)
   const project = join(pc.root, 'review-rights')
   mkdirSync(project)
   git(project, 'init', '-q', '-b', 'main')
   git(project, 'commit', '-q', '--allow-empty', '-m', 'first')
-  const service = { trusted: [project], config: { sandbox_mode: 'danger-full-access' } }
+  const service = { trusted: [project], config: { approval_policy: 'never' } }
   pc.answer({ service })
-  assert.equal((await pc.tower(['start', project, 'auto-job', 'astra'], 'x')).code, 0)
+  const started = await pc.tower(['start', project, 'auto-job', 'astra'], 'x')
+  assert.equal(started.code, 0)
   await pc.tower(['settings', 'rights', 'codex'])
   writeFileSync(join(project + '-worktrees/auto-job', 'page.js'), 'first')
   pc.report('auto-job/report.md')
-  pc.answer({ service: { ...service, turn: { status: 'completed' } }, '-p': { out: 'Check the title' } })
-  const result = await follow('auto-job', 5)
+  const done = { trusted: [project], turn: { status: 'completed' } }
+  pc.answer({ service: { ...done, config: { sandbox_mode: 'danger-full-access' } }, '-p': { out: 'Check the title' } })
+  const waited = await pc.tower(['wait', 'auto-job'])
+  const result = await notice(waited.out)
   assert.match(result, /your own Codex setup with full access/)
   assert.match(result, /Check the title/)
+  assert.match(await notice(started.out + '\n' + waited.out), /may be unable to commit/)
+  pc.answer({ service: { ...done, config: { approvals_reviewer: 'user' } } })
+  const resumed = await pc.tower(['resume', 'auto-job'], 'next')
+  const answer = await notice(resumed.out + '\n' + (await follow('auto-job', 5)))
+  assert.match(answer, /your own Codex setup[^]*may wait for you to approve/)
+})
+
+test('a failed turn keeps the latest review and push and adds the new brief only on retry', async () => {
+  const { gptCalled, keepBranch, tellGpt } = await import('../src/gpt.ts')
+  const project = join(pc.root, 'fresh-record')
+  mkdirSync(project)
+  git(project, 'init', '-q', '-b', 'main')
+  git(project, 'commit', '-q', '--allow-empty', '-m', 'first')
+  pc.answer({ service: { trusted: [project] } })
+  const name = 'fresh-job'
+  assert.equal((await pc.tower(['start', project, name, 'astra'], 'original')).code, 0)
+  const stale = gptCalled(name)!
+  const latest = { reviewed: 'reviewed', pushed: 'pushed' }
+  keepBranch(name, latest)
+  const done = { trusted: [project], turn: { status: 'completed' }, config: { web_search: 'disabled' } }
+  pc.answer({ service: { ...done, fails: { 'turn/start': 'try later' } } })
+  await assert.rejects(
+    tellGpt({ ...stale, brief: 'premature' }, undefined, 'next', '', run => run()),
+    /try later/,
+  )
+  const saved = gptCalled(name)!
+  assert.deepEqual(saved.branch, { ...stale.branch, ...latest })
+  assert.equal(saved.brief, 'original')
+  pc.answer({ service: done })
+  assert.equal((await pc.tower(['resume', name], 'next')).code, 0)
+  assert.equal(gptCalled(name)!.brief, 'original\n\nAdded later:\nnext')
+  assert.deepEqual(gptCalled(name)!.branch, saved.branch)
 })

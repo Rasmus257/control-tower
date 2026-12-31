@@ -249,7 +249,8 @@ test('a personal legacy sandbox still works with a warning when Codex has no pro
   const job = await start(pc)
   assert.equal(job.code, 0)
   assert.match(job.out, warning)
-  assert.equal(asked(pc, 'turn/start')[0]!.sandboxPolicy.type, 'readOnly')
+  assert.equal(asked(pc, 'thread/start')[0]!.config.sandbox_mode, 'read-only')
+  assert.equal(asked(pc, 'turn/start')[0]!.sandboxPolicy, undefined)
   assert.match((await pc.tower(['astra', pc.project, 'build'], 'x')).err, warning)
   assert.match((await pc.tower(['astra', pc.project, 'review'], 'x')).err, /too old/)
 })
@@ -340,27 +341,26 @@ test('Tower caps root writes at its own folders and preserves explicit temporary
   const scoped = await profile('scoped', local)
   assert.equal(scoped.filesystem[':tmpdir'], 'write')
   assert.equal(scoped.filesystem[':slash_tmp'], 'read')
-  if (process.platform !== 'win32') return
-  service({ sandbox: 'unelevated', config: { default_permissions: 'local', permissions: { local } } })
-  assert.equal((await start(pc, 'simple')).code, 0)
-  const policy = asked(pc, 'turn/start').at(-1)!.sandboxPolicy
-  assert.equal(policy.excludeTmpdirEnvVar, false)
-  assert.equal(policy.excludeSlashTmp, true)
-})
 
-test('a personal named profile without file protection still gets both job folders', async () => {
-  const { pc, service } = withCodex()
-  const config = { default_permissions: 'mine', permissions: { mine: { filesystem: { ':workspace_roots': 'write' } } } }
-  service({ isOld: process.platform !== 'win32', sandbox: 'unelevated', config })
-  await pc.tower(['settings', 'rights', 'codex'])
-  const job = await start(pc)
-  assert.equal(job.code, 0, job.err)
-  const given = asked(pc, 'thread/start')[0]!.config
-  assert.deepEqual(given.permissions.mine.workspace_roots, {
-    [slash(join(pc.home, 'reports/my-job'))]: true,
-    [slash(pc.project) + '-worktrees/my-job']: true,
+  if (process.platform !== 'win32') return
+  const restricted = { extends: 'local', filesystem: { '~/private': 'deny', ':workspace_roots': { '.env': 'deny' } } }
+  service({
+    sandbox: 'unelevated',
+    config: {
+      default_permissions: 'restricted',
+      permissions: { restricted, local },
+      approval_policy: 'never',
+      web_search: 'disabled',
+    },
   })
-  assert.equal(asked(pc, 'turn/start')[0]!.permissions, 'mine')
+  const simple = await start(pc, 'simple')
+  assert.match(simple.out, /restricted.*read-only.*~\/private.*\.env.*web search.*approval/)
+  const { config, approvalPolicy } = asked(pc, 'thread/start').at(-1)!
+  assert.deepEqual(
+    [config.sandbox_mode, config.sandbox_workspace_write.network_access, config.web_search, approvalPolicy],
+    ['workspace-write', true, 'live', 'on-request'],
+  )
+  assert.equal(asked(pc, 'turn/start').at(-1)!.sandboxPolicy, undefined)
 })
 
 test('a scoped network rule never turns into unrestricted shell internet', async () => {

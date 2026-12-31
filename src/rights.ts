@@ -214,16 +214,8 @@ export const rightsWarning = (config?: Config, hasProfiles = false) => {
 }
 
 /** Copy only restrictions. Inheriting a profile wholesale here could add writable folders. */
-const limits = (config: Config) => {
+const limits = (config: Config, base: Config['default_permissions'], chain: Profile[]) => {
   const legacy = config.default_permissions ? null : config.sandbox_workspace_write
-  let base = config.default_permissions
-  const chain: Profile[] = []
-  while (base && !base.startsWith(':')) {
-    const profile = config.permissions && Object.hasOwn(config.permissions, base) && config.permissions[base]
-    if (!profile || chain.includes(profile)) throw new Stop('Tower could not read your Codex permission profile')
-    chain.unshift(profile)
-    base = profile.extends
-  }
   if (
     (base && ![':workspace', ':read-only', FULL].includes(base)) ||
     (config.sandbox_mode && !['workspace-write', 'read-only', 'danger-full-access'].includes(config.sandbox_mode))
@@ -291,7 +283,30 @@ const limits = (config: Config) => {
       files[root] ??= rootWrite ? 'write' : files[':root'] === 'deny' ? 'deny' : 'read'
   }
   if (workspace['.'] === 'write') delete workspace['.']
-  return { write, network, files, workspace, chain, warning: [...warnings].join(' ') }
+  return { write, network, files, workspace, warning: [...warnings].join(' ') }
+}
+
+const skippedRules = (config: Config, chain: Profile[]) => {
+  const names = [
+    config.default_permissions ?? config.sandbox_mode,
+    ...chain.flatMap(p => [
+      p.extends,
+      p.network && (p.network.enabled === false ? 'network off' : 'network rules'),
+      p.workspace_roots && 'workspace folders',
+      ...Object.entries(p.filesystem ?? {}).flatMap(([path, rule]) =>
+        rule && typeof rule === 'object'
+          ? Object.entries(rule).map(
+              ([file, access]) => `${access} ${path === ':workspace_roots' ? file : path + '/' + file}`,
+            )
+          : rule && `${rule} ${path}`,
+      ),
+    ]),
+    config.sandbox_workspace_write && 'workspace write and network settings',
+    config.web_search && `web search ${config.web_search}`,
+    config.approval_policy && 'approval policy',
+    config.approvals_reviewer && 'approval reviewer',
+  ].filter(Boolean)
+  return names.length ? `\nTower skips these Codex rules here (${names.join(', ')}).` : ''
 }
 
 /** A connected chat can switch profiles, but Codex ignores new definitions until it reloads the thread. */
@@ -299,9 +314,55 @@ export const buildRights = (config: Config, more: string[], hasProfiles: boolean
   const own = pickedRights() === 'codex'
   const full = fullAccess(config)
   const strong = canClose(config.windows) && hasProfiles
-  if (!own && canClose(config.windows) && !hasProfiles) throw new Stop(TOO_OLD)
-  const { write, network, files, workspace, chain, warning } = limits(config)
+  let base = config.default_permissions
+  const chain: Profile[] = []
+  while (base && !base.startsWith(':')) {
+    const profile = config.permissions && Object.hasOwn(config.permissions, base) && config.permissions[base]
+    if (!profile || chain.includes(profile)) {
+      if (strong) throw new Stop('Tower could not read your Codex permission profile')
+      break
+    }
+    chain.unshift(profile)
+    base = profile.extends
+  }
   const legacy = config.default_permissions ? null : config.sandbox_workspace_write
+  // An old definition must never match after the user edits a profile, including one it inherits.
+  const version =
+    (!full && (config.default_permissions || config.sandbox_mode || legacy)) || config.web_search
+      ? '-' +
+        createHash('sha256')
+          .update(JSON.stringify([config.default_permissions, config.sandbox_mode, legacy, chain, config.web_search]))
+          .digest('hex')
+          .slice(0, 20)
+      : ''
+  const common = { ...ENVIRONMENT, web_search: config.web_search ?? 'live' }
+  // Full access has no Git sandbox to approve. Tower's sandbox still needs its usual reviewer.
+  const policy = !own && (full || !strong) ? {} : config
+  const approvals = {
+    approvalPolicy: policy.approval_policy ?? 'on-request',
+    approvalsReviewer: policy.approvals_reviewer ?? 'auto_review',
+  }
+  const notice = `This job uses your own Codex setup${full ? ' with full access' : ''}.`
+  if (!strong) {
+    // Without an explicit selector, Codex can restore full access from the previous turn.
+    const native = config.default_permissions
+      ? { default_permissions: config.default_permissions }
+      : { sandbox_mode: config.sandbox_mode ?? 'workspace-write' }
+    return {
+      revision: own ? 'personal-' + (full ? FULL : '') + version : 'simple',
+      settings: own
+        ? { ...common, ...native }
+        : { ...rights('build', { config, hasProfiles }, more), web_search: 'live' },
+      permissions: undefined,
+      approvals,
+      full: own && full,
+      warning: own
+        ? [notice, !full && (hasProfiles ? CANNOT_CLOSE : NO_PROTECTION)].filter(Boolean).join('\n')
+        : CANNOT_CLOSE + skippedRules(config, chain),
+    }
+  }
+
+  const { write, network, files, workspace, warning } = limits(config, base, chain)
   const tower = towerProfile(write, more, network, files, workspace)
   const personal = {
     extends: config.default_permissions ?? (config.sandbox_mode === 'read-only' ? ':read-only' : ':workspace'),
@@ -315,91 +376,20 @@ export const buildRights = (config: Config, more: string[], hasProfiles: boolean
       ...deny(PRIVATE),
     },
   }
-  // An old definition must never match after the user edits a profile, including one it inherits.
-  const version =
-    (!full && (config.default_permissions || config.sandbox_mode || legacy)) || config.web_search
-      ? '-' +
-        createHash('sha256')
-          .update(JSON.stringify([config.default_permissions, config.sandbox_mode, legacy, chain, config.web_search]))
-          .digest('hex')
-          .slice(0, 20)
-      : ''
   const standard = unusedName(config, PROFILE + version)
   const custom = unusedName(config, 'tower-own' + version)
-  // A legacy sandbox cannot switch between two preloaded profiles when the user changes the choice.
-  const revision = (strong ? '' : own ? 'personal-' : 'legacy-') + (full ? FULL + version : standard)
   const permissions = own ? (full ? FULL : custom) : standard
-  const notice = own ? `This job uses your own Codex setup${full ? ' with full access' : ''}.` : warning
-  const common = { ...ENVIRONMENT, web_search: config.web_search ?? 'live' }
-  // Full access has no Git sandbox to approve. Tower's sandbox still needs its usual reviewer.
-  const policy = full && !own ? {} : config
-  const approvals = {
-    approvalPolicy: policy.approval_policy ?? 'on-request',
-    approvalsReviewer: policy.approvals_reviewer ?? 'auto_review',
-  }
-  if (strong)
-    return {
-      revision,
-      settings: {
-        ...common,
-        default_permissions: permissions,
-        permissions: { [standard]: tower, ...(!full && { [custom]: personal }) },
-      },
-      turn: { permissions },
-      approvals,
-      full: own && full,
-      warning: notice,
-    }
-
-  // The legacy sandbox also needs a policy on the turn when a loaded thread keeps its old one.
-  const warningText = [notice, !(own && full) && (hasProfiles ? CANNOT_CLOSE : NO_PROTECTION)]
-    .filter(Boolean)
-    .join('\n')
-  if (own && config.default_permissions && !config.default_permissions.startsWith(':'))
-    return {
-      revision,
-      settings: {
-        ...common,
-        default_permissions: config.default_permissions,
-        permissions: { [config.default_permissions]: { workspace_roots: roots(more) } },
-      },
-      turn: { permissions: config.default_permissions },
-      approvals,
-      full: false,
-      warning: warningText,
-    }
-  const networkAccess = own ? (personal.network?.enabled ?? false) : network.enabled
-  const writableRoots = own ? [...more, ...(legacy?.writable_roots ?? [])] : more
-  const excludeTmpdirEnvVar = files[':tmpdir'] === 'read' || files[':tmpdir'] === 'deny'
-  const excludeSlashTmp = files[':slash_tmp'] === 'read' || files[':slash_tmp'] === 'deny'
-  const sandboxPolicy =
-    own && full
-      ? { type: 'dangerFullAccess' }
-      : !write
-        ? { type: 'readOnly', networkAccess: false }
-        : {
-            type: 'workspaceWrite',
-            networkAccess,
-            writableRoots,
-            excludeTmpdirEnvVar,
-            excludeSlashTmp,
-          }
   return {
-    revision,
+    revision: full ? FULL + version : standard,
     settings: {
       ...common,
-      sandbox_mode: own && full ? 'danger-full-access' : write ? 'workspace-write' : 'read-only',
-      sandbox_workspace_write: {
-        network_access: networkAccess,
-        writable_roots: writableRoots,
-        exclude_tmpdir_env_var: excludeTmpdirEnvVar,
-        exclude_slash_tmp: excludeSlashTmp,
-      },
+      default_permissions: permissions,
+      permissions: { [standard]: tower, ...(!full && { [custom]: personal }) },
     },
-    turn: { sandboxPolicy, permissions: undefined },
+    permissions,
     approvals,
     full: own && full,
-    warning: warningText,
+    warning: own ? notice : warning,
   }
 }
 

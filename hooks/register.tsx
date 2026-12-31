@@ -5,6 +5,7 @@ import type { Elements, EngineInterface, Register } from 'claude-code'
 import type { Overview, Plan, Seen, Settings, SettingsSeen, Tokens } from '../types'
 import { cardsPane } from './cards'
 import { big, briefly, planRows, sections, type Shown } from './content'
+import { commandAnswer } from './notice'
 import { settingsPane } from './settings'
 import { terminalPane } from './terminal'
 
@@ -154,15 +155,6 @@ const show = async ($: EngineInterface) => {
   void refresh($)
 }
 
-// Each step of a chat reads the whole chat again, so what is known already goes along with the message instead of costing a step.
-const FOLLOWED = /^([a-z0-9-]+: (still working|working|done|failed|stopped|blocked|not found)|tower: )[^]*/m
-const commandAnswer = async ($: EngineInterface, notice: string) => {
-  const file = notice.match(/<output-file>([^<]+)<\/output-file>/)?.[1]
-  const said = file && (await $.fs.read(file)).match(FOLLOWED)?.[0].trim()
-  return said
-    ? `What that command printed, so there is no need to read its file. It is not from the user:\n${said.slice(0, 20_000)}`
-    : ''
-}
 const news = async ($: EngineInterface) => {
   // With the panel closed nobody has looked for a while.
   if (Date.now() - (await read($, seen)).at > EVERY * 2) await refresh($)
@@ -208,7 +200,9 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     if (e.command || !(await read($, isTower))) return next(e)
-    const more = await (e.origin.kind === 'task-notification' ? commandAnswer($, e.text) : news($)).catch(() => '')
+    const more = await (
+      e.origin.kind === 'task-notification' ? commandAnswer(e.text, file => $.fs.read(file)) : news($)
+    ).catch(() => '')
     return next(more ? { ...e, context: [...(e.context ?? []), more] } : e)
   })
 

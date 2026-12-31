@@ -85,6 +85,10 @@ const keepGpt = ({ name, thread, rightsVersion, cwd, project, tree, branch, size
 }
 export const gptCalled = (name: string) =>
   existsSync(fileOf(name)) ? parse<Gpt>(readFileSync(fileOf(name), 'utf8')) : null
+const updateGpt = (worker: Gpt, fields: Partial<Pick<Gpt, 'rightsVersion' | 'brief' | 'size' | 'isClosed'>>) => {
+  const current = gptCalled(worker.name)
+  if (current?.thread === worker.thread) keepGpt({ ...current, ...fields })
+}
 /** Writes down what Tower did with a job's branch. In the record as it is now: a review takes minutes, and the job can be told more meanwhile. */
 export const keepBranch = (name: string, change: Partial<Branch>) => {
   const gpt = gptCalled(name)
@@ -194,10 +198,12 @@ const settings = (
     (approvals.approvalPolicy === 'never'
       ? 'Codex cannot approve access to Git under your policy. This job may be unable to commit.'
       : approvals.approvalsReviewer === 'user' && 'Codex may wait for you to approve a commit. Open Chat to answer.')
+  const warning = [build.warning, approvalWarning].filter(Boolean).join('\n')
   return {
     revision: build.revision,
-    warning: [build.warning, approvalWarning].filter(Boolean).join('\n'),
-    turn: { ...approvals, ...build.turn },
+    // The notice keeps Tower's messages even when they come before the final status.
+    warning: warning && `tower: ${warning}`,
+    turn: { ...approvals, permissions: build.permissions },
     params: {
       cwd,
       ...approvals,
@@ -281,10 +287,7 @@ const load = async (codex: Codex, worker: Gpt) => {
       'This version of Codex keeps the earlier permissions until the job has been idle for 30 minutes with no chat open. Resume then.',
     )
   const { model, reasoningEffort, sandbox } = await open(codex, build, { threadId: worker.thread }, reload)
-  if (changed) {
-    worker.rightsVersion = build.revision
-    keepGpt(worker)
-  }
+  if (changed) updateGpt(worker, { rightsVersion: build.revision })
   return { build, sandbox, before: model && reasoningEffort ? inWords([model, reasoningEffort]) : '' }
 }
 
@@ -357,14 +360,14 @@ export const tellGpt = async (
       if (wanted && (wanted.model || wanted.size !== worker.size))
         throw new Stop(`${worker.name} is still working, and only gets another size or model when it has stopped`)
       await codex.call('turn/steer', { threadId: worker.thread, expectedTurnId: turn, input: [{ type: 'text', text }] })
-      keepGpt(worker)
+      updateGpt(worker, { brief: worker.brief })
       return { message: `${worker.name} is still working and has it now`, warning: '' }
     }
     const choice = wanted && (await choiceFor(codex, wanted))
     // A refused resume must leave both the current and previous reports in place.
     const { before, build } = await load(codex, worker)
     await begin(() => say(codex, worker.thread, build, choice, text + whenStopped))
-    keepGpt({ ...worker, size: wanted?.size ?? worker.size, isClosed: false })
+    updateGpt(worker, { brief: worker.brief, ...(wanted && { size: wanted.size }), isClosed: false })
     const result = `${worker.name} goes on${choice ? `\nAstra: ${inWords(choice)}.${before && ` Before: ${before}.`}` : ''}`
     return { message: result, warning: build.warning }
   })
@@ -381,7 +384,8 @@ export const wakeGpt = async (worker: Gpt) =>
     if (!worker.isClosed && (await statusIn(codex, worker.thread)).type === 'active') return true
     try {
       const { build, sandbox } = await load(codex, worker)
-      return !!build.turn.permissions || (!!sandbox && sandbox.type === build.turn.sandboxPolicy?.type)
+      const config: Config = build.params.config
+      return !config.sandbox_mode || sandbox?.type.toLowerCase() === config.sandbox_mode.replaceAll('-', '')
     } catch (error) {
       if (error instanceof Stop) return false
       throw error
@@ -445,7 +449,7 @@ export const stopGpt = async (worker: Gpt) => {
     }
   })
   const closed = { ...worker, isClosed: true }
-  keepGpt(closed)
+  updateGpt(worker, { isClosed: true })
   // It is closed either way. Without this only the Chat button opens it.
   await freeGpt(closed).catch(() => {})
   return `${worker.name} is closed`

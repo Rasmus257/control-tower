@@ -215,13 +215,15 @@ Reviews are read-only, both ways. A GPT job only starts in a project you have to
 - **Use the internet** for builds and search the web.
 - **Read** the other files on your computer, but not your keys and sign-ins (`~/.ssh`, `~/.aws`, the Mac's keychain, the ones of `gh`, npm, Docker, Claude Code and Codex, and a few more) and not your chats with Claude and Codex. The whole list is in [`src/rights.ts`](src/rights.ts). It also does not see environment variables with KEY, SECRET, TOKEN, PASS or CREDENTIAL in the name.
 
-Tower also checks your personal Codex settings. A read-only sandbox stays read-only. Extra denied folders stay closed and a ban on shell internet stays in place. Web search has its own Codex setting. Tower tells you if it has to close more or cannot read or combine a rule.
+With permission profiles and a sandbox that can close files, Tower also checks your personal Codex settings. A read-only sandbox stays read-only. Extra denied folders stay closed and a ban on shell internet stays in place. Web search has its own Codex setting. Tower tells you if it has to close more or cannot read or combine a rule.
 
 Chat checks the current permissions before reopening an idle job. If Codex still holds the old rules, you can read the messages without sending new ones. Close any connected chat and resume the job. Older versions of Codex need 30 idle minutes with no chat open. If this interrupts a review, `tower wait` shows the findings and moves the job to Needs you. Run it again to send those findings without paying for another review of the same change.
 
 **My own Codex setup** uses your Codex permissions. A job may read keys, sign-ins and chats while it reads the web unattended. Where Codex supports it, Tower still closes common GitHub sign-in files, its own service key and the settings file. **Full access removes those protections.** The job can then change files anywhere, including this setting, use your GitHub sign-in and push without review.
 
-With Tower's rights, Codex's automatic reviewer handles requests for more access, including for commits. This applies even when your personal setup gives full access and needs no Git approval. If you restrict approvals in a sandboxed setup, Tower keeps those rules and warns when a commit may be blocked or need your approval in Chat.
+With Tower's rights, Codex's automatic reviewer handles requests for more access, including for commits. This applies even when your personal setup gives full access and needs no Git approval. Where Tower can combine your rules, it keeps approval restrictions and warns when a commit may be blocked or need your approval in Chat.
+
+On the simple Windows sandbox, Tower's rights use workspace writes, internet and Codex's automatic reviewer. Tower names the personal rules it skips. Other sandboxes need a Codex version with permission profiles to use Tower's rights. On simple Windows or a Codex without profiles, choosing your own setup passes it through to Codex without adding file protections or writable folders.
 
 Even with Tower's rights, a job can reach an `.env` in a project, a key in `~/.zshrc`, or a program that signs in for you, like an ssh agent or Docker. When you continue a finished job yourself in Codex, its own read-only rights do not close your keys.
 
