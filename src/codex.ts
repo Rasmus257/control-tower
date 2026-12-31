@@ -176,6 +176,11 @@ export const needCodex = () => {
   return codex
 }
 
+/** Older app servers reject an unknown method while decoding the request. */
+export const unknownMethod = (method: string, error: Message['error']) =>
+  error?.code === -32601 ||
+  (error?.code === -32600 && error.message?.startsWith('Invalid request: unknown variant `' + method + '`,'))
+
 /** One question to a Codex of its own, for what needs no session. Nothing comes back when it cannot answer. */
 export const askOnce = <T>([file, ...before]: Program, method: string, params?: object, ifUnsupported?: T) =>
   new Promise<T | undefined>(done => {
@@ -195,12 +200,12 @@ export const askOnce = <T>([file, ...before]: Program, method: string, params?: 
     child.on('error', () => end()).on('exit', () => end())
     child.stdin.on('error', () => end())
     createInterface({ input: child.stdout }).on('line', line => {
-      const got = parse<{ id?: number; result?: T; error?: { code: number } }>(line)
+      const got = parse<Message & { result?: T }>(line)
       if (got?.id === 1) {
         say({ method: 'initialized' })
         say({ id: 2, method, params })
       }
-      if (got?.id === 2) end(got.error?.code === -32601 ? ifUnsupported : got.result)
+      if (got?.id === 2) end(unknownMethod(method, got.error) ? ifUnsupported : got.result)
     })
     say({ id: 1, method: 'initialize', params: CLIENT })
   })

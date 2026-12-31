@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { basename } from 'node:path'
 
 import { dropTree, newTree } from './branch.ts'
-import { type Codex, loadedIn, lookAtCodex, withCodex } from './codex.ts'
+import { type Codex, loadedIn, lookAtCodex, unknownMethod, withCodex } from './codex.ts'
 import { CACHE, folderOf, slash } from './home.ts'
 import { type Choice, inWords, modelsFor, type Size, type Wanted } from './models.ts'
 import { firstLine, parse, Stop } from './programs.ts'
@@ -157,7 +157,7 @@ const configFor = async (codex: Codex) => {
   const hasProfiles = await codex.call('permissionProfile/list', {}).then(
     () => true,
     error => {
-      if (error.cause?.code === -32601) return false
+      if (unknownMethod('permissionProfile/list', error.cause)) return false
       throw new Stop('Tower could not check which permissions your Codex supports. Try again')
     },
   )

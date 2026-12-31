@@ -132,6 +132,18 @@ test('a loaded job never resumes with earlier file rules, even if the personal p
   assert.equal(asked(pc, 'turn/start').at(-1)!.permissions, next.default_permissions)
 })
 
+test('a different invalid request cannot turn off the profile checks', async () => {
+  const { pc, service } = withCodex()
+  service({
+    profileError: { code: -32600, message: 'Invalid request: unknown variant `other`, expected one of `a`, `b`' },
+  })
+  await pc.tower(['settings', 'rights', 'codex'])
+  assert.match((await start(pc)).err, /could not check which permissions/)
+  assert.match((await pc.tower(['astra', pc.project, 'build'], 'x')).err, /could not read your Codex permissions/)
+  assert.deepEqual(asked(pc, 'thread/start'), [])
+  assert.ok(!pc.calls().some(call => call.args[0] === 'exec'))
+})
+
 test('a personal legacy sandbox still works with a warning when Codex has no profiles', async () => {
   const { pc, service } = withCodex()
   service({ isOld: true, config: { sandbox_mode: 'read-only' } }, { codex: { out: 'ok' } })

@@ -176,7 +176,7 @@ test('a Codex that is too old for that gets no job, and one that cannot do it on
   const pc = computer()
   repo(pc.project)
   pc.answer({ service: { trusted: [pc.project], isOld: true } })
-  assert.match((await start(pc)).err, /Codex is too old/)
+  assert.match((await start(pc)).err, /Codex is too old.*Update it/)
   assert.deepEqual(asked(pc, 'turn/start'), [])
   // The worktree and the branch that Tower made for it are gone again.
   assert.deepEqual(
@@ -185,7 +185,7 @@ test('a Codex that is too old for that gets no job, and one that cannot do it on
   )
   assert.match((await pc.tower(['astra', pc.project, 'review'], 'x')).err, /Codex is too old/)
   assert.ok(!pc.calls().some(call => call.args[0] === 'exec'))
-  pc.answer({ service: { trusted: [pc.project], sandbox: 'unelevated' } })
+  pc.answer({ service: { trusted: [pc.project], sandbox: 'unelevated', isOld: WINDOWS } })
   const { out } = await start(pc)
   const { config } = asked(pc, 'thread/start').at(-1)!
   assert.deepEqual(
@@ -193,7 +193,9 @@ test('a Codex that is too old for that gets no job, and one that cannot do it on
     WINDOWS ? [true, 'workspace-write', undefined] : [false, undefined, 'tower'],
   )
   assert.deepEqual(config.shell_environment_policy, { ignore_default_excludes: false })
-  pc.answer({ service: { sandbox: null }, codex: { out: 'fine' } })
+  if (WINDOWS)
+    assert.ok(pc.calls().some(call => call.args[0] === 'sandbox' && call.args.includes('sandbox_mode="workspace-write"')))
+  pc.answer({ service: { sandbox: null, isOld: WINDOWS }, codex: { out: 'fine' } })
   await pc.tower(['astra', pc.project, 'review'], 'x')
   const { args } = pc.calls().find(call => call.args[0] === 'exec')!
   assert.equal(args.includes('sandbox_mode="read-only"'), WINDOWS)

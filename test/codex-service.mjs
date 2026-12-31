@@ -43,6 +43,16 @@ export const configOf = ({ trusted = [], sandbox = 'elevated', config } = {}) =>
   ...config,
 })
 
+// Codex 0.132.0 rejects the method while decoding the request.
+export const profileError = service =>
+  service?.isOld
+    ? {
+        code: -32600,
+        message:
+          'Invalid request: unknown variant `permissionProfile/list`, expected one of `initialize`, `thread/start`, `thread/resume`',
+      }
+    : service?.profileError
+
 /** `answers()` is what the test wants right now: { slowToStart: ms, trusted: [folders], sandbox, isOld, isLoaded, flags, turn: { status, error, items }, fails: { method: message } } */
 export const serve = (address, keyFile, answers, log) => {
   const threads = new Map()
@@ -62,9 +72,11 @@ export const serve = (address, keyFile, answers, log) => {
     switch (method) {
       case 'config/read':
         return { config: configOf(answers()) }
-      case 'permissionProfile/list':
-        if (isOld) throw Object.assign(new Error('unknown method'), { code: -32601 })
+      case 'permissionProfile/list': {
+        const error = profileError(answers())
+        if (error) throw error
         return { data: [] }
+      }
       case 'thread/start': {
         const id = `01a2c200-0000-7000-8000-${String(threads.size + 1).padStart(12, '0')}`
         threads.set(id, {
