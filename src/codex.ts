@@ -34,7 +34,10 @@ const CONNECT_MS = 10_000
 /** On a computer busy with tests a program can take 40 seconds. */
 export const ANSWER_MS = 2 * 60_000
 /** How Tower introduces itself to Codex. */
-const CLIENT = { clientInfo: { name: 'control-tower', title: 'Tower', version: '1' } }
+const CLIENT = {
+  clientInfo: { name: 'control-tower', title: 'Tower', version: '1' },
+  capabilities: { experimentalApi: true },
+}
 const addressOf = (port?: number) => `ws://127.0.0.1:${port}`
 
 /**
@@ -94,10 +97,7 @@ const connect = (port: number) =>
     }
     socket.onopen = async () => {
       try {
-        const { userAgent } = await call<{ userAgent: string }>('initialize', {
-          ...CLIENT,
-          capabilities: { experimentalApi: true },
-        })
+        const { userAgent } = await call<{ userAgent: string }>('initialize', CLIENT)
         // Since 0.135 a config override on resume reloads an idle thread with no subscribers.
         const version = /\/(\d+)\.(\d+)\./.exec(userAgent)
         const reloadsIdle = !!version && (Number(version[1]) > 0 || Number(version[2]) >= 135)
@@ -199,9 +199,15 @@ export const unknownMethod = (method: string, error: Message['error']) =>
   error?.code === -32601 ||
   (error?.code === -32600 && error.message?.startsWith('Invalid request: unknown variant `' + method + '`,'))
 
-/** One question to a Codex of its own, for what needs no session. Nothing comes back when it cannot answer. */
-export const askOnce = <T>([file, ...before]: Program, method: string, params?: object, ifUnsupported?: T) =>
-  new Promise<T | undefined>(done => {
+/** One short-lived Codex for all the questions, without starting the background service. */
+export const askEach = <T>(
+  [file, ...before]: Program,
+  method: string,
+  params: (object | undefined)[],
+  ifUnsupported?: T,
+) =>
+  new Promise<(T | undefined)[]>(done => {
+    const answers: (T | undefined)[] = []
     const child = spawn(file, [...before, 'app-server'], {
       cwd: tmpdir(),
       env: codexEnv(),
@@ -209,24 +215,29 @@ export const askOnce = <T>([file, ...before]: Program, method: string, params?: 
       stdio: ['pipe', 'pipe', 'ignore'],
     })
     const say = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`)
-    const end = (answer?: T) => {
+    const end = () => {
       clearTimeout(timer)
       child.kill()
-      done(answer)
+      done(answers)
     }
     const timer = setTimeout(end, ANSWER_MS)
     child.on('error', () => end()).on('exit', () => end())
     child.stdin.on('error', () => end())
     createInterface({ input: child.stdout }).on('line', line => {
       const got = parse<Message & { result?: T }>(line)
-      if (got?.id === 1) {
-        say({ method: 'initialized' })
-        say({ id: 2, method, params })
-      }
-      if (got?.id === 2) end(unknownMethod(method, got.error) ? ifUnsupported : got.result)
+      if (!got || got.method) return
+      if (got.id === 1) say({ method: 'initialized' })
+      else if (got.id === answers.length + 2)
+        answers.push(unknownMethod(method, got.error) ? ifUnsupported : got.result)
+      else return
+      if (answers.length === params.length) end()
+      else say({ id: answers.length + 2, method, params: params[answers.length] })
     })
     say({ id: 1, method: 'initialize', params: CLIENT })
   })
+
+export const askOnce = async <T>(codex: Program, method: string, params?: object, ifUnsupported?: T) =>
+  (await askEach<T>(codex, method, [params], ifUnsupported))[0]
 
 /** The sessions that Codex has open right now. */
 export const loadedIn = async (codex: Codex) => (await codex.call<{ data: string[] }>('thread/loaded/list')).data

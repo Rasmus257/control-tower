@@ -73,7 +73,8 @@ export const serve = (address, keyFile, answers, log) => {
     } = answers()
     if (fails[method]) throw Error(fails[method])
     const thread = threads.get(params.threadId) ?? { turns: [] }
-    const last = thread.turns.at(-1) && { ...thread.turns.at(-1), ...turn }
+    const current = thread.turns.at(-1)
+    const last = current && (!turn?.id || turn.id === current.id) ? { ...current, ...turn } : current
     const loaded = one =>
       isLoaded ?? (!one.unloaded && !(one.immediate && turn?.status && turn.status !== 'inProgress'))
     const reload =

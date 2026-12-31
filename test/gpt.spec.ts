@@ -4,7 +4,8 @@ import { mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'no
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { computer, git, openPr, worker } from './helpers.ts'
+import type { Overview } from '../types/index.d.ts'
+import { computer, git, openPr, upFor, worker } from './helpers.ts'
 
 type Pc = ReturnType<typeof computer>
 const slash = (path: string) => path.replace(/\\/g, '/')
@@ -237,6 +238,42 @@ for (const [requested, actual, opens, effectiveProfile] of [
     assert.equal(asked(pc, 'turn/start').length, opens ? 2 : 1)
   })
 }
+
+test('a current Codex can limit personal full access on start, Chat and resume', async () => {
+  const { pc, service } = withCodex()
+  const config = { default_permissions: ':danger-full-access', approval_policy: 'never' }
+  const limited = { config, effectiveProfile: null, effectiveSandbox: { type: 'readOnly', networkAccess: false } }
+  service(limited)
+  await pc.tower(['settings', 'rights', 'codex'])
+  const first = await start(pc)
+  assert.equal(first.code, 0, first.err)
+  assert.match(first.out, /your own Codex setup[^]*read-only[^]*unable to commit/)
+  assert.doesNotMatch(first.out, /with full access/)
+  const idle = { ...limited, turn: { status: 'completed' }, chatOpen: true }
+  service(idle)
+  assert.equal(interactive(pc), 'true')
+  assert.deepEqual(asked(pc, 'thread/settings/update'), [])
+  assert.equal((await pc.tower(['resume', 'my-job'], 'next')).code, 0)
+  assert.deepEqual(asked(pc, 'turn/start').at(-1)!.sandboxPolicy, limited.effectiveSandbox)
+  assert.equal((await pc.tower(['stop', 'my-job'])).code, 0)
+  service({ ...idle, effectiveProfile: ':workspace', effectiveSandbox: { type: 'workspaceWrite' } })
+  assert.equal(interactive(pc), 'true')
+  const resumed = await pc.tower(['resume', 'my-job'], 'next')
+  assert.equal(resumed.code, 0, resumed.err)
+  assert.match(resumed.out, /your own Codex setup[^]*workspace[^]*unable to commit/)
+  assert.doesNotMatch(resumed.out, /with full access/)
+  assert.deepEqual(
+    asked(pc, 'thread/settings/update').map(p => p.permissions),
+    [':read-only'],
+  )
+  const turns = asked(pc, 'turn/start')
+  assert.ok(turns.every(p => p.permissions === undefined))
+  assert.equal(turns[2]!.sandboxPolicy, undefined, 'keep the active profile and its file rules')
+  service({ ...idle, effectiveSandbox: { type: 'externalSandbox' } })
+  assert.equal(interactive(pc), 'false')
+  assert.match((await pc.tower(['resume', 'my-job'], 'next')).err, /could not confirm.*sandbox/i)
+  assert.equal(asked(pc, 'turn/start').length, 3)
+})
 
 test('Chat checks extra workspace access with or without a profile name', async () => {
   const { pc, service } = withCodex()
@@ -862,6 +899,34 @@ test('looking never starts the service, and says so when a job was cut off with 
   service({ turn: { status: 'interrupted' } })
   await pc.tower(['resume', 'my-job'], 'go on')
   assert.equal(services(pc).length, 2)
+})
+
+test('after a reboot the panel reads saved turns without reopening jobs or trusting their reports', async () => {
+  const pc = computer()
+  const trusted = [pc.project]
+  pc.answer({ service: { trusted } })
+  const savedTurns: Record<string, object> = {}
+  for (const status of ['completed', 'failed', 'interrupted', 'missing']) {
+    assert.equal((await start(pc, status)).code, 0)
+    pc.report(status + '/report.md')
+    const id = asked(pc, 'turn/start').at(-1)!.threadId
+    if (status !== 'missing')
+      savedTurns[id] = { status, error: status === 'failed' ? { message: 'usage limit' } : null }
+  }
+  pc.answer({ service: { trusted, savedTurns, isOld: true } })
+  const file = join(pc.root, '.cache/control-tower/codex.json')
+  const old = JSON.parse(readFileSync(file, 'utf8'))
+  writeFileSync(file, JSON.stringify({ ...old, since: Date.now() - 10 * 60_000 }))
+  const { out } = await pc.tower(['status', pc.project, '--json'], '', { NODE_OPTIONS: upFor(120) })
+  const { jobs }: Overview = JSON.parse(out)
+  assert.deepEqual(Object.fromEntries(jobs.map(({ name, state, isOpen, now }) => [name, [state, isOpen, now]])), {
+    completed: ['done', false, ''],
+    failed: ['failed', false, 'usage limit'],
+    interrupted: ['stopped', false, ''],
+    missing: ['stopped', false, ''],
+  })
+  assert.equal(services(pc).length, 1)
+  assert.deepEqual(asked(pc, 'thread/resume'), [])
 })
 
 test('the service goes away by itself when it holds no session any more', async () => {

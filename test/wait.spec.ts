@@ -104,9 +104,9 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   const remote = gitHub(pc.root, pc.project)
   git(pc.project, 'push', '-q', remote, 'HEAD:refs/heads/main')
   const pr = { ...openPr, title: 'New page', url }
-  const isDone = (found: string) =>
+  const isDone = (found: string, more = {}) =>
     pc.answer({
-      service: { ...service, turn: { status: 'completed' } },
+      service: { ...service, turn: { status: 'completed' }, ...more },
       gh: { out: prs([{ ...pr, url: `${url}2`, title: 'Another' }, pr]) },
       'gh open': { out: JSON.stringify({ html_url: url }) },
       '-p': { out: found },
@@ -123,7 +123,9 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   assert.deepEqual([row()![1], row()![0].split('- ')[1]], ['Working', 'New page | my project | astra | new-page'])
   commit('')
   // Claude starts with the words for no problems, and has one all the same.
-  isDone('No problems found in the styles.\npage.js:1, it is empty')
+  const problem = 'No problems found in the styles.\npage.js:1, it is empty'
+  // The next turn must stay in progress until its commit and report exist.
+  isDone(problem, { turn: { id: 'turn-1', status: 'completed' } })
   pc.report('new-page/report.md', 'Status: done, first try')
   const first = follow('new-page', 5)
   // Claude's findings went back, and Astra works again. Not for ever, or a review that never comes would hang the test.
@@ -135,6 +137,7 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   // What it fixed is a new commit. Claude still finds something in that one, so it stays on this computer.
   const fixed = commit('let page\n')
   pc.report('new-page/report.md', 'Status: done')
+  isDone(problem)
   assert.match(
     await first,
     /^new-page: done\nOn the board it is under Needs you now\.\nWorkers wrote .+\nP-\w+\nClaude's review: No problems found in the styles\.\npage\.js:1, it is empty\nThat went back to Astra.+\nClaude's review of what Astra changed after the first one: No problems found in the styles\.\npage\.js:1, it is empty\nNot pushed, because Claude still finds problems in it\.\nIts report, written 0 min ago:\nStatus: done\nP-\w+$/,
@@ -163,6 +166,10 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   writeFileSync(file, JSON.stringify({ ...JSON.parse(saved), since: Date.now() - 10 * 60_000 }))
   await checkPanel().finally(() => writeFileSync(file, saved))
   await checkPanel({ NODE_OPTIONS: upFor(120) })
+  // The service exits before wait gets to the completed turn. Review and push must still happen.
+  process.kill(JSON.parse(saved).pid)
+  const thread = JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/astra/new-page.json'), 'utf8')).thread
+  isDone('No problems found.', { savedTurns: { [thread]: { status: 'completed' } } })
   assert.match(
     await follow('new-page', 5),
     /^new-page: done\nOn the board[^]+\nClaude's review: No problems found\.\nTower pushed its branch new-page\. PR: https:\/\/github\.com\/me\/web\/pull\/4\nPR: https:\/\/github\.com\/me\/web\/pull\/4, tests pass, New page\nIts report, written 0 min ago:\nStatus: done\nP-\w+$/,

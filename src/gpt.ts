@@ -3,10 +3,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { basename } from 'node:path'
 
 import { dropTree, newTree } from './branch.ts'
-import { type Codex, loadedIn, lookAtCodex, unknownMethod, withCodex } from './codex.ts'
+import { askEach, type Codex, loadedIn, lookAtCodex, unknownMethod, withCodex } from './codex.ts'
 import { CACHE, folderOf, slash } from './home.ts'
 import { type Choice, inWords, modelsFor, type Size, type Wanted } from './models.ts'
-import { firstLine, parse, Stop } from './programs.ts'
+import { findCodex, firstLine, parse, Stop } from './programs.ts'
 import { isSame, originalOf, topOf, treePlace } from './project.ts'
 import {
   buildRights,
@@ -104,8 +104,7 @@ const allGpt = () =>
         .filter(worker => !!worker)
     : []
 
-const lastTurn = async (codex: Codex, thread: string) =>
-  (await codex.call<{ data: Turn[] }>('thread/turns/list', { threadId: thread, limit: 1, itemsView: 'full' })).data[0]
+const lastTurn = ({ thread }: Gpt) => ({ threadId: thread, limit: 1, itemsView: 'full', deferImages: true })
 
 const stateFrom = ({ type, activeFlags = [] }: Status, turn?: Turn) => {
   if (type === 'active') return activeFlags.length > 0 ? 'blocked' : 'working'
@@ -116,9 +115,7 @@ const stateFrom = ({ type, activeFlags = [] }: Status, turn?: Turn) => {
 const statusIn = async (codex: Codex, threadId: string) =>
   (await codex.call<{ thread: { status: Status } }>('thread/read', { threadId })).thread.status
 
-const stateIn = async (codex: Codex, worker: Gpt, loaded: string[]): Promise<GptState> => {
-  const status = await statusIn(codex, worker.thread)
-  const turn = await lastTurn(codex, worker.thread)
+const describe = (status: Status, turn?: Turn, isOpen = false): GptState => {
   const flags = status.activeFlags ?? []
   return {
     state: stateFrom(status, turn),
@@ -128,33 +125,37 @@ const stateIn = async (codex: Codex, worker: Gpt, loaded: string[]): Promise<Gpt
     steps: (turn?.items ?? [])
       .filter(item => item.type === 'agentMessage' && item.text?.trim())
       .map(item => ({ at: item.startedAtMs ?? 0, text: firstLine(item.text!).slice(0, 200) })),
-    // Codex can put an idle one away. It comes back by itself, so it still counts as open.
-    isOpen: !worker.isClosed && (loaded.includes(worker.thread) || Date.now() - changed(worker) < HOUR),
+    isOpen,
   }
 }
 
-/** Its service only stops when nothing runs, so without one a worker is either finished or was cut off, like by a restart of the computer. */
-const AWAY: GptState = { state: 'stopped', waitingFor: '', problem: '', steps: [], isOpen: false, turn: '' }
+const stateIn = async (codex: Codex, worker: Gpt, loaded: string[]): Promise<GptState> => {
+  const status = await statusIn(codex, worker.thread)
+  const { data } = await codex.call<{ data: Turn[] }>('thread/turns/list', lastTurn(worker))
+  // Codex can put an idle one away. It comes back by itself, so it still counts as open.
+  const isOpen = !worker.isClosed && (loaded.includes(worker.thread) || Date.now() - changed(worker) < HOUR)
+  return describe(status, data[0], isOpen)
+}
+
+// A service can exit after the job finished or halfway through it. Only the saved turn tells us which.
+const savedStates = async (workers: Gpt[]) => {
+  const codex = findCodex()
+  const turns = codex && (await askEach<{ data: Turn[] }>(codex, 'thread/turns/list', workers.map(lastTurn)))
+  return workers.map((_, i) => describe({ type: 'notLoaded' }, turns?.[i]?.data?.[0]))
+}
 
 export const stateOf = async (worker: Gpt) =>
-  (await lookAtCodex((codex, loaded) => stateIn(codex, worker, loaded))) ?? AWAY
+  (await lookAtCodex((codex, loaded) => stateIn(codex, worker, loaded))) ?? (await savedStates([worker]))[0]!
 
 /** The ones from the last week. Older ones are on the board, and answer to their name. */
 export const recentGpt = async (): Promise<(Gpt & GptState)[]> => {
   const workers = allGpt().filter(worker => Date.now() - changed(worker) < WEEK)
+  if (!workers.length) return []
   const states =
-    workers.length === 0
-      ? []
-      : await lookAtCodex((codex, loaded) =>
-          Promise.all(
-            workers.map(worker =>
-              loaded.includes(worker.thread) || Date.now() - changed(worker) < HOUR
-                ? stateIn(codex, worker, loaded).catch(() => AWAY)
-                : { ...AWAY, state: 'done' },
-            ),
-          ),
-        )
-  return workers.map((worker, index) => ({ ...worker, ...(states?.[index] ?? AWAY) }))
+    (await lookAtCodex((codex, loaded) =>
+      Promise.all(workers.map(worker => stateIn(codex, worker, loaded).catch(() => describe({ type: 'notLoaded' })))),
+    )) ?? (await savedStates(workers))
+  return workers.map((worker, index) => ({ ...worker, ...states[index]! }))
 }
 
 const configFor = async (codex: Codex) => {
@@ -197,21 +198,24 @@ const settings = (
   const cannotApprove =
     approvalPolicy === 'never' ||
     (typeof approvalPolicy === 'object' && approvalPolicy.granular?.sandbox_approval === false)
-  const approvalWarning =
-    !build.full &&
-    (cannotApprove
-      ? 'Codex cannot approve access to Git under your policy. This job may be unable to commit.'
-      : approvals.approvalsReviewer === 'user' && 'Codex may wait for you to approve a commit. Open Chat to answer.')
+  const approvalWarning = cannotApprove
+    ? 'Codex cannot approve access to Git under your policy. This job may be unable to commit.'
+    : approvals.approvalsReviewer === 'user' && 'Codex may wait for you to approve a commit. Open Chat to answer.'
   return {
     revision: build.revision,
     warning: (sandbox: Opened['sandbox'], worktree?: string) => {
+      const full = build.full && sandbox?.type === 'dangerFullAccess'
+      const notice =
+        build.full && !full
+          ? `This job uses your own Codex setup${sandbox?.type === 'workspaceWrite' ? ' with workspace write access' : ''}.`
+          : build.warning
       const readOnly =
         sandbox?.type === 'readOnly' &&
         (cannotApprove
           ? 'This job is read-only and cannot write edits or a report.'
           : 'This job is read-only. Edits and its report need approval.')
       // Put access first, before any potentially long output from a Git hook.
-      const warning = [build.warning, readOnly, approvalWarning, worktree].filter(Boolean).join('\n')
+      const warning = [notice, readOnly, !full && approvalWarning, worktree].filter(Boolean).join('\n')
       return warning && `tower: ${warning}`
     },
     turn: { ...approvals, permissions: build.permissions },
@@ -282,16 +286,20 @@ const open = async (
   if ('threadId' in id && mode === 'reload' && !codex.unloaded.has(id.threadId))
     throw new Stop("Codex kept this job's earlier permissions. Close any chat connected to this job and try again.")
   const { permissions: expected, ...policy } = build.turn
-  const matches = () =>
-    expected === FULL ? opened.sandbox?.type === 'dangerFullAccess' : opened.activePermissionProfile?.id === expected
-  if ('threadId' in id && expected && !matches()) {
-    // A terminal can keep it loaded. Selecting full access by name can leave its old file restrictions in place.
+  const active = opened.activePermissionProfile?.id
+  const { permissions: profiles }: Config = build.params.config
+  // Switch out of Tower's own profile in a connected chat, but leave stricter limits set by Codex alone.
+  const switchProfile =
+    expected === FULL
+      ? active && Object.hasOwn(profiles ?? {}, active) && sandboxFits(build, opened)
+      : expected && active !== expected
+  if ('threadId' in id && switchProfile) {
     const change = expected === FULL ? { sandboxPolicy: { type: 'dangerFullAccess' } } : { permissions: expected }
     await codex.call('thread/settings/update', { ...id, ...policy, ...change })
     opened = await codex.call<Opened>(method, params)
   }
-  if (expected && !matches()) throw new Stop(TOO_OLD)
-  if (!expected && !sandboxFits(build, opened)) {
+  if (!sandboxFits(build, opened)) {
+    if (expected && expected !== FULL) throw new Stop(TOO_OLD)
     const full = opened.sandbox?.type === 'dangerFullAccess' ? ' Codex reports full access.' : ''
     const retry = !('threadId' in id)
       ? ''
@@ -300,7 +308,10 @@ const open = async (
         : ' Leave the job idle for 30 minutes with no chat open before trying again.'
     throw new Stop(`Tower could not confirm the requested sandbox.${full}${retry}`)
   }
-  return opened
+  // Pin the checked sandbox on resume. Replacing a named profile with its mode would lose file rules.
+  const permissions = expected === FULL && opened.sandbox?.type !== 'dangerFullAccess' ? undefined : expected
+  const sandboxPolicy = 'threadId' in id && !permissions && !opened.activePermissionProfile ? opened.sandbox : undefined
+  return { ...opened, turn: { ...policy, permissions, sandboxPolicy } }
 }
 
 /** People say "luna", Codex wants "gpt-6-luna". Its list starts with the newest, so that one wins. */
@@ -316,17 +327,15 @@ const choiceFor = async (codex: Codex, { size, model }: Wanted): Promise<Choice>
 const say = (
   codex: Codex,
   thread: string,
-  build: ReturnType<typeof settings>,
+  opened: Awaited<ReturnType<typeof open>>,
   choice: Choice | undefined,
   text: string,
-  sandboxPolicy?: Opened['sandbox'],
 ) =>
   codex.call('turn/start', {
     threadId: thread,
     input: [{ type: 'text', text }],
     // Said again, because in a terminal that joined it other rights can have been picked.
-    ...build.turn,
-    sandboxPolicy,
+    ...opened.turn,
     ...(choice && { model: choice[0], effort: choice[1] }),
   })
 
@@ -398,7 +407,7 @@ export const startGpt = async (
         brief,
         started: Date.now(),
       })
-      await say(codex, thread, build, choice, prompt(tree, branch))
+      await say(codex, thread, started, choice, prompt(tree, branch))
       await nameThread(codex, thread, name)
       return { id: thread, choice, warning: build.warning(started.sandbox, made?.warning), hasRemote: !!branch?.remote }
     })
@@ -425,9 +434,7 @@ export const tellGpt = async (
     const choice = wanted && (await choiceFor(codex, wanted))
     // A refused resume must leave both the current and previous reports in place.
     const { before, build, opened } = await load(codex, worker)
-    // Pin the checked sandbox for the turn. Replacing a named profile with its mode would lose file rules.
-    const sandbox = build.turn.permissions || opened.activePermissionProfile ? undefined : opened.sandbox
-    await begin(() => say(codex, worker.thread, build, choice, text + whenStopped, sandbox))
+    await begin(() => say(codex, worker.thread, opened, choice, text + whenStopped))
     updateGpt(worker, { brief: worker.brief, ...(wanted && { size: wanted.size }), isClosed: false })
     await nameThread(codex, worker.thread, worker.name)
     const result = `${worker.name} goes on${choice ? `\nAstra: ${inWords(choice)}.${before && ` Before: ${before}.`}` : ''}`
