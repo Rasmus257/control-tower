@@ -12,7 +12,11 @@ const PROFILE = 'tower'
 /** Codex merges project settings into named profiles. Skip each project layer for this session only. */
 export const withoutProject = (cwd: string) => {
   const projects: Record<string, { trust_level: string }> = {}
-  for (let dir = real(cwd); dir !== dirname(dir); dir = dirname(dir)) projects[dir] = { trust_level: 'untrusted' }
+  for (let dir = real(cwd); dir !== dirname(dir); dir = dirname(dir)) {
+    // Codex folds only ASCII letters in Windows trust keys.
+    const key = process.platform === 'win32' ? dir.replace(/[A-Z]/g, c => c.toLowerCase()) : dir
+    projects[key] = { trust_level: 'untrusted' }
+  }
   return { projects }
 }
 
