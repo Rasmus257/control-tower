@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 import type { Overview } from '../types/index.d.ts'
-import { computer, git, openPr, prs, upFor, worker } from './helpers.ts'
+import { computer, git, openPr, prs, readPanel, upFor, worker } from './helpers.ts'
 
 type Pc = ReturnType<typeof computer>
 const slash = (path: string) => path.replace(/\\/g, '/')
@@ -17,7 +18,7 @@ const asked = (pc: Pc, method: string) =>
     .map(call => call.params!)
 const services = (pc: Pc) => pc.calls().filter(call => call.args.includes('--listen'))
 const readers = (pc: Pc) => pc.calls().filter(call => call.args[0] === 'app-server' && !call.args.includes('--listen'))
-const jobIn = async (pc: Pc) => JSON.parse((await pc.tower(['status', pc.project, '--json'])).out).jobs[0]
+const jobIn = async (pc: Pc) => (await readPanel(pc)).jobs[0]!
 
 /** A computer where Codex trusts the project, which is in git. */
 const withCodex = () => {
@@ -742,6 +743,9 @@ test('a late failure stays visible after the turn ends', async () => {
   assert.deepEqual([state, now], ['failed', 'usage limit'])
   service({ isLoaded: false, turn: { status: 'failed', error: { message: 'usage limit' } } })
   assert.equal((await jobIn(pc)).isOpen, false, 'a panel read must not make an old job recent again')
+  const reads = asked(pc, 'thread/turns/list').length
+  assert.equal((await jobIn(pc)).now, 'usage limit')
+  assert.equal(asked(pc, 'thread/turns/list').length, reads)
   process.kill(JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/codex.json'), 'utf8')).pid)
   const before = readers(pc).length
   assert.equal((await jobIn(pc)).now, 'usage limit')
@@ -795,8 +799,8 @@ test('a folder without a remote sees its Astra job and linked PR without searchi
   const pr = { ...openPr, state: 'OPEN' }
   service({ flags: ['waitingOnApproval'] }, { gh: { out: JSON.stringify({ data: { linked0: pr } }) } })
   await pc.tower(['row', 'needs', `Fix login | my project | astra | my-job | ${pr.url}`])
-  const seen = JSON.parse((await pc.tower(['status', here, '--json'])).out)
-  assert.deepEqual([seen.jobs[0].waitingFor, seen.prs[0].url, seen.merged], ['permission prompt', pr.url, 0])
+  const seen = await readPanel(pc, here)
+  assert.deepEqual([seen.jobs[0]?.waitingFor, seen.prs[0]?.url, seen.merged], ['permission prompt', pr.url, 0])
   const query = pc
     .calls()
     .find(call => call.me === 'gh')!
@@ -804,7 +808,7 @@ test('a folder without a remote sees its Astra job and linked PR without searchi
   assert.doesNotMatch(query, /search\(|author:@me/)
   assert.ok(query.includes(pr.url))
   await pc.tower(['row', 'done', 'my-job'])
-  const closed = JSON.parse((await pc.tower(['status', here, '--json'])).out)
+  const closed = await readPanel(pc, here)
   assert.deepEqual([closed.jobs, closed.prs, closed.board.done], [[], [], []])
 })
 
@@ -909,6 +913,68 @@ test('looking never starts the service, and says so when a job was cut off with 
   assert.equal(services(pc).length, 2)
 })
 
+const panel = (pc: Pc, more = {}): Overview => {
+  const cli = fileURLToPath(new URL('../tower.mjs', import.meta.url))
+  return JSON.parse(
+    execFileSync(process.execPath, ['--experimental-strip-types', cli, 'status', pc.home, '--json'], {
+      env: { ...pc.env, ...more },
+      encoding: 'utf8',
+      timeout: 10_000,
+    }),
+  )
+}
+
+test('a live Codex that stops answering cannot take the rest of the panel down', async () => {
+  const { pc, service } = withCodex()
+  await start(pc)
+  service({ flags: ['waitingOnApproval'] })
+  assert.equal((await jobIn(pc)).state, 'blocked')
+  pc.board('## Working\n- Fix login | my project | claude | other\n')
+  const others = {
+    agents: { out: JSON.stringify([worker('other', 'working', pc.project)]) },
+    gh: { out: prs([openPr]) },
+  }
+  for (const hang of ['thread/loaded/list', 'thread/read', 'thread/turns/list']) {
+    service({ hang }, others)
+    const seen = panel(pc)
+    assert.equal(seen.jobs.find(job => job.name === 'my-job')?.state, 'blocked')
+    assert.equal(seen.jobs.find(job => job.name === 'other')?.state, 'working')
+    assert.equal(seen.prs[0]?.url, openPr.url)
+    assert.equal(seen.board.working[0]?.what, 'Fix login')
+  }
+  service({ turn: { status: 'completed' } })
+  assert.equal((await jobIn(pc)).state, 'done')
+  assert.equal(services(pc).length, 1)
+})
+
+test('a timed-out reader ends the process behind its launcher too', async t => {
+  const { askEach } = await import('../src/codex.ts')
+  const { isAlive } = await import('../src/programs.ts')
+  const pc = computer()
+  const file = join(pc.root, 'reader.pid')
+  const launcher = join(pc.root, 'launch.mjs')
+  const reader = `require('node:fs').writeFileSync(process.argv[1],String(process.pid));setTimeout(()=>{},60000)`
+  writeFileSync(
+    launcher,
+    `import { spawn } from 'node:child_process'
+    spawn(process.execPath, ['-e', ${JSON.stringify(reader)}, process.argv[2]], {stdio: 'inherit'})`,
+  )
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const answer = askEach([process.execPath, launcher, file], 'thread/turns/list', [{}], { timeoutMs: 2000 })
+  for (let i = 0; i < 1200 && !(existsSync(file) && readFileSync(file, 'utf8')); i++) await sleep(50)
+  t.mock.timers.tick(2000)
+  t.mock.timers.reset()
+  assert.deepEqual(await answer, [])
+  const pid = Number(readFileSync(file, 'utf8'))
+  assert.ok(Number.isInteger(pid) && pid > 1)
+  try {
+    for (let i = 0; i < 40 && isAlive(pid); i++) await sleep(50)
+    assert.equal(isAlive(pid), false)
+  } finally {
+    if (isAlive(pid)) process.kill(pid)
+  }
+})
+
 test('one silent Codex cannot hold up the panel or hide the last known result', async () => {
   const pc = computer()
   const trusted = [pc.project]
@@ -925,14 +991,11 @@ test('one silent Codex cannot hold up the panel or hide the last known result', 
     service: { silent: true },
   })
   const before = readers(pc).length
-  const cli = fileURLToPath(new URL('../tower.mjs', import.meta.url))
-  const out = execFileSync(process.execPath, ['--experimental-strip-types', cli, 'status', pc.home, '--json'], {
-    env: pc.env,
-    encoding: 'utf8',
-    timeout: 10_000,
-  })
-  const seen: Overview = JSON.parse(out)
-  assert.equal(readers(pc).length, before + 1)
+  const began = performance.now()
+  const seen = panel(pc)
+  // The deadline can even expire before the stand-in writes its first log line.
+  assert.ok(performance.now() - began >= 1900)
+  assert.ok(readers(pc).length <= before + 1)
   assert.deepEqual(
     seen.prs.map(pr => pr.url),
     [openPr.url],
@@ -946,9 +1009,14 @@ test('one silent Codex cannot hold up the panel or hide the last known result', 
     three: ['stopped', ''],
   })
   assert.equal(seen.jobs.find(job => job.name === 'known')?.waitingFor, 'permission prompt')
+  const missing = panel(pc, { TOWER_CODEX: join(pc.root, 'gone') })
+  assert.deepEqual(missing.jobs, seen.jobs)
+  assert.equal(missing.jobError, undefined)
   const thread = asked(pc, 'turn/start')[0]!.threadId
   pc.answer({ service: { savedTurns: { [thread]: { status: 'completed' } } } })
-  const next: Overview = JSON.parse((await pc.tower(['status', pc.home, '--json'])).out)
+  const attempts = readers(pc).length
+  const next = await readPanel(pc, pc.home)
+  assert.equal(readers(pc).length, attempts + 1)
   assert.equal(next.jobs.find(job => job.name === 'known')?.state, 'done')
 })
 
@@ -971,8 +1039,7 @@ test('after a reboot the panel reads saved turns without reopening jobs or trust
   const old = JSON.parse(readFileSync(file, 'utf8'))
   writeFileSync(file, JSON.stringify({ ...old, since: Date.now() - 10 * 60_000 }))
   const look = async () => {
-    const { out } = await pc.tower(['status', pc.project, '--json'], '', { NODE_OPTIONS: upFor(120) })
-    const { jobs }: Overview = JSON.parse(out)
+    const { jobs } = await readPanel(pc, pc.project, upFor(120))
     return Object.fromEntries(jobs.map(({ name, state, isOpen, now }) => [name, [state, isOpen, now]]))
   }
   const first = await look()
@@ -1008,6 +1075,21 @@ test('a resumed job needs its new saved turn, including when Chat can send it', 
   service({ isLoaded: false })
   assert.equal(interactive(pc), 'true')
   assert.equal(await afterExit('interrupted'), 'stopped')
+})
+
+test('an idle Chat can start an unseen turn after the panel sees a completed one', async () => {
+  const { pc, service } = withCodex()
+  await start(pc)
+  const thread = asked(pc, 'turn/start')[0]!.threadId
+  service({ chatOpen: true, turn: { status: 'completed' } })
+  assert.equal(interactive(pc), 'true')
+  assert.equal((await jobIn(pc)).state, 'done')
+  process.kill(JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/codex.json'), 'utf8')).pid)
+  service({ savedTurns: { [thread]: { id: 'later', status: 'interrupted' } } })
+  assert.equal((await jobIn(pc)).state, 'stopped')
+  const count = readers(pc).length
+  assert.equal((await jobIn(pc)).state, 'stopped')
+  assert.equal(readers(pc).length, count)
 })
 
 test('the service goes away by itself when it holds no session any more', async () => {

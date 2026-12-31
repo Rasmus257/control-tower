@@ -1,9 +1,10 @@
 // Workers built by Astra. Each one is a session of its own in Codex, so you can open it, and it goes on when you close it again.
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
+import { Worker } from 'node:worker_threads'
 
 import { dropTree, newTree } from './branch.ts'
-import { askEach, type Codex, loadedIn, lookAtCodex, unknownMethod, withCodex } from './codex.ts'
+import { activeService, askEach, type Codex, loadedIn, lookAtCodex, unknownMethod, withCodex } from './codex.ts'
 import { CACHE, folderOf, slash, writeCache } from './home.ts'
 import { type Choice, inWords, modelsFor, type Size, type Wanted } from './models.ts'
 import { findCodex, firstLine, parse, Stop } from './programs.ts'
@@ -74,6 +75,7 @@ export type GptState = {
 
 const DIR = `${CACHE}/astra`
 const HOUR = 60 * 60_000
+const PANEL_MS = 2000
 const fileOf = (name: string) => `${DIR}/${name}.json`
 
 /** A file for each, so two that start at the same moment never lose each other. */
@@ -133,11 +135,13 @@ const describe = (status: Status, turn?: Turn, isOpen = false): GptState => {
 
 const observed = (worker: Gpt, before: number, status: Status, turn?: Turn, isOpen = false) => {
   const result = describe(status, turn, isOpen)
-  const finished = status.type !== 'active'
-  if (finished && !['completed', 'failed', 'interrupted'].includes(turn?.status ?? '')) return result
+  // An idle Chat can start another turn without Tower seeing it before a restart.
+  const finished = status.type === 'notLoaded'
+  if (status.type !== 'active' && !['completed', 'failed', 'interrupted'].includes(turn?.status ?? '')) return result
   // Keep only what the panel shows, without copying a whole turn into the record.
   const summary = { ...result, steps: result.steps.slice(-1), isOpen: false }
-  if (JSON.stringify(worker.saved?.result) === JSON.stringify(summary)) return result
+  if (worker.saved?.finished === finished && JSON.stringify(worker.saved.result) === JSON.stringify(summary))
+    return result
   try {
     // A resume or another panel may have updated the record during the lookup.
     if (modified(worker) === before)
@@ -148,12 +152,14 @@ const observed = (worker: Gpt, before: number, status: Status, turn?: Turn, isOp
   return result
 }
 
-const stateIn = async (codex: Codex, worker: Gpt, loaded: string[]): Promise<GptState> => {
+export const stateIn = async (codex: Codex, worker: Gpt, loaded: string[], panel = false): Promise<GptState> => {
+  // Codex can put an idle one away. It comes back by itself, so it still counts as open.
+  const isLoaded = loaded.includes(worker.thread)
+  const isOpen = !worker.isClosed && (isLoaded || Date.now() - changed(worker) < HOUR)
+  if (panel && !isLoaded && worker.saved?.finished) return { ...worker.saved.result, isOpen }
   const before = modified(worker)
   const status = await statusIn(codex, worker.thread)
   const { data } = await codex.call<{ data: Turn[] }>('thread/turns/list', lastTurn(worker))
-  // Codex can put an idle one away. It comes back by itself, so it still counts as open.
-  const isOpen = !worker.isClosed && (loaded.includes(worker.thread) || Date.now() - changed(worker) < HOUR)
   return observed(worker, before, status, data[0], isOpen)
 }
 
@@ -165,7 +171,7 @@ const savedStates = async (workers: Gpt[], panel = false) => {
   const codex = pending.length && findCodex()
   const turns = codex
     ? await askEach<{ data: Turn[] }>(codex, 'thread/turns/list', pending.map(lastTurn), {
-        timeoutMs: panel ? 2000 : undefined,
+        timeoutMs: panel ? PANEL_MS : undefined,
       })
     : []
   let next = 0
@@ -180,14 +186,36 @@ const savedStates = async (workers: Gpt[], panel = false) => {
 export const stateOf = async (worker: Gpt) =>
   (await lookAtCodex((codex, loaded) => stateIn(codex, worker, loaded))) ?? (await savedStates([worker]))[0]!
 
+const lastKnown = (worker: Gpt) => worker.saved?.result ?? describe({ type: 'notLoaded' })
+
+// A frozen service can even hang the WebSocket close handshake. Keep its socket and timers off the panel's event loop.
+const liveStates = (workers: Gpt[]) =>
+  new Promise<GptState[]>(resolve => {
+    const states = workers.map(lastKnown)
+    const reader = new Worker(new URL('./gpt-live.ts', import.meta.url), { workerData: workers })
+    const finish = () => {
+      clearTimeout(timer)
+      void reader.terminate()
+      resolve(states)
+    }
+    const timer = setTimeout(finish, PANEL_MS)
+    reader.on('error', finish)
+    reader.on('message', (answer: { index: number; state: GptState } | null) => {
+      if (answer) states[answer.index] = answer.state
+      else finish()
+    })
+  })
+
 /** The ones from the last week. Older ones are on the board, and answer to their name. */
 export const recentGpt = async (): Promise<(Gpt & GptState)[]> => {
   const workers = allGpt().filter(worker => Date.now() - changed(worker) < WEEK)
   if (!workers.length) return []
-  const states =
-    (await lookAtCodex((codex, loaded) =>
-      Promise.all(workers.map(worker => stateIn(codex, worker, loaded).catch(() => describe({ type: 'notLoaded' })))),
-    )) ?? (await savedStates(workers, true))
+  let states: GptState[]
+  try {
+    states = await (activeService() ? liveStates(workers) : savedStates(workers, true))
+  } catch {
+    states = workers.map(lastKnown)
+  }
   return workers.map((worker, index) => ({ ...worker, ...states[index]! }))
 }
 

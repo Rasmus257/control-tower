@@ -1,4 +1,5 @@
 // Where Tower keeps your things: the board, the reports and your own rules. Never inside the plugin, an update replaces that.
+import { randomUUID } from 'node:crypto'
 import {
   existsSync,
   lstatSync,
@@ -105,10 +106,19 @@ export const readCache = <T>(name: string): T | null => {
 /** Swapped in whole, so another panel never reads half of it. */
 export const writeCache = (name: string, data: unknown) => {
   const file = join(CACHE, name)
-  const next = `${file}.${process.pid}`
+  const next = `${file}.${randomUUID()}`
   mkdirSync(CACHE, { recursive: true, mode: 0o700 })
   writeFileSync(next, JSON.stringify(data), { mode: 0o600, flag: 'wx' })
-  renameSync(next, file)
+  try {
+    renameSync(next, file)
+  } catch (error) {
+    try {
+      rmSync(next, { force: true })
+    } catch {
+      // Windows can still have it open. The next write uses a different name.
+    }
+    throw error
+  }
 }
 
 export const saveCache = (name: string, data: unknown) => {

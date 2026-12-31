@@ -1,5 +1,5 @@
 // Codex's own service, which holds Astra's sessions so they go on without a window. Tower has one running, on this computer only and behind a key.
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { CACHE, readCache } from './home.ts'
-import { findCodex, isAlive, parse, Stop, type Program } from './programs.ts'
+import { findCodex, isAlive, parse, Stop, TASKKILL, type Program } from './programs.ts'
 
 export type Codex = {
   call: <T>(method: string, params?: object) => Promise<T>
@@ -110,10 +110,14 @@ const connect = (port: number) =>
     }
   })
 
-const join = async () => {
+export const activeService = () => {
   const kept = readCache<Service>(SERVICE)
   // After a restart of the computer its number and its port can belong to another program.
-  const service = kept && kept.since > Date.now() - uptime() * 1000 ? kept : null
+  return kept && kept.since > Date.now() - uptime() * 1000 && isAlive(kept.pid) ? kept : null
+}
+
+const join = async () => {
+  const service = activeService()
   const until = Date.now() + CONNECT_MS
   // On a busy computer one try can fail, and a second service would not know the sessions of the first.
   for (let tries = 0; service && tries < 5 && Date.now() < until && isAlive(service.pid); tries++) {
@@ -211,19 +215,34 @@ export const askEach = <T>(
     const child = spawn(file, [...before, 'app-server'], {
       cwd: tmpdir(),
       env: codexEnv(),
+      detached: process.platform !== 'win32',
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'ignore'],
     })
     const say = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`)
-    const end = (signal?: NodeJS.Signals) => {
+    const end = () => {
       clearTimeout(timer)
       // A launcher can leave another process holding the pipes open past the deadline.
       child.stdin.destroy()
       child.stdout.destroy()
-      child.kill(signal)
+      child.kill()
       done(answers)
     }
-    const timer = setTimeout(() => end('SIGKILL'), timeoutMs)
+    const timer = setTimeout(() => {
+      // npm starts Codex as a child. Stop the whole reader before the launcher can exit.
+      if (child.pid && child.pid > 1) {
+        if (process.platform === 'win32')
+          spawnSync(TASKKILL, ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, timeout: 1500 })
+        else {
+          try {
+            process.kill(-child.pid, 'SIGKILL')
+          } catch {
+            // It exited as the timer fired.
+          }
+        }
+      }
+      end()
+    }, timeoutMs)
     child.on('error', () => end()).on('exit', () => end())
     child.stdin.on('error', () => end())
     createInterface({ input: child.stdout }).on('line', line => {

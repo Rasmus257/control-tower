@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
 import {
   chmodSync,
@@ -15,13 +16,16 @@ import { after } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
+import type { Overview } from '../types/index.d.ts'
+
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 const STAND_IN = at('./stand-in.mjs')
+const preload = (code: string) => `--import data:text/javascript,${encodeURIComponent(code)}`
 
 export const upFor = (seconds: number) =>
-  `--import data:text/javascript,${encodeURIComponent(
+  preload(
     `import os from 'node:os'; import { syncBuiltinESMExports } from 'node:module'; os.uptime = () => ${seconds}; syncBuiltinESMExports()`,
-  )}`
+  )
 
 const NPM_CMD = `@ECHO off
 GOTO start
@@ -145,6 +149,21 @@ export const computer = () => {
         child.stdin!.end(input)
       }),
   }
+}
+
+// On busy runners even starting a stand-in can take 40 seconds. Deadline tests run the CLI directly.
+export const readPanel = async (
+  pc: ReturnType<typeof computer>,
+  folder = pc.project,
+  options = pc.env.NODE_OPTIONS,
+): Promise<Overview> => {
+  const clock = preload(`if (process.argv[2] === 'status') {
+    const timer = globalThis.setTimeout
+    globalThis.setTimeout = (fn, ms, ...args) => timer(fn, ms === 2000 ? 60000 : ms, ...args)
+  }`)
+  const { code, out, err } = await pc.tower(['status', folder, '--json'], '', { NODE_OPTIONS: options + ' ' + clock })
+  assert.equal(code, 0, err)
+  return JSON.parse(out)
 }
 
 /** A row of `claude agents --json --all`. */

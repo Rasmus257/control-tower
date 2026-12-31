@@ -1,17 +1,30 @@
 // On its own: it runs inside this process to look faster than every 15 seconds, so it needs the environment for itself.
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { commandAnswer } from '../hooks/notice.ts'
-import type { Overview } from '../types/index.d.ts'
-import { computer, git, gitHub, openPr, prs, upFor, worker } from './helpers.ts'
+import { computer, git, gitHub, openPr, prs, readPanel, upFor, worker } from './helpers.ts'
 
 const pc = computer()
 const service = { trusted: [pc.project] }
 Object.assign(process.env, pc.env)
 const { follow } = await import('../src/workers.ts')
+
+test('a failed cache rename does not block the next write in the same wait', async () => {
+  const { CACHE, writeCache, readCache } = await import('../src/home.ts')
+  const target = join(CACHE, 'busy.json')
+  mkdirSync(target, { recursive: true })
+  assert.throws(() => writeCache('busy.json', 'first'))
+  renameSync(target, target + '-aside')
+  writeCache('busy.json', 'second')
+  assert.equal(readCache('busy.json'), 'second')
+  assert.deepEqual(
+    readdirSync(CACHE).filter(file => file.startsWith('busy.json.')),
+    [],
+  )
+})
 
 test('waiting ends when the worker stops, and gives up when nobody can say how it is doing', async () => {
   pc.report('my-job/report.md')
@@ -154,10 +167,8 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   isDone('No problems found.')
   pc.report('new-page/report.md', 'Status: done')
   // The panel can look first, while wait still needs the finished turn to review and push.
-  const checkPanel = async (env = {}) => {
-    const { code, out, err } = await pc.tower(['status', pc.project, '--json'], '', env)
-    assert.equal(code, 0, err)
-    const { jobs }: Overview = JSON.parse(out)
+  const checkPanel = async (options?: string) => {
+    const { jobs } = await readPanel(pc, pc.project, options)
     assert.equal(jobs.find(job => job.name === 'new-page')?.state, 'done')
   }
   // Only the first panel check needs an old service. Its fake start can predate the runner's boot.
@@ -165,7 +176,7 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   const saved = readFileSync(file, 'utf8')
   writeFileSync(file, JSON.stringify({ ...JSON.parse(saved), since: Date.now() - 10 * 60_000 }))
   await checkPanel().finally(() => writeFileSync(file, saved))
-  await checkPanel({ NODE_OPTIONS: upFor(120) })
+  await checkPanel(upFor(120))
   // The service exits before wait gets to the completed turn. Review and push must still happen.
   process.kill(JSON.parse(saved).pid)
   const thread = JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/astra/new-page.json'), 'utf8')).thread
