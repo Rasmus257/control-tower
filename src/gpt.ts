@@ -198,15 +198,23 @@ const settings = (
     (approvals.approvalPolicy === 'never'
       ? 'Codex cannot approve access to Git under your policy. This job may be unable to commit.'
       : approvals.approvalsReviewer === 'user' && 'Codex may wait for you to approve a commit. Open Chat to answer.')
-  const warning = [build.warning, approvalWarning].filter(Boolean).join('\n')
   return {
     revision: build.revision,
-    // The notice keeps Tower's messages even when they come before the final status.
-    warning: warning && `tower: ${warning}`,
+    warning: (sandbox: Opened['sandbox'], worktree?: string) => {
+      const readOnly =
+        sandbox?.type === 'readOnly' &&
+        (approvals.approvalPolicy === 'never'
+          ? 'This job is read-only and cannot write edits or a report.'
+          : 'This job is read-only. Edits and its report need approval.')
+      // Put access first, before any potentially long output from a Git hook.
+      const warning = [build.warning, readOnly, approvalWarning, worktree].filter(Boolean).join('\n')
+      return warning && `tower: ${warning}`
+    },
     turn: { ...approvals, permissions: build.permissions },
     params: {
       cwd,
       ...approvals,
+      ...(build.workspaceRoots && { runtimeWorkspaceRoots: [cwd, ...build.workspaceRoots] }),
       config: {
         ...withoutProject(cwd),
         ...build.settings,
@@ -228,14 +236,15 @@ const open = async (
   codex: Codex,
   build: ReturnType<typeof settings>,
   id: { threadId: string } | { model: string },
-  reload = false,
+  mode: 'open' | 'join' | 'reload' = 'open',
 ) => {
   const method = 'threadId' in id ? 'thread/resume' : 'thread/start'
-  const params = { ...id, ...build.params }
-  if ('threadId' in id && reload) codex.unloaded.delete(id.threadId)
+  // Config overrides unload an idle session and stop its background commands.
+  const params = mode === 'join' ? { ...id, excludeTurns: true } : { ...id, ...build.params }
+  if ('threadId' in id && mode === 'reload') codex.unloaded.delete(id.threadId)
   let opened = await codex.call<Opened>(method, params)
   // Full access and legacy sandboxes can keep the same name even if web search changed.
-  if ('threadId' in id && reload && !codex.unloaded.has(id.threadId))
+  if ('threadId' in id && mode === 'reload' && !codex.unloaded.has(id.threadId))
     throw new Stop("Codex kept this job's earlier permissions. Close any chat connected to this job and try again.")
   const { permissions: expected, ...policy } = build.turn
   const matches = () =>
@@ -276,7 +285,7 @@ const say = (
   })
 
 /** Opens it with its own settings. `before` is what it worked with last, empty when Codex does not say. */
-const load = async (codex: Codex, worker: Gpt) => {
+const load = async (codex: Codex, worker: Gpt, idleChat = false) => {
   const config = await configFor(codex)
   const build = settings(worker, config)
   const changed = worker.rightsVersion !== build.revision
@@ -286,9 +295,11 @@ const load = async (codex: Codex, worker: Gpt) => {
     throw new Stop(
       'This version of Codex keeps the earlier permissions until the job has been idle for 30 minutes with no chat open. Resume then.',
     )
-  const { model, reasoningEffort, sandbox } = await open(codex, build, { threadId: worker.thread }, reload)
+  const mode = reload ? 'reload' : idleChat && !changed ? 'join' : 'open'
+  const opened = await open(codex, build, { threadId: worker.thread }, mode)
+  const { model, reasoningEffort } = opened
   if (changed) updateGpt(worker, { rightsVersion: build.revision })
-  return { build, sandbox, before: model && reasoningEffort ? inWords([model, reasoningEffort]) : '' }
+  return { build, opened, before: model && reasoningEffort ? inWords([model, reasoningEffort]) : '' }
 }
 
 /**
@@ -340,8 +351,7 @@ export const startGpt = async (
       })
       await codex.call('thread/name/set', { threadId: thread, name })
       await say(codex, thread, build, choice, prompt(tree, branch))
-      const warnings = [made?.warning, build.warning]
-      return { id: thread, choice, warning: warnings.filter(Boolean).join('\n'), hasRemote: !!branch?.remote }
+      return { id: thread, choice, warning: build.warning(started.sandbox, made?.warning), hasRemote: !!branch?.remote }
     })
   })
 }
@@ -365,11 +375,11 @@ export const tellGpt = async (
     }
     const choice = wanted && (await choiceFor(codex, wanted))
     // A refused resume must leave both the current and previous reports in place.
-    const { before, build } = await load(codex, worker)
+    const { before, build, opened } = await load(codex, worker)
     await begin(() => say(codex, worker.thread, build, choice, text + whenStopped))
     updateGpt(worker, { brief: worker.brief, ...(wanted && { size: wanted.size }), isClosed: false })
     const result = `${worker.name} goes on${choice ? `\nAstra: ${inWords(choice)}.${before && ` Before: ${before}.`}` : ''}`
-    return { message: result, warning: build.warning }
+    return { message: result, warning: build.warning(opened.sandbox) }
   })
 
 /** Which rights the next message in it has. The simple sandbox on Windows has none with a name. */
@@ -381,11 +391,14 @@ const giveRights = async (codex: Codex, { thread }: Gpt, permissions: string) =>
 /** A terminal can send the next turn itself, so an idle session needs the same checks as a resume. */
 export const wakeGpt = async (worker: Gpt) =>
   withCodex(async codex => {
-    if (!worker.isClosed && (await statusIn(codex, worker.thread)).type === 'active') return true
+    const status = !worker.isClosed && (await statusIn(codex, worker.thread)).type
+    if (status === 'active') return true
     try {
-      const { build, sandbox } = await load(codex, worker)
+      const { build, opened } = await load(codex, worker, status === 'idle')
+      if (build.turn.permissions) return true
       const config: Config = build.params.config
-      return !config.sandbox_mode || sandbox?.type.toLowerCase() === config.sandbox_mode.replaceAll('-', '')
+      if (config.default_permissions) return opened.activePermissionProfile?.id === config.default_permissions
+      return opened.sandbox?.type.toLowerCase() === config.sandbox_mode?.replaceAll('-', '')
     } catch (error) {
       if (error instanceof Stop) return false
       throw error

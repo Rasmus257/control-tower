@@ -269,6 +269,39 @@ test('the notice keeps the rights from start, resume and a review that resumes w
   assert.match(answer, /your own Codex setup[^]*may wait for you to approve/)
 })
 
+test('a personal workspace on old Codex includes both job folders and its notice explains the missing worktree', async () => {
+  const project = join(pc.root, 'old-workspace')
+  mkdirSync(project)
+  git(project, 'init', '-q', '-b', 'main')
+  git(project, 'commit', '-q', '--allow-empty', '-m', 'first')
+  const config = { sandbox_mode: 'workspace-write', approval_policy: 'never' }
+  const old = { isOld: true, trusted: [project], config }
+  pc.answer({ service: old })
+  await pc.tower(['settings', 'rights', 'codex'])
+  const name = 'old-job'
+  const started = await pc.tower(['start', project, name, 'astra'], 'x')
+  assert.equal(started.code, 0, started.err)
+  pc.answer({ service: { ...old, turn: { status: 'completed' } } })
+  const text = started.out + '\n' + (await follow(name, 5))
+  const notice = await commandAnswer('<output-file>job.output</output-file>', async () => text)
+  assert.equal((await pc.tower(['resume', name], 'next')).code, 0)
+  for (const method of ['thread/start', 'thread/resume']) {
+    const params = pc
+      .calls()
+      .filter(call => call.args[0] === method)
+      .at(-1)!.params!
+    const roots = [project, join(pc.home, 'reports', name), join(project + '-worktrees', name)]
+    assert.deepEqual(
+      params.runtimeWorkspaceRoots?.map((path: string) => join(path)),
+      roots,
+    )
+    assert.equal(params.approvalPolicy, 'never')
+    assert.equal(params.config.sandbox_workspace_write, undefined)
+  }
+  assert.match(notice, /could not make the worktree.*nothing is pushed/)
+  assert.match(notice, /your own Codex setup/)
+})
+
 test('a failed turn keeps the latest review and push and adds the new brief only on retry', async () => {
   const { gptCalled, keepBranch, tellGpt } = await import('../src/gpt.ts')
   const project = join(pc.root, 'fresh-record')

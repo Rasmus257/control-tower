@@ -178,6 +178,22 @@ const interactive = (pc: Pc) => {
   }).trim()
 }
 
+test('Chat joins a loaded idle job without the overrides that stop its background commands', async () => {
+  const { pc, service } = withCodex()
+  await start(pc)
+  service({ turn: { status: 'completed' } })
+  assert.equal(interactive(pc), 'true')
+  const [join] = asked(pc, 'thread/resume')
+  assert.deepEqual(join, { threadId: asked(pc, 'turn/start')[0]!.threadId, excludeTurns: true })
+  assert.deepEqual(asked(pc, 'thread/settings/update'), [])
+  service({ turn: { status: 'completed' }, isLoaded: false })
+  assert.equal(interactive(pc), 'true')
+  assert.equal(asked(pc, 'thread/resume').at(-1)!.config.default_permissions, 'tower')
+  service({ turn: { status: 'completed' }, config: { approval_policy: 'never' } })
+  assert.equal(interactive(pc), 'true')
+  assert.equal(asked(pc, 'thread/resume').at(-1)!.approvalPolicy, 'never')
+})
+
 test('Chat leaves a running job alone but takes full access away when it is idle', async () => {
   const { pc, service } = withCodex()
   const config = { sandbox_mode: 'danger-full-access' }
@@ -249,6 +265,7 @@ test('a personal legacy sandbox still works with a warning when Codex has no pro
   const job = await start(pc)
   assert.equal(job.code, 0)
   assert.match(job.out, warning)
+  assert.match(job.out, /read-only.*report/i)
   assert.equal(asked(pc, 'thread/start')[0]!.config.sandbox_mode, 'read-only')
   assert.equal(asked(pc, 'turn/start')[0]!.sandboxPolicy, undefined)
   assert.match((await pc.tower(['astra', pc.project, 'build'], 'x')).err, warning)

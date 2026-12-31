@@ -223,7 +223,7 @@ Chat checks the current permissions before reopening an idle job. If Codex still
 
 With Tower's rights, Codex's automatic reviewer handles requests for more access, including for commits. This applies even when your personal setup gives full access and needs no Git approval. Where Tower can combine your rules, it keeps approval restrictions and warns when a commit may be blocked or need your approval in Chat.
 
-On the simple Windows sandbox, Tower's rights use workspace writes, internet and Codex's automatic reviewer. Tower names the personal rules it skips. Other sandboxes need a Codex version with permission profiles to use Tower's rights. On simple Windows or a Codex without profiles, choosing your own setup passes it through to Codex without adding file protections or writable folders.
+On the simple Windows sandbox, Tower's rights use workspace writes, internet and Codex's automatic reviewer. Tower names the personal rules it skips. Other sandboxes need a Codex version with permission profiles to use Tower's rights. On simple Windows or a Codex without profiles, choosing your own setup lets Codex apply your workspace rules to the project, worktree and report folder. Read-only stays read-only. Tower adds no file protections there.
 
 Even with Tower's rights, a job can reach an `.env` in a project, a key in `~/.zshrc`, or a program that signs in for you, like an ssh agent or Docker. When you continue a finished job yourself in Codex, its own read-only rights do not close your keys.
 

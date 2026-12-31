@@ -64,11 +64,25 @@ export const serve = (address, keyFile, answers, log) => {
     const last = thread.turns.at(-1) && { ...thread.turns.at(-1), ...turn }
     const loaded = one =>
       isLoaded ?? (!one.unloaded && !(one.immediate && turn?.status && turn.status !== 'inProgress'))
-    const reload = method === 'thread/resume' && !chatOpen && !beforeReload && !isOld && last?.status !== 'inProgress'
+    const reload =
+      method === 'thread/resume' &&
+      params.config &&
+      !chatOpen &&
+      !beforeReload &&
+      !isOld &&
+      last?.status !== 'inProgress'
     const profile = (!reload && loaded(thread) && thread.profile) || params.config?.default_permissions
+    const mode = (!reload && loaded(thread) && thread.mode) || params.config?.sandbox_mode
     const rights = {
       activePermissionProfile: profile ? { id: profile } : null,
-      sandbox: { type: profile === ':danger-full-access' ? 'dangerFullAccess' : 'workspaceWrite' },
+      sandbox: {
+        type:
+          profile === ':danger-full-access' || mode === 'danger-full-access'
+            ? 'dangerFullAccess'
+            : mode === 'read-only'
+              ? 'readOnly'
+              : 'workspaceWrite',
+      },
     }
     switch (method) {
       case 'initialize':
@@ -85,6 +99,7 @@ export const serve = (address, keyFile, answers, log) => {
         threads.set(id, {
           turns: [],
           profile,
+          mode,
           profiles: params.config.permissions,
           immediate: params.config.thread_unload_delay_secs === 0,
         })
@@ -98,6 +113,7 @@ export const serve = (address, keyFile, answers, log) => {
           })
         if (reload || !loaded(thread)) thread.profiles = params.config.permissions
         thread.profile = profile
+        thread.mode = mode
         return { ...rights, model: thread.model, reasoningEffort: thread.effort }
       case 'thread/settings/update':
         if (params.permissions && !params.permissions.startsWith(':') && !thread.profiles?.[params.permissions])

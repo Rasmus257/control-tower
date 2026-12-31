@@ -326,14 +326,13 @@ export const buildRights = (config: Config, more: string[], hasProfiles: boolean
     base = profile.extends
   }
   const legacy = config.default_permissions ? null : config.sandbox_workspace_write
+  const review =
+    config.approval_policy || config.approvals_reviewer ? [config.approval_policy, config.approvals_reviewer] : []
+  const definition = [config.default_permissions, config.sandbox_mode, legacy, chain, config.web_search, ...review]
   // An old definition must never match after the user edits a profile, including one it inherits.
   const version =
-    (!full && (config.default_permissions || config.sandbox_mode || legacy)) || config.web_search
-      ? '-' +
-        createHash('sha256')
-          .update(JSON.stringify([config.default_permissions, config.sandbox_mode, legacy, chain, config.web_search]))
-          .digest('hex')
-          .slice(0, 20)
+    (!full && (config.default_permissions || config.sandbox_mode || legacy)) || config.web_search || review.length
+      ? '-' + createHash('sha256').update(JSON.stringify(definition)).digest('hex').slice(0, 20)
       : ''
   const common = { ...ENVIRONMENT, web_search: config.web_search ?? 'live' }
   // Full access has no Git sandbox to approve. Tower's sandbox still needs its usual reviewer.
@@ -349,7 +348,9 @@ export const buildRights = (config: Config, more: string[], hasProfiles: boolean
       ? { default_permissions: config.default_permissions }
       : { sandbox_mode: config.sandbox_mode ?? 'workspace-write' }
     return {
-      revision: own ? 'personal-' + (full ? FULL : '') + version : 'simple',
+      revision: own ? 'personal-' + (full ? FULL : 'workspace') + version : 'simple',
+      // Codex applies the user's workspace rules to these folders, including read-only and deny rules.
+      workspaceRoots: own && !full ? more : undefined,
       settings: own
         ? { ...common, ...native }
         : { ...rights('build', { config, hasProfiles }, more), web_search: 'live' },
