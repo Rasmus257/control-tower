@@ -78,6 +78,90 @@ test('a project shows its own jobs, also from another checkout, and nothing of t
   assert.equal((await look(pc, relative(process.cwd(), pc.root))).scope, '')
 })
 
+test('a job follows the project that sent it, with only its own row, notes and PR', async () => {
+  const pc = computer()
+  const web = join(pc.root, 'web')
+  const copy = join(pc.root, 'copy')
+  const mod = join(pc.root, 'mod')
+  repo(web, 'https://github.com/me/web')
+  repo(pc.project, 'https://github.com/me/mod')
+  repo(copy, 'git@github.com:Me/Mod.git')
+  repo(mod, 'https://github.com/other/mod')
+  const start = await pc.tower(['start', web, 'web-fix', 'claude', 'easy', 'Fix login'], 'go', {}, pc.project)
+  assert.equal(start.code, 0, start.err)
+  const linked = { ...openPr, state: 'OPEN', title: 'Login' }
+  const mine = { ...openPr, url: 'https://github.com/me/mod/pull/2', repository: { name: 'mod' } }
+  const job = worker('web-fix', 'blocked', web, { pid: 5, waitingFor: 'permission prompt' })
+  const agents = [job, worker('web-other', 'working', web), { ...job, kind: 'interactive', status: 'waiting' }]
+  pc.answer({
+    agents: { out: JSON.stringify(agents) },
+    gh: { out: prs([mine], 3, { linked0: linked }) },
+  })
+  assert.equal((await look(pc)).board.working[0]?.what, 'Fix login')
+  pc.board(
+    `## Needs you\n- Fix login | web | claude | web-fix | ${linked.url}\n  keep me\n- Other | web | web-other | ${linked.url}2\n  private note\n`,
+  )
+  const seen = await look(pc, copy)
+  assert.deepEqual(
+    seen.jobs.map(j => [j.session, j.waitingFor]),
+    [[job.sessionId, 'permission prompt']],
+  )
+  assert.deepEqual(
+    seen.board.needs.map(row => row.job),
+    ['web-fix'],
+  )
+  assert.deepEqual(
+    seen.prs.map(pr => pr.url),
+    [mine.url, linked.url],
+  )
+  assert.equal(seen.merged, 3)
+  const query = pc
+    .calls()
+    .filter(call => call.me === 'gh')
+    .at(-1)!
+    .args.join(' ')
+  assert.ok(query.includes(linked.url) && !query.includes(linked.url + '2'))
+  assert.doesNotMatch(query, /repo:me\/web/)
+  const text = (await pc.tower(['status', pc.project])).out
+  assert.match(text, /worker \| web-fix \| blocked \| permission prompt/)
+  assert.match(text, /keep me/)
+  assert.doesNotMatch(text, /private note|web-other/)
+  assert.equal((await look(pc, mod)).jobs.length, 0)
+  for (const dir of [web, pc.home]) assert.equal((await look(pc, dir)).jobs.length, 3)
+  pc.answer({ gh: { out: prs([], 0, { linked0: { ...linked, state: 'MERGED' } }) } })
+  const later = await look(pc)
+  assert.deepEqual([later.board.needs.length, later.prs.length], [1, 0])
+  await pc.tower(['row', 'cancelled', 'web-fix'])
+  pc.answer({ agents: { out: JSON.stringify([job]) } })
+  const closed = await look(pc)
+  assert.deepEqual([closed.jobs.length, closed.board.done.length, closed.prs.length], [0, 0, 0])
+})
+
+test('an older worker joins each project that successfully resumes it, even without a row', async () => {
+  const pc = computer()
+  const other = join(pc.root, 'other')
+  const third = join(pc.root, 'third')
+  mkdirSync(other)
+  mkdirSync(third)
+  const agents = { out: JSON.stringify([worker('old-job', 'done', other)]) }
+  pc.answer({ agents, launch: { code: 1, err: 'failed' } })
+  assert.equal((await pc.tower(['resume', 'old-job'], 'go', {}, pc.project)).code, 1)
+  assert.deepEqual((await look(pc)).jobs, [])
+  pc.answer({ agents })
+  for (const dir of [pc.project, third]) assert.equal((await pc.tower(['resume', 'old-job'], 'go', {}, dir)).code, 0)
+  pc.answer({
+    agents: { out: JSON.stringify([worker('old-job', 'working', other), worker('old-job', 'working', third)]) },
+  })
+  assert.deepEqual(
+    (await look(pc)).jobs.map(job => job.project),
+    ['other'],
+  )
+  assert.equal((await look(pc, third)).jobs.length, 2)
+  pc.answer({ agents })
+  await pc.tower(['start', other, 'old-job', 'claude'], 'new', {}, pc.home)
+  assert.deepEqual((await look(pc)).jobs, [])
+})
+
 test('all projects means PRs from the accounts the projects here come from, and not from everywhere', async () => {
   const pc = computer()
   const code = join(pc.root, 'code')

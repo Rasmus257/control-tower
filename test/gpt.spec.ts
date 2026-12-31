@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { computer, git, worker } from './helpers.ts'
+import { computer, git, openPr, worker } from './helpers.ts'
 
 type Pc = ReturnType<typeof computer>
 const slash = (path: string) => path.replace(/\\/g, '/')
@@ -43,7 +43,7 @@ test("Astra's job is a session of its own in Codex, and no Claude is started for
   assert.ok(text.endsWith('THE JOB:\nFix "it" åäö 🚀'))
   assert.ok(text.includes(`Your worktree is ready at "${tree}", on your own branch my-job`))
   assert.match(text, /Never merge\. Never send a message to a person\./)
-  assert.equal(asked(pc, 'thread/name/set')[0]!.name, 'my-job')
+  assert.equal(asked(pc, 'thread/name/set')[0]!.name, 'my-job (open from Tower)')
   assert.deepEqual([pc.launches().length, services(pc).map(call => call.key)], [0, ['']])
   await start(pc, 'small', 'easy')
   assert.deepEqual([services(pc).length, asked(pc, 'turn/start')[1]!.model], [1, 'gpt-6.2-sol'])
@@ -202,6 +202,28 @@ test('it gets a message while it works, and more to do when it is done', async (
   )
 })
 
+test('a folder without a remote sees its Astra job and linked PR without searching all projects', async () => {
+  const { pc, service } = withCodex()
+  const here = join(pc.root, 'notes')
+  mkdirSync(here)
+  const started = await pc.tower(['start', pc.project, 'my-job', 'astra', 'easy', 'Fix login'], 'go', {}, here)
+  assert.equal(started.code, 0, started.err)
+  const pr = { ...openPr, state: 'OPEN' }
+  service({ flags: ['waitingOnApproval'] }, { gh: { out: JSON.stringify({ data: { linked0: pr } }) } })
+  await pc.tower(['row', 'needs', `Fix login | my project | astra | my-job | ${pr.url}`])
+  const seen = JSON.parse((await pc.tower(['status', here, '--json'])).out)
+  assert.deepEqual([seen.jobs[0].waitingFor, seen.prs[0].url, seen.merged], ['permission prompt', pr.url, 0])
+  const query = pc
+    .calls()
+    .find(call => call.me === 'gh')!
+    .args.join(' ')
+  assert.doesNotMatch(query, /search\(|author:@me/)
+  assert.ok(query.includes(pr.url))
+  await pc.tower(['row', 'done', 'my-job'])
+  const closed = JSON.parse((await pc.tower(['status', here, '--json'])).out)
+  assert.deepEqual([closed.jobs, closed.prs, closed.board.done], [[], [], []])
+})
+
 test('it is stopped by its name, and a name that works is not used twice', async () => {
   const { pc } = withCodex()
   await start(pc)
@@ -217,10 +239,12 @@ test('a closed job can be opened in other Codex apps, which do not know the righ
   const { pc, service } = withCodex()
   const stop = () => pc.tower(['stop', 'my-job'])
   const given = () => asked(pc, 'thread/settings/update').map(({ permissions }) => permissions)
+  const title = () => asked(pc, 'thread/name/set').at(-1)!.name
   await start(pc)
   assert.deepEqual(given(), [])
   await stop()
   assert.deepEqual(given(), [':read-only'])
+  assert.equal(title(), 'my-job')
   // Codex has put it away, so it is opened for this, with Tower's rights and not with wider ones.
   service({ turn: { status: 'completed' }, isLoaded: false })
   await stop()
@@ -229,6 +253,7 @@ test('a closed job can be opened in other Codex apps, which do not know the righ
   // More to do: it works with Tower's rights again.
   await pc.tower(['resume', 'my-job'], 'x')
   assert.equal(asked(pc, 'turn/start').at(-1)!.permissions, 'tower')
+  assert.equal(title(), 'my-job (open from Tower)')
   // An older Codex cannot do this, and closing works all the same.
   service({ turn: { status: 'completed' }, fails: { 'thread/settings/update': 'unknown method' } })
   assert.deepEqual([(await stop()).code, (await jobIn(pc)).isOpen], [0, false])

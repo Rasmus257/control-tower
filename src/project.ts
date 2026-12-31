@@ -3,7 +3,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
-import { HOME, real, slash } from './home.ts'
+import { isJobName } from './board.ts'
+import { HOME, readCache, real, saveCache, slash } from './home.ts'
 import { findGit, run } from './programs.ts'
 
 export type Scope = {
@@ -190,3 +191,29 @@ export const belongs = async (dir: string, scope: Scope, repo = repoOf) =>
   !scope.dir ||
   isInside(dir, scope.dir) ||
   (scope.repo !== '' && (await repo(dir)).toLowerCase() === scope.repo.toLowerCase())
+
+export const projectName = async (dir: string) => {
+  const top = topOf(dir)
+  return basename((await originalOf(top)) || top || dir).replaceAll('|', '/')
+}
+
+type Origin = { cwd: string; project: string; from: string[] }
+const originOf = (name: string) => {
+  const job = isJobName(name) ? readCache<Origin>(`from-${name}.json`) : null
+  return job && typeof job.cwd === 'string' && typeof job.project === 'string' && Array.isArray(job.from) ? job : null
+}
+const scopeKeys = ({ dir, repo }: Scope) => (dir ? [comparable(dir), repo.toLowerCase()].filter(Boolean) : [])
+
+/** A new job can reuse a name. Only a resume keeps the projects that sent it before. */
+export const rememberFrom = async (name: string, cwd: string, project?: string) => {
+  const scope = await scopeOf(process.cwd())
+  const old = !project && originOf(name)
+  const previous = old && isSame(old.cwd, cwd) ? old.from : []
+  const from = [...new Set([...previous, ...scopeKeys(scope)])]
+  saveCache(`from-${name}.json`, { cwd, project: project ?? (await projectName(cwd)), from })
+}
+
+export const sentFrom = (name: string, scope: Scope) => {
+  const job = originOf(name)
+  return job && scopeKeys(scope).some(key => job.from.includes(key)) ? job : undefined
+}

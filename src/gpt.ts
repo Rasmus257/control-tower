@@ -208,6 +208,9 @@ const say = (codex: Codex, thread: string, config: Config, choice: Choice | unde
     ...(choice && { model: choice[0], effort: choice[1] }),
   })
 
+const nameThread = (codex: Codex, threadId: string, name: string, closed = false) =>
+  codex.call('thread/name/set', { threadId, name: closed ? name : `${name} (open from Tower)` }).catch(() => {})
+
 /** Opens it with its own settings. `before` is what it worked with last, empty when Codex does not say. */
 const load = async (codex: Codex, worker: Gpt) => {
   const config = await configFor(codex, worker.cwd)
@@ -249,8 +252,8 @@ export const startGpt = async (
       const thread = started.thread.id
       const project = original || top
       keepGpt({ name, thread, cwd: slash(dir), project, tree, branch, size: wanted.size, brief, started: Date.now() })
-      await codex.call('thread/name/set', { threadId: thread, name })
       await say(codex, thread, config, choice, prompt(tree, branch))
+      await nameThread(codex, thread, name)
       const warnings = [made?.warning, canClose(config.windows) ? '' : CANNOT_CLOSE]
       return { id: thread, choice, warning: warnings.filter(Boolean).join('\n'), hasRemote: !!branch?.remote }
     })
@@ -281,6 +284,7 @@ export const tellGpt = async (
       return loaded.before
     })
     keepGpt({ ...worker, size: wanted?.size ?? worker.size, isClosed: false })
+    await nameThread(codex, worker.thread, worker.name)
     return `${worker.name} goes on${choice ? `\nAstra: ${inWords(choice)}.${before && ` Before: ${before}.`}` : ''}`
   })
 
@@ -305,6 +309,7 @@ const freeGpt = (worker: Gpt) =>
   withCodex(async codex => {
     if (!(await loadedIn(codex)).includes(worker.thread)) await load(codex, worker)
     await giveRights(codex, worker, ':read-only')
+    await nameThread(codex, worker.thread, worker.name, true)
   })
 
 export const stopGpt = async (worker: Gpt) => {

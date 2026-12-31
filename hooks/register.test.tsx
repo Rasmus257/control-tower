@@ -118,6 +118,37 @@ const PANE = {
   },
 } as const
 
+test('Chat on a job sent elsewhere opens that worker from Needs you', async ($, on) => {
+  const job = {
+    kind: 'worker',
+    name: 'web-fix',
+    project: 'web',
+    away: true,
+    session: 'abc',
+    builder: 'claude',
+    state: 'blocked',
+    waitingFor: 'permission prompt',
+    isOpen: true,
+    worktree: 'web-fix',
+    now: '',
+    started: Date.now(),
+  }
+  const working = [
+    { ...overview.board.needs[0], what: 'Fix login', project: 'web', job: job.name, away: true, link: '' },
+  ]
+  const data = { ...overview, jobs: [job], board: { ...overview.board, needs: [], working } }
+  const seen = around(on, command => (command === 'status' ? JSON.stringify(data) : command === 'open' ? 'opened' : ''))
+  await $.session.start(start)
+  await $.command.run(typed('tower-panel'))
+  await settle()
+  const ui = await $.ui.mount(PANE)
+  expect((await ui.find({ type: 'Text', text: /^web \/ web-fix$/ }))?.text).toBe('web / web-fix')
+  await ui.press({ key: 'chat abc' })
+  await settle()
+  expect(seen.ran.filter(argv => argv[2] === 'open').map(argv => argv[3])).toEqual(['abc'])
+  await ui.unmount()
+})
+
 test('what is left of one plan is shown before the other one has answered', async ($, on) => {
   const plan = (name: string, left: number) => JSON.stringify([{ name, left, resets: '', others: [] }])
   const seen = around(on, async (command, about) => {

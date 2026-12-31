@@ -77,6 +77,18 @@ test('a worker that waits for an answer moves to Needs you and is shown once', (
   ).toEqual(['Needs you: Fix the crash (Astra · Asks for permission in its chat)'])
 })
 
+test('only jobs sent elsewhere name their project, including permission prompts and loose workers', () => {
+  const away = { ...job, name: 'web-fix', project: 'web', away: true, session: 'abc', state: 'working' }
+  const working = [{ ...row, what: 'Fix login', project: 'web', away: true, builder: 'claude', job: away.name }]
+  const data = { ...base, jobs: [away], board: { ...base.board, working } }
+  expect(names(data)).toEqual(['Working: Fix login (Claude · 12 min · web)'])
+  expect(names({ ...base, jobs: [away] })).toEqual(['Working: web-fix (Claude · 12 min · web)'])
+  const blocked = { ...data, jobs: [{ ...away, waitingFor: 'permission prompt', state: 'blocked' }] }
+  expect(names(blocked)).toEqual(['Needs you: Fix login (Claude · Asks for permission in its chat · web)'])
+  expect(sections(blocked, now)[0]!.items[0]!.chat).toBe('abc')
+  expect(briefly(blocked, [], now)).toBe('Working: Fix login | web | web-fix blocked permission prompt')
+})
+
 test('a question is answered to Tower, and is shown once when Tower has put it on the board', () => {
   const jobs = [{ ...job, name: 'mod-crash', state: 'blocked' }]
   expect(names({ ...base, jobs })).toEqual(['Needs you: mod-crash (Claude · Waits for your answer)'])

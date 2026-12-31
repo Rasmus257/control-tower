@@ -6,7 +6,7 @@ import { HOME, makeHome, readHome } from './home.ts'
 import { firstLine, newMark } from './programs.ts'
 import { lastPlans } from './plans.ts'
 import { openPrs } from './prs.ts'
-import { scopeOf } from './project.ts'
+import { scopeOf, sentFrom } from './project.ts'
 import { PR_WORDS } from './shared.ts'
 
 const why = (error: unknown) => firstLine(error instanceof Error ? error.message : String(error))
@@ -31,9 +31,10 @@ export const status = async (folder: string, isJson: boolean) => {
   makeHome()
   const text = readHome('board.md')
   const scope = await scopeOf(folder)
-  const { board, own, unread } = readBoard(text, scope)
+  const { board, own, unread, finished } = readBoard(text, scope, name => sentFrom(name, scope)?.project)
+  const links = [...board.working, ...board.needs].filter(row => row.away).map(row => row.link)
   // When one of them fails, the rest is still worth showing.
-  const [jobs, prs] = await Promise.allSettled([openJobs(scope), openPrs(scope, folder)])
+  const [jobs, prs] = await Promise.allSettled([openJobs(scope, finished), openPrs(scope, folder, links)])
   const all: Overview = {
     scope: scope.name,
     repo: scope.repo,
