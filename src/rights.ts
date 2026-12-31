@@ -1,4 +1,5 @@
 // Only a build can use the user's own Codex permissions. Git and reviews always use Tower's.
+import { createHash } from 'node:crypto'
 import { existsSync, lstatSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -275,12 +276,16 @@ const limits = (config: Config) => {
     warnings.add('Tower turned off shell internet because it could not safely combine your Codex network rules.')
   }
   const bare = chain.length > 0 && !base
-  const write = !readOnly && (!bare || workspace['.'] === 'write') && !['read', 'deny'].includes(workspace['.'] ?? '')
+  const write = workspace['.'] === 'write' || (!readOnly && !bare && !workspace['.'])
+  if (readOnly && write) {
+    // :workspace also opens the temporary directories, which :read-only kept closed to writes.
+    for (const root of [':tmpdir', ':slash_tmp']) files[root] ??= files[':root'] === 'deny' ? 'deny' : 'read'
+  }
   if (bare) {
     for (const root of [':root', ':tmpdir', ':slash_tmp']) files[root] ??= 'deny'
   }
   if (workspace['.'] === 'write') delete workspace['.']
-  return { write, network, files, workspace, warning: [...warnings].join(' ') }
+  return { write, network, files, workspace, chain, warning: [...warnings].join(' ') }
 }
 
 /** A loaded thread can switch profiles, but Codex ignores new definitions on resume. */
@@ -289,7 +294,7 @@ export const buildRights = (config: Config, more: string[], hasProfiles: boolean
   const full = fullAccess(config)
   const strong = canClose(config.windows) && hasProfiles
   if (!own && canClose(config.windows) && !hasProfiles) throw new Stop(TOO_OLD)
-  const { write, network, files, workspace, warning } = limits(config)
+  const { write, network, files, workspace, chain, warning } = limits(config)
   const legacy = config.default_permissions ? null : config.sandbox_workspace_write
   const tower = towerProfile(write, more, network, files, workspace)
   const personal = {
@@ -304,11 +309,26 @@ export const buildRights = (config: Config, more: string[], hasProfiles: boolean
       ...deny(PRIVATE),
     },
   }
-  const standard = unusedName(config, PROFILE)
-  const custom = unusedName(config, 'tower-own')
+  // An old definition must never match after the user edits a profile, including one it inherits.
+  const version =
+    (!full && (config.default_permissions || config.sandbox_mode || legacy)) || config.web_search
+      ? '-' +
+        createHash('sha256')
+          .update(JSON.stringify([config.default_permissions, config.sandbox_mode, legacy, chain, config.web_search]))
+          .digest('hex')
+          .slice(0, 20)
+      : ''
+  const standard = unusedName(config, PROFILE + version)
+  const custom = unusedName(config, 'tower-own' + version)
   const permissions = own ? (full ? FULL : custom) : standard
   const notice = own ? `This job uses your own Codex setup${full ? ' with full access' : ''}.` : warning
   const common = { ...ENVIRONMENT, web_search: config.web_search ?? 'live' }
+  // Full access has no Git sandbox to approve. Tower's sandbox still needs its usual reviewer.
+  const policy = full && !own ? {} : config
+  const approvals = {
+    approvalPolicy: policy.approval_policy ?? 'on-request',
+    approvalsReviewer: policy.approvals_reviewer ?? 'auto_review',
+  }
   if (strong)
     return {
       settings: {
@@ -317,6 +337,8 @@ export const buildRights = (config: Config, more: string[], hasProfiles: boolean
         permissions: { [standard]: tower, ...(!full && { [custom]: personal }) },
       },
       turn: { permissions },
+      approvals,
+      full: own && full,
       warning: notice,
     }
 
@@ -328,6 +350,8 @@ export const buildRights = (config: Config, more: string[], hasProfiles: boolean
     return {
       settings: { ...common, default_permissions: config.default_permissions },
       turn: { permissions: config.default_permissions },
+      approvals,
+      full: false,
       warning: warningText,
     }
   const networkAccess = own ? (personal.network?.enabled ?? false) : network.enabled
@@ -351,6 +375,8 @@ export const buildRights = (config: Config, more: string[], hasProfiles: boolean
       sandbox_workspace_write: { network_access: networkAccess, writable_roots: writableRoots },
     },
     turn: { sandboxPolicy, permissions: undefined },
+    approvals,
+    full: own && full,
     warning: warningText,
   }
 }

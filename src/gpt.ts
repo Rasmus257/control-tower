@@ -183,15 +183,16 @@ const checkTrust = ({ projects = {} }: Config, dir: string, top: string, origina
 const settings = (
   { name, tree, cwd }: Pick<Gpt, 'name' | 'tree' | 'cwd'>,
   config: Awaited<ReturnType<typeof configFor>>,
-  forChat = false,
 ) => {
   const build = buildRights(config, [folderOf(name), tree].filter(Boolean), config.hasProfiles)
-  const approvals = {
-    approvalPolicy: config.approval_policy ?? 'on-request',
-    approvalsReviewer: config.approvals_reviewer ?? 'auto_review',
-  }
+  const { approvals } = build
+  const approvalWarning =
+    !build.full &&
+    (approvals.approvalPolicy === 'never'
+      ? 'Codex cannot approve access to Git under your policy. This job may be unable to commit.'
+      : approvals.approvalsReviewer === 'user' && 'Codex may wait for you to approve a commit. Open Chat to answer.')
   return {
-    warning: build.warning,
+    warning: [build.warning, approvalWarning].filter(Boolean).join('\n'),
     turn: { ...approvals, ...build.turn },
     params: {
       cwd,
@@ -199,8 +200,6 @@ const settings = (
       config: {
         ...withoutProject(cwd),
         ...build.settings,
-        // Reload idle jobs with fresh definitions. A terminal needs time to join the session Tower just opened.
-        ...(!forChat && { thread_unload_delay_secs: 0 }),
         project_doc_fallback_filenames: [...new Set([...(config.project_doc_fallback_filenames ?? []), 'CLAUDE.md'])],
       },
     },
@@ -219,13 +218,21 @@ const open = async (codex: Codex, build: ReturnType<typeof settings>, id: { thre
   const method = 'threadId' in id ? 'thread/resume' : 'thread/start'
   const params = { ...id, ...build.params }
   let opened = await codex.call<Opened>(method, params)
-  const expected = build.turn.permissions
+  const { permissions: expected, ...policy } = build.turn
   const matches = () =>
     expected === FULL ? opened.sandbox?.type === 'dangerFullAccess' : opened.activePermissionProfile?.id === expected
   if ('threadId' in id && expected && !matches()) {
     // A terminal can keep it loaded. Selecting full access by name can leave its old file restrictions in place.
     const change = expected === FULL ? { sandboxPolicy: { type: 'dangerFullAccess' } } : { permissions: expected }
-    await codex.call('thread/settings/update', { ...id, ...change })
+    try {
+      await codex.call('thread/settings/update', { ...id, ...policy, ...change })
+    } catch (error) {
+      if (error instanceof Stop && (error.cause as { code?: number })?.code === -32600)
+        throw new Stop(
+          "Codex still has this job's earlier permissions. Close its chat and resume after Codex unloads it.",
+        )
+      throw error
+    }
     opened = await codex.call<Opened>(method, params)
   }
   if (expected && !matches()) throw new Stop(TOO_OLD)
@@ -258,9 +265,9 @@ const say = (
   })
 
 /** Opens it with its own settings. `before` is what it worked with last, empty when Codex does not say. */
-const load = async (codex: Codex, worker: Gpt, forChat = false) => {
+const load = async (codex: Codex, worker: Gpt) => {
   const config = await configFor(codex)
-  const build = settings(worker, config, forChat)
+  const build = settings(worker, config)
   const { model, reasoningEffort } = await open(codex, build, { threadId: worker.thread })
   return { build, before: model && reasoningEffort ? inWords([model, reasoningEffort]) : '' }
 }
@@ -346,7 +353,7 @@ const giveRights = async (codex: Codex, { thread }: Gpt, permissions: string) =>
 /** Before a terminal joins it, because that would open it with other settings. */
 export const wakeGpt = async (worker: Gpt) =>
   withCodex(async codex => {
-    if (worker.isClosed || !(await loadedIn(codex)).includes(worker.thread)) await load(codex, worker, true)
+    if (worker.isClosed || !(await loadedIn(codex)).includes(worker.thread)) await load(codex, worker)
   })
 
 /**
@@ -365,8 +372,14 @@ export const stopGpt = async (worker: Gpt) => {
     if (state === 'working' || state === 'blocked')
       await codex.call('turn/interrupt', { threadId: worker.thread, turnId: turn })
     // Ending the work leaves its commands running, like a dev server.
-    if (loaded.includes(worker.thread))
-      await codex.call('thread/backgroundTerminals/clean', { threadId: worker.thread })
+    if (loaded.includes(worker.thread)) {
+      try {
+        await codex.call('thread/backgroundTerminals/clean', { threadId: worker.thread })
+      } catch (error) {
+        // Codex cleans the terminals itself if it unloads the thread after the interrupt.
+        if ((await loadedIn(codex)).includes(worker.thread)) throw error
+      }
+    }
   })
   keepGpt({ ...worker, isClosed: true })
   // It is closed either way. Without this only the Chat button opens it.

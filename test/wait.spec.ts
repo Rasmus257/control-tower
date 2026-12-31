@@ -148,6 +148,10 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   const more = commit('let page = 1\n')
   isDone('No problems found.')
   pc.report('new-page/report.md', 'Status: done')
+  // The panel can look first, while wait still needs the finished turn to review and push.
+  const file = join(pc.root, '.cache/control-tower/codex.json')
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), since: Date.now() - 10 * 60_000 }))
+  assert.equal((await pc.tower(['status', pc.project, '--json'])).code, 0)
   assert.match(
     await follow('new-page', 5),
     /^new-page: done\nOn the board[^]+\nClaude's review: No problems found\.\nTower pushed its branch new-page\. PR: https:\/\/github\.com\/me\/web\/pull\/4\nPR: https:\/\/github\.com\/me\/web\/pull\/4, tests pass, New page\nIts report, written 0 min ago:\nStatus: done\nP-\w+$/,

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -59,7 +59,7 @@ test('full access needs a personal choice and changes only at the next idle resu
   const turns = () => asked(pc, 'turn/start').map(turn => turn.permissions)
   const warning = /your own Codex setup.*full access/i
   assert.doesNotMatch((await start(pc)).out, warning)
-  assert.equal(asked(pc, 'thread/start')[0]!.config.thread_unload_delay_secs, 0)
+  assert.equal(asked(pc, 'thread/start')[0]!.config.thread_unload_delay_secs, undefined)
   assert.equal((await pick('codex')).code, 0)
   assert.match((await resume()).out, /still working/)
   assert.deepEqual(asked(pc, 'thread/settings/update'), [])
@@ -73,6 +73,63 @@ test('full access needs a personal choice and changes only at the next idle resu
     asked(pc, 'thread/settings/update').map(p => p.permissions ?? p.sandboxPolicy.type),
     ['dangerFullAccess', 'tower'],
   )
+})
+
+test('Tower can still review Git approvals when personal full access needs none', async () => {
+  const { pc, service } = withCodex()
+  const config = { sandbox_mode: 'danger-full-access', approval_policy: 'never', approvals_reviewer: 'user' }
+  service({ config })
+  assert.equal((await start(pc)).code, 0)
+  service({ config, turn: { status: 'completed' } })
+  await pc.tower(['settings', 'rights', 'codex'])
+  const resume = () => pc.tower(['resume', 'my-job'], 'x')
+  assert.equal((await resume()).code, 0)
+  await pc.tower(['settings', 'rights', 'tower'])
+  assert.equal((await resume()).code, 0)
+  assert.deepEqual(
+    asked(pc, 'turn/start').map(p => [p.approvalPolicy, p.approvalsReviewer]),
+    [
+      ['on-request', 'auto_review'],
+      ['never', 'user'],
+      ['on-request', 'auto_review'],
+    ],
+  )
+  assert.deepEqual(
+    asked(pc, 'thread/settings/update').map(p => p.approvalPolicy),
+    ['never', 'on-request'],
+  )
+})
+
+test('restricted approval policies stay in force and explain a blocked or waiting commit', async () => {
+  const { pc, service } = withCodex()
+  service({ config: { sandbox_mode: 'workspace-write', approval_policy: 'never' } })
+  assert.match((await start(pc)).out, /cannot approve.*commit/)
+  assert.equal(asked(pc, 'turn/start')[0]!.approvalPolicy, 'never')
+  service({ config: { sandbox_mode: 'workspace-write', approvals_reviewer: 'user' }, turn: { status: 'completed' } })
+  assert.match((await pc.tower(['resume', 'my-job'], 'x')).out, /wait for you.*commit/)
+  assert.equal(asked(pc, 'turn/start')[1]!.approvalsReviewer, 'user')
+})
+
+test('a loaded job never resumes with earlier file rules, even if the personal profile keeps its name', async () => {
+  const { pc, service } = withCodex()
+  const config = (path: string) => ({
+    default_permissions: 'local',
+    permissions: {
+      local: { extends: ':workspace', filesystem: { [path]: 'deny' } },
+    },
+  })
+  const resume = () => pc.tower(['resume', 'my-job'], 'x')
+  service({ config: config('~/old') })
+  await start(pc)
+  const update = { turn: { status: 'completed' }, config: config('~/new') }
+  service({ ...update, isLoaded: true })
+  assert.match((await resume()).err, /earlier permissions/)
+  assert.equal(asked(pc, 'turn/start').length, 1)
+  service({ ...update, isLoaded: false })
+  assert.equal((await resume()).code, 0)
+  const next = asked(pc, 'thread/resume').at(-1)!.config
+  assert.equal(next.permissions[next.default_permissions].filesystem['~/new'], 'deny')
+  assert.equal(asked(pc, 'turn/start').at(-1)!.permissions, next.default_permissions)
 })
 
 test('a personal legacy sandbox still works with a warning when Codex has no profiles', async () => {
@@ -128,6 +185,24 @@ test('a stricter custom profile can also request more writes without widening To
   assert.equal(selected.workspace_roots['/extra'], undefined)
   assert.equal(selected.filesystem[join('/extra', '.env')], 'deny')
   assert.ok(!JSON.stringify(selected).includes('"write"'))
+})
+
+test('a read-only base can allow workspace writes without making temporary folders writable', async () => {
+  const { pc, service } = withCodex()
+  service({
+    config: {
+      default_permissions: 'local',
+      permissions: {
+        local: { extends: ':read-only', filesystem: { ':workspace_roots': { '.': 'write', '.env': 'deny' } } },
+      },
+    },
+  })
+  assert.equal((await start(pc)).code, 0)
+  const { config } = asked(pc, 'thread/start')[0]!
+  const profile = config.permissions[config.default_permissions]
+  assert.deepEqual(profile.filesystem[':workspace_roots'], { '.': 'write', '.claude': 'read', '.env': 'deny' })
+  assert.equal(profile.network.enabled, false)
+  for (const dir of [':tmpdir', ':slash_tmp']) assert.equal(profile.filesystem[dir], 'read')
 })
 
 test('a scoped network rule never turns into unrestricted shell internet', async () => {
@@ -338,6 +413,16 @@ test('the panel sees how it is doing', async () => {
   assert.equal((await jobIn(pc)).worktree, 'my-job')
 })
 
+test('a late failure stays visible after the turn ends', async () => {
+  const { pc, service } = withCodex()
+  await start(pc)
+  const then = new Date(Date.now() - 2 * 60 * 60_000)
+  utimesSync(join(pc.root, '.cache/control-tower/astra/my-job.json'), then, then)
+  service({ turn: { status: 'failed', error: { message: 'usage limit' } } })
+  const { state, now } = await jobIn(pc)
+  assert.deepEqual([state, now], ['failed', 'usage limit'])
+})
+
 test('it gets a message while it works, and more to do when it is done', async () => {
   const { pc, service } = withCodex()
   const resume = (...size: string[]) => pc.tower(['resume', 'my-job', ...size], 'Use blue')
@@ -412,6 +497,15 @@ test('a closed job can be opened in other Codex apps, which do not know the righ
   service({ sandbox: 'unelevated', turn: { status: 'completed' } })
   await stop()
   assert.equal(given().length, before)
+})
+
+test('a job that unloads during interrupt still closes and gets read-only rights', async () => {
+  const { pc, service } = withCodex()
+  await start(pc)
+  service({ unloadOnInterrupt: true })
+  assert.equal((await pc.tower(['stop', 'my-job'])).code, 0)
+  assert.equal((await jobIn(pc)).isOpen, false)
+  assert.equal(asked(pc, 'thread/settings/update').at(-1)?.permissions, ':read-only')
 })
 
 test('what a job left running, like a dev server, ends when it is stopped', async () => {
