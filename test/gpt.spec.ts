@@ -178,7 +178,7 @@ const interactive = (pc: Pc) => {
   }).trim()
 }
 
-for (const [requested, actual, opens] of [
+for (const [requested, actual, opens, effectiveProfile] of [
   ['workspace-write', 'readOnly', true],
   ['danger-full-access', 'workspaceWrite', true],
   ['workspace-write', 'workspaceWrite', true],
@@ -186,19 +186,61 @@ for (const [requested, actual, opens] of [
   ['workspace-write', 'dangerFullAccess', false],
   ['workspace-write', 'externalSandbox', false],
   ['workspace-write', undefined, false],
+  [':workspace', 'readOnly', true, ':read-only'],
+  [':danger-full-access', 'dangerFullAccess', true, null],
+  [':danger-full-access', 'workspaceWrite', true, null],
+  [':read-only', 'workspaceWrite', false, ':read-only'],
+  [':workspace', undefined, false, ':workspace'],
 ] as const) {
   test(`Chat checks the sandbox for ${requested} when Codex reports ${actual}`, async () => {
     const { pc, service } = withCodex()
-    const setup = { isOld: true, config: { sandbox_mode: requested } }
+    const config = requested.startsWith(':') ? { default_permissions: requested } : { sandbox_mode: requested }
+    const setup = { isOld: true, config }
     service(setup)
     await pc.tower(['settings', 'rights', 'codex'])
     assert.equal((await start(pc)).code, 0)
-    service({ ...setup, turn: { status: 'completed' }, effectiveSandbox: { type: actual } })
+    service({ ...setup, turn: { status: 'completed' }, effectiveSandbox: { type: actual }, effectiveProfile })
     assert.equal(interactive(pc), String(opens), 'idle')
     assert.equal((await pc.tower(['stop', 'my-job'])).code, 0)
     assert.equal(interactive(pc), String(opens), 'closed')
   })
 }
+
+test('Chat checks extra workspace access with or without a profile name', async () => {
+  const { pc, service } = withCodex()
+  const setup = { isOld: true, config: { default_permissions: ':workspace' } }
+  service(setup)
+  await pc.tower(['settings', 'rights', 'codex'])
+  assert.equal((await start(pc)).code, 0)
+  const opens = (
+    effectiveSandbox: object,
+    effectiveProfile: string | null = null,
+    runtimeWorkspaceRoots?: string[],
+  ) => {
+    service({ ...setup, turn: { status: 'completed' }, effectiveProfile, effectiveSandbox, runtimeWorkspaceRoots })
+    return interactive(pc)
+  }
+  assert.equal(opens({ type: 'readOnly', networkAccess: true }), 'false')
+  assert.equal(opens({ type: 'workspaceWrite', writableRoots: 'unknown' }), 'false')
+  assert.equal(opens({ type: 'workspaceWrite', writableRoots: [pc.root] }), 'false')
+  assert.equal(opens({ type: 'workspaceWrite', writableRoots: [pc.project] }), 'true')
+  assert.equal(opens({ type: 'workspaceWrite' }, ':workspace', [pc.root]), 'false')
+  assert.equal(opens({ type: 'workspaceWrite' }, ':workspace', [pc.project]), 'true')
+})
+
+test('Chat requires the custom profile because read-only alone cannot confirm its denied paths', async () => {
+  const { pc, service } = withCodex()
+  const config = { default_permissions: 'local', permissions: { local: { filesystem: { '~/private': 'deny' } } } }
+  const setup = { isOld: true, config }
+  service(setup)
+  await pc.tower(['settings', 'rights', 'codex'])
+  assert.equal((await start(pc)).code, 0)
+  const idle = { ...setup, turn: { status: 'completed' }, effectiveSandbox: { type: 'readOnly' } }
+  service({ ...idle, effectiveProfile: null })
+  assert.equal(interactive(pc), 'false')
+  service({ ...idle, effectiveProfile: 'local' })
+  assert.equal(interactive(pc), 'true')
+})
 
 test('Chat joins a loaded idle job without the overrides that stop its background commands', async () => {
   const { pc, service } = withCodex()

@@ -68,6 +68,8 @@ export const serve = (address, keyFile, answers, log) => {
       fails = {},
       unloadOnInterrupt,
       effectiveSandbox,
+      effectiveProfile,
+      runtimeWorkspaceRoots,
     } = answers()
     if (fails[method]) throw Error(fails[method])
     const thread = threads.get(params.threadId) ?? { turns: [] }
@@ -81,9 +83,13 @@ export const serve = (address, keyFile, answers, log) => {
       !beforeReload &&
       !isOld &&
       last?.status !== 'inProgress'
-    const profile = (!reload && loaded(thread) && thread.profile) || params.config?.default_permissions
+    const profile =
+      effectiveProfile === undefined
+        ? (!reload && loaded(thread) && thread.profile) || params.config?.default_permissions
+        : effectiveProfile
     const mode = (!reload && loaded(thread) && thread.mode) || params.config?.sandbox_mode
     const rights = {
+      runtimeWorkspaceRoots,
       activePermissionProfile: profile ? { id: profile } : null,
       sandbox: effectiveSandbox ?? {
         type:

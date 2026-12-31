@@ -227,7 +227,8 @@ const settings = (
 type Opened = {
   thread: { id: string }
   activePermissionProfile?: { id: string } | null
-  sandbox?: { type: string }
+  runtimeWorkspaceRoots?: string[]
+  sandbox?: { type: string; networkAccess?: boolean; writableRoots?: string[] }
   model?: string
   reasoningEffort?: string | null
 }
@@ -388,11 +389,11 @@ const giveRights = async (codex: Codex, { thread }: Gpt, permissions: string) =>
   if (canClose(windows)) await codex.call('thread/settings/update', { threadId: thread, permissions })
 }
 
-// Codex can enforce a stricter mode. Config and the app server spell the modes differently.
+// The same three levels, from least to most access, in config and in the app server's reply.
 const SANDBOX_MODES = [
-  ['read-only', 'readOnly'],
-  ['workspace-write', 'workspaceWrite'],
-  ['danger-full-access', 'dangerFullAccess'],
+  { mode: 'read-only', profile: ':read-only', type: 'readOnly' },
+  { mode: 'workspace-write', profile: ':workspace', type: 'workspaceWrite' },
+  { mode: 'danger-full-access', profile: FULL, type: 'dangerFullAccess' },
 ] as const
 
 /** A terminal can send the next turn itself, so an idle session needs the same checks as a resume. */
@@ -403,11 +404,28 @@ export const wakeGpt = async (worker: Gpt) =>
     try {
       const { build, opened } = await load(codex, worker, status === 'idle')
       if (build.turn.permissions) return true
-      const config: Config = build.params.config
-      if (config.default_permissions) return opened.activePermissionProfile?.id === config.default_permissions
-      const requested = SANDBOX_MODES.findIndex(([mode]) => mode === config.sandbox_mode)
-      const actual = SANDBOX_MODES.findIndex(([, type]) => type === opened.sandbox?.type)
-      return actual >= 0 && actual <= requested
+      const { default_permissions, sandbox_mode }: Config = build.params.config
+      const requested = SANDBOX_MODES.findIndex(({ mode, profile }) =>
+        default_permissions ? profile === default_permissions : mode === sandbox_mode,
+      )
+      // The sandbox mode alone cannot confirm a custom profile's denied paths.
+      if (requested < 0) return !!default_permissions && opened.activePermissionProfile?.id === default_permissions
+      const actual = SANDBOX_MODES.findIndex(({ type }) => type === opened.sandbox?.type)
+      if (actual < 0 || actual > requested) return false
+      if (!default_permissions || default_permissions === FULL) return true
+      // The restricted built-ins grant neither shell internet nor extra writable folders.
+      const { networkAccess = false, writableRoots = [] } = opened.sandbox ?? {}
+      if (networkAccess !== false) return false
+      if (opened.sandbox?.type !== 'workspaceWrite') return true
+      const allowed = build.params.runtimeWorkspaceRoots ?? []
+      const withinJob = (roots: string[]) =>
+        Array.isArray(roots) && roots.every(root => typeof root === 'string' && allowed.some(dir => isSame(dir, root)))
+      const { runtimeWorkspaceRoots, activePermissionProfile } = opened
+      if (runtimeWorkspaceRoots && !withinJob(runtimeWorkspaceRoots)) return false
+      // For a confirmed workspace, writableRoots can also include Codex's internal memory folder.
+      return (
+        (!!runtimeWorkspaceRoots && activePermissionProfile?.id === default_permissions) || withinJob(writableRoots)
+      )
     } catch (error) {
       if (error instanceof Stop) return false
       throw error
