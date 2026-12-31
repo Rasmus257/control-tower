@@ -133,12 +133,12 @@ export const computer = () => {
       writeFileSync(join(home, 'reports', name), text)
     },
     has: (name: string) => existsSync(join(home, 'reports', name)),
-    tower: (args: string[], input = '', more: Record<string, string> = {}) =>
+    tower: (args: string[], input = '', more: Record<string, string> = {}, cwd = process.cwd()) =>
       new Promise<{ code: number; out: string; err: string }>(done => {
         const child = execFile(
           process.execPath,
           [at('../tower.mjs'), ...args],
-          { env: { ...env, ...more }, encoding: 'utf8' },
+          { cwd, env: { ...env, ...more }, encoding: 'utf8' },
           (error, out, err) => done({ code: error ? Number(error.code ?? 1) : 0, out: out.trim(), err: err.trim() }),
         )
         child.stdin!.end(input)
@@ -158,8 +158,8 @@ export const worker = (name: string, state: string, cwd: string, more = {}) => (
   ...more,
 })
 
-export const prs = (nodes: unknown[] = [], merged = 0) =>
-  JSON.stringify({ data: { merged: { issueCount: merged }, search: { nodes } } })
+export const prs = (nodes: unknown[] = [], merged = 0, linked: object = {}) =>
+  JSON.stringify({ data: { merged: { issueCount: merged }, search: { nodes }, ...linked } })
 
 /** An open PR, as GitHub tells about it. */
 export const openPr = {

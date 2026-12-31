@@ -17,14 +17,21 @@ type Node = {
   repository: { name: string }
   commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] }
 }
-type Answer = { data: { merged: { issueCount: number }; search: { nodes: (Node | null)[] } } }
+type Answer = {
+  merged: { issueCount: number }
+  search: { nodes: (Node | null)[] }
+  [key: `linked${number}`]: (Node & { state: string }) | null
+}
 
-const QUERY = `query($open: String!, $merged: String!) {
+const SEARCH = `query($open: String!, $merged: String!) {
   merged: search(query: $merged, type: ISSUE) { issueCount }
-  search(query: $open, type: ISSUE, first: 60) { nodes { ... on PullRequest {
-    title url isDraft updatedAt mergeable reviewDecision repository { name }
-    commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-  } } }
+  search(query: $open, type: ISSUE, first: 60) { nodes { ...pr } }`
+const query = (search: boolean, links: string[]) => `${search ? SEARCH : 'query {'}
+  ${links.map((url, i) => `linked${i}: resource(url: ${JSON.stringify(url)}) { ...pr }`).join('\n')}
+}
+fragment pr on PullRequest {
+  title url state isDraft updatedAt mergeable reviewDecision repository { name }
+  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }`
 
 const TESTS: Record<string, PrState> = {
@@ -43,29 +50,42 @@ export const prState = (pr: Pick<Node, 'isDraft' | 'mergeable' | 'reviewDecision
   return TESTS[pr.commits.nodes[0]?.commit.statusCheckRollup?.state ?? ''] ?? 'untested'
 }
 
-export const openPrs = async (scope: Scope, folder: string): Promise<{ prs: Pr[]; merged: number }> => {
-  if (scope.name && !scope.repo) return { prs: [], merged: 0 }
+export const openPrs = async (
+  scope: Scope,
+  folder: string,
+  linked: string[] = [],
+): Promise<{ prs: Pr[]; merged: number }> => {
+  const search = !scope.name || !!scope.repo
+  // Board text is hand-written. Only a complete PR URL may go into the query.
+  const links = [...new Set(linked)].filter(url => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(url))
+  if (!search && !links.length) return { prs: [], merged: 0 }
   const gh = findGh()
   if (!gh) throw new Stop("GitHub's program gh is not installed, so PRs are left out")
-  const from = scope.repo ? [`repo:${scope.repo}`] : (await ownersNear(folder)).map(owner => `user:${owner}`)
+  const from = scope.name ? [`repo:${scope.repo}`] : (await ownersNear(folder)).map(owner => `user:${owner}`)
   const mine = ['is:pr archived:false author:@me', ...from].join(' ')
   const weekAgo = new Date(Date.now() - WEEK).toISOString().slice(0, 10)
   const got = await run(gh, [
     'api',
     'graphql',
     '-f',
-    `query=${QUERY}`,
-    '-f',
-    `open=${mine} is:open sort:updated-desc`,
-    '-f',
-    `merged=${mine} is:merged merged:>=${weekAgo}`,
+    `query=${query(search, links)}`,
+    ...(search
+      ? ['-f', `open=${mine} is:open sort:updated-desc`, '-f', `merged=${mine} is:merged merged:>=${weekAgo}`]
+      : []),
   ])
-  if (!got.ok) throw new Stop(got.err || 'GitHub did not answer')
-  const data = parse<Answer>(got.out)?.data
-  if (!data?.search) throw new Stop('GitHub gave an answer that makes no sense')
+  const data = parse<{ data: Answer }>(got.out)?.data
+  // A stale link can fail while GitHub still answers the project search or other links.
+  const partial = links.length && (search ? data?.search : links.some((_, i) => data?.[`linked${i}`]))
+  if (!got.ok && !partial) throw new Stop(got.err || 'GitHub did not answer')
+  if (!data || (search && !data.search)) throw new Stop('GitHub gave an answer that makes no sense')
+  const nodes = search ? data.search.nodes : []
+  links.forEach((url, i) => {
+    const pr = data[`linked${i}`]
+    if (pr?.state === 'OPEN' && pr.url === url && !nodes.some(node => node?.url === url)) nodes.push(pr)
+  })
   return {
     merged: data.merged?.issueCount ?? 0,
-    prs: data.search.nodes
+    prs: nodes
       .filter((pr): pr is Node => !!pr?.url)
       .map(pr => ({
         project: pr.repository.name,

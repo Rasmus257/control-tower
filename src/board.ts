@@ -45,8 +45,9 @@ const isMine = ({ project }: Row, { name, repo }: Scope) =>
   !name || !project || [name, repo.split('/')[1]].some(one => one?.toLowerCase() === project.toLowerCase())
 
 /** The rows of one project or of all, the same as text with the notes under them, and the numbers of the lines that cannot be shown. */
-export const readBoard = (text: string, scope: Scope): { board: Board; own: string; unread: number[] } => {
+export const readBoard = (text: string, scope: Scope, sentProject?: (name: string) => string | undefined) => {
   const board: Board = { needs: [], working: [], dates: [], done: [] }
+  const finished = new Set<string>()
   const own: string[] = []
   const unread: number[] = []
   let part: Part | undefined
@@ -59,12 +60,19 @@ export const readBoard = (text: string, scope: Scope): { board: Board; own: stri
       const found = line.match(ROW)?.[1]
       const row = found && readRow(found)
       isOwn = row ? isMine(row, scope) : !scope.name
+      if (row && !isOwn && row.job) {
+        if (part === 'done') finished.add(row.job)
+        else if (sentProject?.(row.job)?.toLowerCase() === row.project.toLowerCase()) {
+          row.away = true
+          isOwn = true
+        }
+      }
       if (!row || (part === 'dates' && !row.date)) unread.push(index + 1)
       else if (isOwn) board[part].push(row)
     }
     if (isOwn && line.trim()) own.push(line)
   })
-  return { board, own: own.join('\n'), unread }
+  return { board, own: own.join('\n'), unread, finished }
 }
 
 /** So many finished jobs of one project stay on the board. */

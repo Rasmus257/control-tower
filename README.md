@@ -132,7 +132,7 @@ Claude Code does not update plugins like this one by itself. To let it, type `/p
 | "let GPT do it", "use Luna", "both, I want to pick" | decide more yourself |
 | `/tower-panel` | open the panel again |
 
-Open the chat **in a project** and it only handles that one. Open it **in the folder your projects are in** and it handles all of them, with your PRs from the GitHub accounts those projects come from.
+Open the chat **in a project** and it shows that project plus jobs you start or resume there, even when they work in another folder. Those jobs show their project name and linked PR. Open it **in the folder your projects are in** and it handles all of them, with your PRs from the GitHub accounts those projects come from.
 
 The first job in a new folder may be told that the folder is not trusted. Start a Claude chat there once and accept. For a GPT job, Tower opens the window where Codex asks you.
 
@@ -182,7 +182,7 @@ Pick another one in the panel's settings, or write it in `models.json`. Name onl
 
 The second word is how hard it thinks. For Claude you can name more models with commas: the next one takes over when you do not have the first, or it is busy.
 
-Tower calls the GPT builder Astra, after its model. A job for Astra is a session of its own in Codex. The Chat button opens it. When you stop a job, Tower asks Codex to switch it to read-only where supported. Check the permissions before continuing in another Codex app. When the job is done, Claude reads the diff and looks for problems. Small jobs skip that, unless there is a branch to push.
+Tower calls the GPT builder Astra, after its model. A job for Astra is a session of its own in Codex. If Codex says it cannot load the `tower` permission profile, use **Chat** in Tower. When you stop a job, Tower asks Codex to switch it to read-only where supported. Check the permissions before continuing in another Codex app. When the job is done, Claude reads the diff and looks for problems. Small jobs skip that, unless there is a branch to push.
 
 </details>
 

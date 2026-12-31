@@ -4,6 +4,8 @@ export type Job = {
   state: string
   waitingFor: string
   project: string
+  /** This project sent the job to another folder. */
+  away?: boolean
   started: number
   session: string
   isOpen: boolean
@@ -21,6 +23,7 @@ export type Pr = { project: string; title: string; url: string; state: PrState; 
 export type Row = {
   what: string
   project: string
+  away?: boolean
   builder: string
   date: string
   link: string

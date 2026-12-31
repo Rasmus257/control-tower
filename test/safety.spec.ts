@@ -120,7 +120,11 @@ test('only the user can supply Codex settings, even in a trusted project', async
   await pc.tower(['astra', sub, 'review'], 'x')
   for (const command of ['sandbox', 'exec']) {
     const { args } = pc.calls().find(call => call.args[0] === command)!
-    assert.ok(args.some(arg => arg.startsWith('projects=') && arg.includes(`${JSON.stringify(key)}={"trust_level"="untrusted"}`)))
+    assert.ok(
+      args.some(
+        arg => arg.startsWith('projects=') && arg.includes(`${JSON.stringify(key)}={"trust_level"="untrusted"}`),
+      ),
+    )
   }
 })
 

@@ -217,17 +217,17 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
   const workerOf = (row: Row) => workers.find(({ name }) => name === row.job)
   const waitingFor = (row: Row) => waiting.find(({ name }) => name === row.job)
 
-  // The project is named only when there are several.
-  const projectName = (project: string) => (scope === '' ? project : '')
-  const sub = (project: string, ...facts: string[]) => [...facts, projectName(project)].filter(Boolean).join(' · ')
+  type Project = Pick<Row, 'project' | 'away'>
+  const projectName = ({ project, away }: Project) => (!scope || away ? project : '')
+  const sub = (item: Project, ...facts: string[]) => [...facts, projectName(item)].filter(Boolean).join(' · ')
   // A worktree gets a line of its own, or a PR link and a button beside it would cut it off.
-  const about = (project: string, job: Job | undefined, ...facts: string[]) =>
-    job?.worktree
+  const about = (item: Row | Job, worktree: string | undefined, ...facts: string[]) =>
+    worktree
       ? {
           sub: facts.filter(Boolean).join(' · '),
-          where: [projectName(project), job.worktree].filter(Boolean).join(' / '),
+          where: [projectName(item), worktree].filter(Boolean).join(' / '),
         }
-      : { sub: sub(project, ...facts) }
+      : { sub: sub(item, ...facts) }
   /** The model, or only whose it is as long as that is not known. */
   const modelOf = (builder: string, job?: Job) => (job && sessions[job.session]?.model) || aiName(builder)
 
@@ -237,7 +237,7 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
   const dueItem = ({ row, words }: (typeof dates)[number]): Item => ({
     ...needsYou,
     title: row.what,
-    sub: sub(row.project, words),
+    sub: sub(row, words),
     link: row.link,
   })
   const waitItem = (job: Job): Item => {
@@ -247,7 +247,8 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
     return {
       ...needsYou,
       title: row?.what ?? job.name,
-      ...about(job.project, job, model, waitWords(job)),
+      ...about(job, job.worktree, model, waitWords(job)),
+      link: row?.away ? row.link : undefined,
       chat: isWorker ? job.session : '',
     }
   }
@@ -262,10 +263,10 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
     return {
       ...needsYou,
       title: row.what,
-      ...about(row.project, job, ...facts),
+      ...about(row, job?.worktree, ...facts),
       now: isRunning ? job.now : '',
       link: row.link,
-      chat: (isRunning ? job : asking)?.session,
+      chat: (isRunning || row.away ? job : asking)?.session,
     }
   }
   const workItem = (row: Row): Item => {
@@ -277,8 +278,8 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
       alt: isRunning ? 'Working' : 'Stopped',
       title: row.what,
       ...about(
-        row.project,
-        job,
+        row,
+        job?.worktree,
         modelOf(row.builder, job),
         isRunning ? ago(now - job.started) : 'Tower is checking it',
         used ? `${big(used.tokens)} tokens` : '',
@@ -300,7 +301,7 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
       icon: ICON.clock,
       alt: 'Waiting',
       title: row.what,
-      ...about(row.project, job, capital(facts.join(' · '))),
+      ...about(row, job?.worktree, capital(facts.join(' · '))),
       link: row.link,
       chat: job?.session,
     }
@@ -309,7 +310,7 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
     icon: builderLogo(job.builder, true),
     alt: 'Working',
     title: job.name,
-    ...about(job.project, job, modelOf(job.builder, job), ago(now - job.started)),
+    ...about(job, job.worktree, modelOf(job.builder, job), ago(now - job.started)),
     now: job.now,
     chat: job.session,
   })
@@ -317,7 +318,7 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
     icon: builderLogo(job.builder, false),
     alt: 'Idle',
     title: job.name,
-    ...about(job.project, job, modelOf(job.builder, job), 'Ready for a job'),
+    ...about(job, job.worktree, modelOf(job.builder, job), 'Ready for a job'),
     chat: job.session,
   })
 
@@ -348,7 +349,7 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
         icon: PR_LOOKS[pr.state].icon,
         alt: words,
         title: plain(pr.title),
-        sub: sub(pr.project, words),
+        sub: sub(pr, words),
         link: pr.url,
       }
     })
@@ -358,7 +359,7 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
       icon: calendar(days === 1 ? AMBER : BLUE),
       alt: 'Date',
       title: row.what,
-      sub: sub(row.project),
+      sub: sub(row),
       right: words,
       link: row.link,
     }))
@@ -371,7 +372,7 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
         icon,
         alt: name,
         title: row.what,
-        sub: sub(row.project),
+        sub: sub(row),
         right: row.builder && aiName(row.builder),
         link: row.link,
       }))

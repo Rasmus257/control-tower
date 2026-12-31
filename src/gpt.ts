@@ -330,6 +330,9 @@ const say = (
     ...(choice && { model: choice[0], effort: choice[1] }),
   })
 
+const nameThread = (codex: Codex, threadId: string, name: string, closed = false) =>
+  codex.call('thread/name/set', { threadId, name: closed ? name : `${name} (open from Tower)` }).catch(() => {})
+
 /** Opens it with its own settings. `before` is what it worked with last, empty when Codex does not say. */
 const load = async (codex: Codex, worker: Gpt, idleChat = false) => {
   const config = await configFor(codex)
@@ -395,8 +398,8 @@ export const startGpt = async (
         brief,
         started: Date.now(),
       })
-      await codex.call('thread/name/set', { threadId: thread, name })
       await say(codex, thread, build, choice, prompt(tree, branch))
+      await nameThread(codex, thread, name)
       return { id: thread, choice, warning: build.warning(started.sandbox, made?.warning), hasRemote: !!branch?.remote }
     })
   })
@@ -426,6 +429,7 @@ export const tellGpt = async (
     const sandbox = build.turn.permissions || opened.activePermissionProfile ? undefined : opened.sandbox
     await begin(() => say(codex, worker.thread, build, choice, text + whenStopped, sandbox))
     updateGpt(worker, { brief: worker.brief, ...(wanted && { size: wanted.size }), isClosed: false })
+    await nameThread(codex, worker.thread, worker.name)
     const result = `${worker.name} goes on${choice ? `\nAstra: ${inWords(choice)}.${before && ` Before: ${before}.`}` : ''}`
     return { message: result, warning: build.warning(opened.sandbox) }
   })
@@ -443,6 +447,7 @@ export const wakeGpt = async (worker: Gpt) =>
     if (status === 'active') return true
     try {
       await load(codex, worker, status === 'idle')
+      if (worker.isClosed) await nameThread(codex, worker.thread, worker.name)
       return true
     } catch (error) {
       if (error instanceof Stop) return false
@@ -489,6 +494,7 @@ const freeGpt = (worker: Gpt) =>
   withCodex(async codex => {
     if (!(await loadedIn(codex)).includes(worker.thread)) await load(codex, worker)
     await giveRights(codex, worker, ':read-only')
+    await nameThread(codex, worker.thread, worker.name, true)
   })
 
 export const stopGpt = async (worker: Gpt) => {

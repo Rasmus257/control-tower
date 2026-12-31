@@ -7,7 +7,7 @@ import { type Gpt, gptCalled, type GptState, recentGpt, stateOf } from './gpt.ts
 import { CACHE, slash } from './home.ts'
 import { endOfLog, ownParts, stepsIn } from './logs.ts'
 import { findClaude, isAlive, parse, run, Stop } from './programs.ts'
-import { belongs, originalOf, type Scope, topOf, worktreeOf } from './project.ts'
+import { belongs, isSame, originalOf, type Scope, sentFrom, topOf, worktreeOf } from './project.ts'
 
 type Chat = {
   kind: string
@@ -110,19 +110,25 @@ const treeOf = async ({ tree, cwd }: Gpt) => {
 }
 
 /** All workers, and the chats that are doing something. */
-export const openJobs = async (scope: Scope): Promise<Job[]> => {
+export const openJobs = async (scope: Scope, finished: Set<string>): Promise<Job[]> => {
   const [claude, gpt] = await Promise.all([allChats(), recentGpt()])
   const chats = withoutCopies([...claude, ...gpt.map(asChat)]).filter(chat => isWorker(chat) || chat.status !== 'idle')
   const isInScope = await Promise.all(chats.map(chat => belongs(chat.cwd, scope)))
   return Promise.all(
     chats
-      .filter((_, index) => isInScope[index])
-      .map(async chat => ({
+      .flatMap((chat, index) => {
+        if (isInScope[index]) return [{ chat, project: basename(slash(chat.cwd)), away: false }]
+        if (!isWorker(chat) || !chat.name || finished.has(chat.name)) return []
+        const job = sentFrom(chat.name, scope)
+        return job && isSame(job.cwd, chat.cwd) ? [{ chat, project: job.project, away: true }] : []
+      })
+      .map(async ({ chat, project, away }) => ({
         kind: isWorker(chat) ? 'worker' : 'chat',
         name: chat.name ?? 'Chat',
         state: chat.state ?? chat.status ?? '',
         waitingFor: chat.waitingFor ?? '',
-        project: basename(slash(chat.cwd)),
+        project,
+        ...(away && { away }),
         started: chat.startedAt,
         session: chat.sessionId ?? '',
         isOpen: isOpen(chat),
