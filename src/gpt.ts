@@ -193,9 +193,13 @@ const settings = (
 ) => {
   const build = buildRights(config, [folderOf(name), tree].filter(Boolean), config.hasProfiles)
   const { approvals } = build
+  const { approvalPolicy } = approvals
+  const cannotApprove =
+    approvalPolicy === 'never' ||
+    (typeof approvalPolicy === 'object' && approvalPolicy.granular?.sandbox_approval === false)
   const approvalWarning =
     !build.full &&
-    (approvals.approvalPolicy === 'never'
+    (cannotApprove
       ? 'Codex cannot approve access to Git under your policy. This job may be unable to commit.'
       : approvals.approvalsReviewer === 'user' && 'Codex may wait for you to approve a commit. Open Chat to answer.')
   return {
@@ -203,7 +207,7 @@ const settings = (
     warning: (sandbox: Opened['sandbox'], worktree?: string) => {
       const readOnly =
         sandbox?.type === 'readOnly' &&
-        (approvals.approvalPolicy === 'never'
+        (cannotApprove
           ? 'This job is read-only and cannot write edits or a report.'
           : 'This job is read-only. Edits and its report need approval.')
       // Put access first, before any potentially long output from a Git hook.
@@ -232,6 +236,36 @@ type Opened = {
   model?: string
   reasoningEffort?: string | null
 }
+// The same three levels, from least to most access, in config and in the app server's reply.
+const SANDBOX_MODES = [
+  { mode: 'read-only', profile: ':read-only', type: 'readOnly' },
+  { mode: 'workspace-write', profile: ':workspace', type: 'workspaceWrite' },
+  { mode: 'danger-full-access', profile: FULL, type: 'dangerFullAccess' },
+] as const
+
+const sandboxFits = (build: ReturnType<typeof settings>, opened: Opened) => {
+  const { default_permissions, sandbox_mode }: Config = build.params.config
+  const requested = SANDBOX_MODES.findIndex(({ mode, profile }) =>
+    default_permissions ? profile === default_permissions : mode === sandbox_mode,
+  )
+  // The sandbox mode alone cannot confirm a custom profile's denied paths.
+  if (requested < 0) return !!default_permissions && opened.activePermissionProfile?.id === default_permissions
+  const actual = SANDBOX_MODES.findIndex(({ type }) => type === opened.sandbox?.type)
+  if (actual < 0 || actual > requested) return false
+  if (!default_permissions || default_permissions === FULL) return true
+  // The restricted built-ins grant neither shell internet nor extra writable folders.
+  const { networkAccess = false, writableRoots = [] } = opened.sandbox ?? {}
+  if (networkAccess !== false) return false
+  if (opened.sandbox?.type !== 'workspaceWrite') return true
+  const allowed = build.params.runtimeWorkspaceRoots ?? []
+  const withinJob = (roots: string[]) =>
+    Array.isArray(roots) && roots.every(root => typeof root === 'string' && allowed.some(dir => isSame(dir, root)))
+  const { runtimeWorkspaceRoots, activePermissionProfile } = opened
+  if (runtimeWorkspaceRoots && !withinJob(runtimeWorkspaceRoots)) return false
+  // For a confirmed workspace, writableRoots can also include Codex's internal memory folder.
+  return (!!runtimeWorkspaceRoots && activePermissionProfile?.id === default_permissions) || withinJob(writableRoots)
+}
+
 /** Starts a session or opens it again, with its rights. An older Codex skips settings it does not know, and would give it more. */
 const open = async (
   codex: Codex,
@@ -257,6 +291,15 @@ const open = async (
     opened = await codex.call<Opened>(method, params)
   }
   if (expected && !matches()) throw new Stop(TOO_OLD)
+  if (!expected && !sandboxFits(build, opened)) {
+    const full = opened.sandbox?.type === 'dangerFullAccess' ? ' Codex reports full access.' : ''
+    const retry = !('threadId' in id)
+      ? ''
+      : codex.reloadsIdle
+        ? ' Close any connected chat and try again.'
+        : ' Leave the job idle for 30 minutes with no chat open before trying again.'
+    throw new Stop(`Tower could not confirm the requested sandbox.${full}${retry}`)
+  }
   return opened
 }
 
@@ -276,12 +319,14 @@ const say = (
   build: ReturnType<typeof settings>,
   choice: Choice | undefined,
   text: string,
+  sandboxPolicy?: Opened['sandbox'],
 ) =>
   codex.call('turn/start', {
     threadId: thread,
     input: [{ type: 'text', text }],
     // Said again, because in a terminal that joined it other rights can have been picked.
     ...build.turn,
+    sandboxPolicy,
     ...(choice && { model: choice[0], effort: choice[1] }),
   })
 
@@ -377,7 +422,9 @@ export const tellGpt = async (
     const choice = wanted && (await choiceFor(codex, wanted))
     // A refused resume must leave both the current and previous reports in place.
     const { before, build, opened } = await load(codex, worker)
-    await begin(() => say(codex, worker.thread, build, choice, text + whenStopped))
+    // Pin the checked sandbox for the turn. Replacing a named profile with its mode would lose file rules.
+    const sandbox = build.turn.permissions || opened.activePermissionProfile ? undefined : opened.sandbox
+    await begin(() => say(codex, worker.thread, build, choice, text + whenStopped, sandbox))
     updateGpt(worker, { brief: worker.brief, ...(wanted && { size: wanted.size }), isClosed: false })
     const result = `${worker.name} goes on${choice ? `\nAstra: ${inWords(choice)}.${before && ` Before: ${before}.`}` : ''}`
     return { message: result, warning: build.warning(opened.sandbox) }
@@ -389,43 +436,14 @@ const giveRights = async (codex: Codex, { thread }: Gpt, permissions: string) =>
   if (canClose(windows)) await codex.call('thread/settings/update', { threadId: thread, permissions })
 }
 
-// The same three levels, from least to most access, in config and in the app server's reply.
-const SANDBOX_MODES = [
-  { mode: 'read-only', profile: ':read-only', type: 'readOnly' },
-  { mode: 'workspace-write', profile: ':workspace', type: 'workspaceWrite' },
-  { mode: 'danger-full-access', profile: FULL, type: 'dangerFullAccess' },
-] as const
-
 /** A terminal can send the next turn itself, so an idle session needs the same checks as a resume. */
 export const wakeGpt = async (worker: Gpt) =>
   withCodex(async codex => {
     const status = !worker.isClosed && (await statusIn(codex, worker.thread)).type
     if (status === 'active') return true
     try {
-      const { build, opened } = await load(codex, worker, status === 'idle')
-      if (build.turn.permissions) return true
-      const { default_permissions, sandbox_mode }: Config = build.params.config
-      const requested = SANDBOX_MODES.findIndex(({ mode, profile }) =>
-        default_permissions ? profile === default_permissions : mode === sandbox_mode,
-      )
-      // The sandbox mode alone cannot confirm a custom profile's denied paths.
-      if (requested < 0) return !!default_permissions && opened.activePermissionProfile?.id === default_permissions
-      const actual = SANDBOX_MODES.findIndex(({ type }) => type === opened.sandbox?.type)
-      if (actual < 0 || actual > requested) return false
-      if (!default_permissions || default_permissions === FULL) return true
-      // The restricted built-ins grant neither shell internet nor extra writable folders.
-      const { networkAccess = false, writableRoots = [] } = opened.sandbox ?? {}
-      if (networkAccess !== false) return false
-      if (opened.sandbox?.type !== 'workspaceWrite') return true
-      const allowed = build.params.runtimeWorkspaceRoots ?? []
-      const withinJob = (roots: string[]) =>
-        Array.isArray(roots) && roots.every(root => typeof root === 'string' && allowed.some(dir => isSame(dir, root)))
-      const { runtimeWorkspaceRoots, activePermissionProfile } = opened
-      if (runtimeWorkspaceRoots && !withinJob(runtimeWorkspaceRoots)) return false
-      // For a confirmed workspace, writableRoots can also include Codex's internal memory folder.
-      return (
-        (!!runtimeWorkspaceRoots && activePermissionProfile?.id === default_permissions) || withinJob(writableRoots)
-      )
+      await load(codex, worker, status === 'idle')
+      return true
     } catch (error) {
       if (error instanceof Stop) return false
       throw error

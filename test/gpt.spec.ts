@@ -111,6 +111,33 @@ test('restricted approval policies stay in force and explain a blocked or waitin
   assert.equal(asked(pc, 'turn/start')[1]!.approvalsReviewer, 'user')
 })
 
+test('granular sandbox approvals control the commit and read-only warnings on start and resume', async () => {
+  const { pc, service } = withCodex()
+  const policy = (sandbox_approval: boolean) => ({ granular: { sandbox_approval, rules: true } })
+  const setup = (allowed: boolean) => ({
+    config: { approval_policy: policy(allowed), approvals_reviewer: 'user', sandbox_mode: 'read-only' },
+    effectiveSandbox: { type: 'readOnly' },
+  })
+  service(setup(false))
+  const first = await start(pc)
+  const resume = async (allowed: boolean) => {
+    service({ ...setup(allowed), turn: { status: 'completed' } })
+    return pc.tower(['resume', 'my-job'], 'next')
+  }
+  for (const result of [first, await resume(false)]) {
+    assert.match(result.out, /may be unable to commit/)
+    assert.match(result.out, /cannot write edits or a report/)
+    assert.doesNotMatch(result.out, /need approval|may wait for you/)
+  }
+  const allowed = await resume(true)
+  assert.match(allowed.out, /need approval[^]*may wait for you/)
+  assert.doesNotMatch(allowed.out, /may be unable to commit/)
+  assert.deepEqual(
+    asked(pc, 'turn/start').map(p => p.approvalPolicy),
+    [policy(false), policy(false), policy(true)],
+  )
+})
+
 test('a loaded job never resumes with earlier file rules, even if the personal profile keeps its name', async () => {
   const { pc, service } = withCodex()
   const config = (path: string) => ({
@@ -192,7 +219,7 @@ for (const [requested, actual, opens, effectiveProfile] of [
   [':read-only', 'workspaceWrite', false, ':read-only'],
   [':workspace', undefined, false, ':workspace'],
 ] as const) {
-  test(`Chat checks the sandbox for ${requested} when Codex reports ${actual}`, async () => {
+  test(`Chat and resume check the sandbox for ${requested} when Codex reports ${actual}`, async () => {
     const { pc, service } = withCodex()
     const config = requested.startsWith(':') ? { default_permissions: requested } : { sandbox_mode: requested }
     const setup = { isOld: true, config }
@@ -203,6 +230,11 @@ for (const [requested, actual, opens, effectiveProfile] of [
     assert.equal(interactive(pc), String(opens), 'idle')
     assert.equal((await pc.tower(['stop', 'my-job'])).code, 0)
     assert.equal(interactive(pc), String(opens), 'closed')
+    const result = await pc.tower(['resume', 'my-job'], 'next')
+    assert.equal(result.code, opens ? 0 : 1, result.err)
+    if (!opens) assert.match(result.err, /could not confirm.*sandbox/i)
+    if (!opens && actual === 'dangerFullAccess') assert.match(result.err, /full access/)
+    assert.equal(asked(pc, 'turn/start').length, opens ? 2 : 1)
   })
 }
 
@@ -240,6 +272,8 @@ test('Chat requires the custom profile because read-only alone cannot confirm it
   assert.equal(interactive(pc), 'false')
   service({ ...idle, effectiveProfile: 'local' })
   assert.equal(interactive(pc), 'true')
+  assert.equal((await pc.tower(['resume', 'my-job'], 'next')).code, 0)
+  assert.equal(asked(pc, 'turn/start').at(-1)!.sandboxPolicy, undefined)
 })
 
 test('Chat joins a loaded idle job without the overrides that stop its background commands', async () => {
@@ -332,6 +366,13 @@ test('a personal legacy sandbox still works with a warning when Codex has no pro
   assert.match(job.out, /read-only.*report/i)
   assert.equal(asked(pc, 'thread/start')[0]!.config.sandbox_mode, 'read-only')
   assert.equal(asked(pc, 'turn/start')[0]!.sandboxPolicy, undefined)
+  const sandbox = { type: 'readOnly', networkAccess: false }
+  service(
+    { isOld: true, config: { sandbox_mode: 'read-only' }, turn: { status: 'completed' }, effectiveSandbox: sandbox },
+    { codex: { out: 'ok' } },
+  )
+  assert.equal((await pc.tower(['resume', 'my-job'], 'next')).code, 0)
+  assert.deepEqual(asked(pc, 'turn/start')[1]!.sandboxPolicy, sandbox)
   assert.match((await pc.tower(['astra', pc.project, 'build'], 'x')).err, warning)
   assert.match((await pc.tower(['astra', pc.project, 'review'], 'x')).err, /too old/)
 })

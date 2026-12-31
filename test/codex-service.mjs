@@ -95,7 +95,7 @@ export const serve = (address, keyFile, answers, log) => {
         type:
           profile === ':danger-full-access' || mode === 'danger-full-access'
             ? 'dangerFullAccess'
-            : mode === 'read-only'
+            : profile === ':read-only' || mode === 'read-only'
               ? 'readOnly'
               : 'workspaceWrite',
       },

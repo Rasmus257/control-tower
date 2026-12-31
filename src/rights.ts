@@ -169,7 +169,7 @@ export type Config = Selectors & {
     exclude_slash_tmp?: boolean
     exclude_tmpdir_env_var?: boolean
   } | null
-  approval_policy?: string | object | null
+  approval_policy?: string | { granular: { sandbox_approval: boolean } } | null
   approvals_reviewer?: string | null
   web_search?: string | null
 }

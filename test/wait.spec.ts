@@ -300,6 +300,19 @@ test('a personal workspace on old Codex includes both job folders and its notice
   }
   assert.match(notice, /could not make the worktree.*nothing is pushed/)
   assert.match(notice, /your own Codex setup/)
+
+  // A chat switched the loaded session to full access before the review finished.
+  writeFileSync(join(project, 'page.js'), 'first')
+  pc.report(name + '/report.md', 'Status: done, original report')
+  pc.answer({
+    service: { ...old, turn: { status: 'completed' }, chatOpen: true, effectiveSandbox: { type: 'dangerFullAccess' } },
+    '-p': { out: 'Check the title' },
+  })
+  const turns = () => pc.calls().filter(call => call.args[0] === 'turn/start').length
+  const before = turns()
+  const reviewed = await follow(name, 5)
+  assert.match(reviewed, /Check the title[^]*could not resume[^]*original report/)
+  assert.equal(turns(), before)
 })
 
 test('a failed turn keeps the latest review and push and adds the new brief only on retry', async () => {
