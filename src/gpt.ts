@@ -388,6 +388,13 @@ const giveRights = async (codex: Codex, { thread }: Gpt, permissions: string) =>
   if (canClose(windows)) await codex.call('thread/settings/update', { threadId: thread, permissions })
 }
 
+// Codex can enforce a stricter mode. Config and the app server spell the modes differently.
+const SANDBOX_MODES = [
+  ['read-only', 'readOnly'],
+  ['workspace-write', 'workspaceWrite'],
+  ['danger-full-access', 'dangerFullAccess'],
+] as const
+
 /** A terminal can send the next turn itself, so an idle session needs the same checks as a resume. */
 export const wakeGpt = async (worker: Gpt) =>
   withCodex(async codex => {
@@ -398,7 +405,9 @@ export const wakeGpt = async (worker: Gpt) =>
       if (build.turn.permissions) return true
       const config: Config = build.params.config
       if (config.default_permissions) return opened.activePermissionProfile?.id === config.default_permissions
-      return opened.sandbox?.type.toLowerCase() === config.sandbox_mode?.replaceAll('-', '')
+      const requested = SANDBOX_MODES.findIndex(([mode]) => mode === config.sandbox_mode)
+      const actual = SANDBOX_MODES.findIndex(([, type]) => type === opened.sandbox?.type)
+      return actual >= 0 && actual <= requested
     } catch (error) {
       if (error instanceof Stop) return false
       throw error

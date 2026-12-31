@@ -178,6 +178,28 @@ const interactive = (pc: Pc) => {
   }).trim()
 }
 
+for (const [requested, actual, opens] of [
+  ['workspace-write', 'readOnly', true],
+  ['danger-full-access', 'workspaceWrite', true],
+  ['workspace-write', 'workspaceWrite', true],
+  ['read-only', 'workspaceWrite', false],
+  ['workspace-write', 'dangerFullAccess', false],
+  ['workspace-write', 'externalSandbox', false],
+  ['workspace-write', undefined, false],
+] as const) {
+  test(`Chat checks the sandbox for ${requested} when Codex reports ${actual}`, async () => {
+    const { pc, service } = withCodex()
+    const setup = { isOld: true, config: { sandbox_mode: requested } }
+    service(setup)
+    await pc.tower(['settings', 'rights', 'codex'])
+    assert.equal((await start(pc)).code, 0)
+    service({ ...setup, turn: { status: 'completed' }, effectiveSandbox: { type: actual } })
+    assert.equal(interactive(pc), String(opens), 'idle')
+    assert.equal((await pc.tower(['stop', 'my-job'])).code, 0)
+    assert.equal(interactive(pc), String(opens), 'closed')
+  })
+}
+
 test('Chat joins a loaded idle job without the overrides that stop its background commands', async () => {
   const { pc, service } = withCodex()
   await start(pc)

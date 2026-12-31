@@ -58,7 +58,17 @@ export const serve = (address, keyFile, answers, log) => {
   const threads = new Map()
   const key = readFileSync(keyFile, 'utf8')
   const reply = (method, params, notify) => {
-    const { isOld, isLoaded, chatOpen, beforeReload, flags = [], turn, fails = {}, unloadOnInterrupt } = answers()
+    const {
+      isOld,
+      isLoaded,
+      chatOpen,
+      beforeReload,
+      flags = [],
+      turn,
+      fails = {},
+      unloadOnInterrupt,
+      effectiveSandbox,
+    } = answers()
     if (fails[method]) throw Error(fails[method])
     const thread = threads.get(params.threadId) ?? { turns: [] }
     const last = thread.turns.at(-1) && { ...thread.turns.at(-1), ...turn }
@@ -75,7 +85,7 @@ export const serve = (address, keyFile, answers, log) => {
     const mode = (!reload && loaded(thread) && thread.mode) || params.config?.sandbox_mode
     const rights = {
       activePermissionProfile: profile ? { id: profile } : null,
-      sandbox: {
+      sandbox: effectiveSandbox ?? {
         type:
           profile === ':danger-full-access' || mode === 'danger-full-access'
             ? 'dangerFullAccess'
