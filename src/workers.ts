@@ -15,7 +15,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
@@ -29,7 +29,7 @@ import { changeBoard, folderOf, HOME, makeHome, readHome, REPORTS, slash } from 
 import { endOfLog, modelIn, stepsIn } from './logs.ts'
 import { type Choice, inOrder, inWords, isForClaude, modelsFor, type Size, type Wanted } from './models.ts'
 import { CMD, findClaude, findCodex, firstLine, newMark, run, Stop } from './programs.ts'
-import { changesIn, isInside, isSame, originalOf, scopeOf, tipOf, topOf } from './project.ts'
+import { changesIn, isInside, isSame, originalOf, projectName, rememberFrom, scopeOf, tipOf, topOf } from './project.ts'
 import { openPrs } from './prs.ts'
 import { PR_WORDS } from './shared.ts'
 
@@ -229,10 +229,12 @@ export const start = async (
     // Cleaning up must never stop a job.
   }
   const isReviewed = size !== 'easy'
-  const top = topOf(dir)
-  const project = basename((await originalOf(top)) || top || dir)
-  const row = [what, project, builder, name].map(part => part.replaceAll('|', '/')).join(' | ')
-  const toBoard = () => what && changeBoard(text => withRow(text, 'working', row))
+  const project = await projectName(dir)
+  const row = [what.replaceAll('|', '/'), project, builder, name].join(' | ')
+  const toBoard = async () => {
+    await rememberFrom(name, dir, project)
+    if (what) changeBoard(text => withRow(text, 'working', row))
+  }
   if (builder === 'astra') {
     const { id, choice, warning, hasRemote } = await startGpt(
       dir,
@@ -242,7 +244,7 @@ export const start = async (
       (tree, branch) => instructions(name, 'astra', size, tree, branch) + prompt,
       begin => withNewReport(name, begin),
     )
-    toBoard()
+    await toBoard()
     // What Tower pushes with your sign-in is always read by Claude first, also a small job.
     const models = `Astra: ${inWords(choice)}.${isReviewed || hasRemote ? ` Claude: ${inWords(claude)}, reviews.` : ''}`
     return [`started ${id}`, models, warning].filter(Boolean).join('\n')
@@ -255,7 +257,7 @@ export const start = async (
       instructions(name, hasAstra ? 'claude' : 'alone', size) + fitting(name, prompt),
     ),
   )
-  toBoard()
+  await toBoard()
   const reviewer = isReviewed ? ` Astra: ${inWords(usual.astra)}, reviews.` : ''
   return `${started}\nClaude: ${inWords(claude)}.${hasAstra ? reviewer : ' No Astra on this computer.'}`
 }
@@ -289,7 +291,13 @@ export const resume = async (name: string, wanted: Wanted | undefined, prompt: s
   if (worker.gpt) {
     if (isForClaude(size)) throw new Stop(NO_SECURITY)
     // The review holds the change against the brief, so what you add later has to be in there too.
-    return tellAstra({ ...worker.gpt, brief: `${worker.gpt.brief}\n\nAdded later:\n${prompt}` }, wanted, prompt)
+    const said = await tellAstra(
+      { ...worker.gpt, brief: `${worker.gpt.brief}\n\nAdded later:\n${prompt}` },
+      wanted,
+      prompt,
+    )
+    await rememberFrom(name, worker.cwd)
+    return said
   }
   const choice = wanted && claudeFor(wanted)
   const before = choice && modelIn(endOfLog(worker.sessionId))
@@ -304,6 +312,7 @@ export const resume = async (name: string, wanted: Wanted | undefined, prompt: s
     const said = await withNewReport(name, () =>
       launch(worker.cwd, [...(choice ? flagsFor(name, choice) : []), '--resume', worker.sessionId], text),
     )
+    await rememberFrom(name, worker.cwd)
     worksAgain(name)
     return choice ? `${said}\nClaude: ${inWords(choice)}.${before && ` Before: ${before}.`}` : said
   } catch (error) {
