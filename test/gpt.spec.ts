@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -263,6 +264,21 @@ test('a closed job can be opened in other Codex apps, which do not know the righ
   service({ sandbox: 'unelevated', turn: { status: 'completed' } })
   await stop()
   assert.equal(given().length, before)
+})
+
+test('Chat restores the Tower hint when it reopens a closed job, loaded or put away', async () => {
+  const { pc, service } = withCodex()
+  await start(pc)
+  // Run the part of Chat before it opens a terminal window.
+  const wake = `import { gptCalled, wakeGpt } from "${new URL('../src/gpt.ts', import.meta.url)}"
+    await wakeGpt(gptCalled('my-job'))`
+  for (const isLoaded of [true, false]) {
+    service({ isLoaded, turn: { status: 'completed' } })
+    await pc.tower(['stop', 'my-job'])
+    assert.equal(asked(pc, 'thread/name/set').at(-1)!.name, 'my-job')
+    execFileSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', wake], { env: pc.env })
+    assert.equal(asked(pc, 'thread/name/set').at(-1)!.name, 'my-job (open from Tower)')
+  }
 })
 
 test('what a job left running, like a dev server, ends when it is stopped', async () => {

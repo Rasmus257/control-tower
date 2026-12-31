@@ -137,6 +137,22 @@ test('a job follows the project that sent it, with only its own row, notes and P
   assert.deepEqual([closed.jobs.length, closed.board.done.length, closed.prs.length], [0, 0, 0])
 })
 
+test('one inaccessible link leaves the other PR visible in a folder without a remote', async () => {
+  const pc = computer()
+  const web = join(pc.root, 'web')
+  mkdirSync(web)
+  for (const job of ['web-old', 'web-new'])
+    assert.equal((await pc.tower(['start', web, job, 'claude'], 'go', {}, pc.project)).code, 0)
+  pc.board(`## Working\n- Old | web | web-old | ${openPr.url}2\n- New | web | web-new | ${openPr.url}\n`)
+  const err = 'Could not resolve to a PullRequest'
+  const data = { linked0: null, linked1: { ...openPr, state: 'OPEN' } }
+  pc.answer({ gh: { code: 1, err, out: JSON.stringify({ data, errors: [{ path: ['linked0'], message: err }] }) } })
+  const seen = await look(pc)
+  assert.deepEqual([seen.prError, seen.prs.map(pr => [pr.url, pr.state])], [undefined, [[openPr.url, 'pass']]])
+  pc.answer({ gh: { code: 1, err: 'Not signed in', out: '{"data":null}' } })
+  assert.equal((await look(pc)).prError, 'Not signed in')
+})
+
 test('an older worker joins each project that successfully resumes it, even without a row', async () => {
   const pc = computer()
   const other = join(pc.root, 'other')

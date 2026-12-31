@@ -74,8 +74,9 @@ export const openPrs = async (
       : []),
   ])
   const data = parse<{ data: Answer }>(got.out)?.data
-  // A stale link can fail on its own while GitHub still answers the project search.
-  if (!got.ok && !(links.length && data?.search)) throw new Stop(got.err || 'GitHub did not answer')
+  // A stale link can fail while GitHub still answers the project search or other links.
+  const partial = links.length && (search ? data?.search : links.some((_, i) => data?.[`linked${i}`]))
+  if (!got.ok && !partial) throw new Stop(got.err || 'GitHub did not answer')
   if (!data || (search && !data.search)) throw new Stop('GitHub gave an answer that makes no sense')
   const nodes = search ? data.search.nodes : []
   links.forEach((url, i) => {

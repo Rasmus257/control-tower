@@ -299,6 +299,7 @@ export const wakeGpt = async (worker: Gpt) =>
   withCodex(async codex => {
     if (!(await loadedIn(codex)).includes(worker.thread)) await load(codex, worker)
     else if (worker.isClosed) await giveRights(codex, worker, PROFILE)
+    if (worker.isClosed) await nameThread(codex, worker.thread, worker.name)
   })
 
 /**
