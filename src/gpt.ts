@@ -1,10 +1,10 @@
 // Workers built by Astra. Each one is a session of its own in Codex, so you can open it, and it goes on when you close it again.
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
 
 import { dropTree, newTree } from './branch.ts'
 import { askEach, type Codex, loadedIn, lookAtCodex, unknownMethod, withCodex } from './codex.ts'
-import { CACHE, folderOf, slash } from './home.ts'
+import { CACHE, folderOf, slash, writeCache } from './home.ts'
 import { type Choice, inWords, modelsFor, type Size, type Wanted } from './models.ts'
 import { findCodex, firstLine, parse, Stop } from './programs.ts'
 import { isSame, originalOf, topOf, treePlace } from './project.ts'
@@ -52,6 +52,7 @@ export type Gpt = {
   brief: string
   started: number
   isClosed?: boolean
+  saved?: { changed: number; finished: boolean; result: GptState }
 }
 type Item = { type: string; text?: string; content?: { type: string; text?: string }[]; startedAtMs?: number }
 type Turn = {
@@ -76,16 +77,16 @@ const HOUR = 60 * 60_000
 const fileOf = (name: string) => `${DIR}/${name}.json`
 
 /** A file for each, so two that start at the same moment never lose each other. */
-const keepGpt = ({ name, thread, rightsVersion, cwd, project, tree, branch, size, brief, started, isClosed }: Gpt) => {
+const keepGpt = (worker: Gpt) => {
   mkdirSync(DIR, { recursive: true, mode: 0o700 })
-  writeFileSync(
-    fileOf(name),
-    JSON.stringify({ name, thread, rightsVersion, cwd, project, tree, branch, size, brief, started, isClosed }),
-  )
+  writeCache(`astra/${worker.name}.json`, worker)
 }
 export const gptCalled = (name: string) =>
   existsSync(fileOf(name)) ? parse<Gpt>(readFileSync(fileOf(name), 'utf8')) : null
-const updateGpt = (worker: Gpt, fields: Partial<Pick<Gpt, 'rightsVersion' | 'brief' | 'size' | 'isClosed'>>) => {
+const updateGpt = (
+  worker: Gpt,
+  fields: Partial<Pick<Gpt, 'rightsVersion' | 'brief' | 'size' | 'isClosed' | 'saved'>>,
+) => {
   const current = gptCalled(worker.name)
   if (current?.thread === worker.thread) keepGpt({ ...current, ...fields })
 }
@@ -95,8 +96,9 @@ export const keepBranch = (name: string, change: Partial<Branch>) => {
   if (gpt?.branch) keepGpt({ ...gpt, branch: { ...gpt.branch, ...change } })
 }
 export const gptWith = (thread: string) => allGpt().find(worker => worker.thread === thread)
-/** When Tower last told it something. */
-const changed = (worker: Gpt) => statSync(fileOf(worker.name), { throwIfNoEntry: false })?.mtimeMs ?? 0
+const modified = (worker: Gpt) => statSync(fileOf(worker.name), { throwIfNoEntry: false })?.mtimeMs ?? 0
+/** Reading the result must not make an old job recent again. */
+const changed = (worker: Gpt) => worker.saved?.changed ?? modified(worker)
 const allGpt = () =>
   existsSync(DIR)
     ? readdirSync(DIR)
@@ -129,19 +131,50 @@ const describe = (status: Status, turn?: Turn, isOpen = false): GptState => {
   }
 }
 
+const observed = (worker: Gpt, before: number, status: Status, turn?: Turn, isOpen = false) => {
+  const result = describe(status, turn, isOpen)
+  const finished = status.type !== 'active'
+  if (finished && !['completed', 'failed', 'interrupted'].includes(turn?.status ?? '')) return result
+  // Keep only what the panel shows, without copying a whole turn into the record.
+  const summary = { ...result, steps: result.steps.slice(-1), isOpen: false }
+  if (JSON.stringify(worker.saved?.result) === JSON.stringify(summary)) return result
+  try {
+    // A resume or another panel may have updated the record during the lookup.
+    if (modified(worker) === before)
+      updateGpt(worker, { saved: { changed: worker.saved?.changed ?? before, finished, result: summary } })
+  } catch {
+    // A read-only cache must not cost the panel the other jobs.
+  }
+  return result
+}
+
 const stateIn = async (codex: Codex, worker: Gpt, loaded: string[]): Promise<GptState> => {
+  const before = modified(worker)
   const status = await statusIn(codex, worker.thread)
   const { data } = await codex.call<{ data: Turn[] }>('thread/turns/list', lastTurn(worker))
   // Codex can put an idle one away. It comes back by itself, so it still counts as open.
   const isOpen = !worker.isClosed && (loaded.includes(worker.thread) || Date.now() - changed(worker) < HOUR)
-  return describe(status, data[0], isOpen)
+  return observed(worker, before, status, data[0], isOpen)
 }
 
 // A service can exit after the job finished or halfway through it. Only the saved turn tells us which.
-const savedStates = async (workers: Gpt[]) => {
-  const codex = findCodex()
-  const turns = codex && (await askEach<{ data: Turn[] }>(codex, 'thread/turns/list', workers.map(lastTurn)))
-  return workers.map((_, i) => describe({ type: 'notLoaded' }, turns?.[i]?.data?.[0]))
+const savedStates = async (workers: Gpt[], panel = false) => {
+  // Wait checks the actual turn before review and push. Only the panel can reuse a previous result.
+  const pending = panel ? workers.filter(worker => !worker.saved?.finished) : workers
+  const before = pending.map(modified)
+  const codex = pending.length && findCodex()
+  const turns = codex
+    ? await askEach<{ data: Turn[] }>(codex, 'thread/turns/list', pending.map(lastTurn), {
+        timeoutMs: panel ? 2000 : undefined,
+      })
+    : []
+  let next = 0
+  return workers.map(worker => {
+    if (panel && worker.saved?.finished) return worker.saved.result
+    const i = next++
+    if (panel && !turns[i] && worker.saved) return worker.saved.result
+    return observed(worker, before[i]!, { type: 'notLoaded' }, turns[i]?.data?.[0])
+  })
 }
 
 export const stateOf = async (worker: Gpt) =>
@@ -154,7 +187,7 @@ export const recentGpt = async (): Promise<(Gpt & GptState)[]> => {
   const states =
     (await lookAtCodex((codex, loaded) =>
       Promise.all(workers.map(worker => stateIn(codex, worker, loaded).catch(() => describe({ type: 'notLoaded' })))),
-    )) ?? (await savedStates(workers))
+    )) ?? (await savedStates(workers, true))
   return workers.map((worker, index) => ({ ...worker, ...states[index]! }))
 }
 
@@ -428,14 +461,14 @@ export const tellGpt = async (
       if (wanted && (wanted.model || wanted.size !== worker.size))
         throw new Stop(`${worker.name} is still working, and only gets another size or model when it has stopped`)
       await codex.call('turn/steer', { threadId: worker.thread, expectedTurnId: turn, input: [{ type: 'text', text }] })
-      updateGpt(worker, { brief: worker.brief })
+      updateGpt(worker, { brief: worker.brief, saved: undefined })
       return { message: `${worker.name} is still working and has it now`, warning: '' }
     }
     const choice = wanted && (await choiceFor(codex, wanted))
     // A refused resume must leave both the current and previous reports in place.
     const { before, build, opened } = await load(codex, worker)
     await begin(() => say(codex, worker.thread, opened, choice, text + whenStopped))
-    updateGpt(worker, { brief: worker.brief, ...(wanted && { size: wanted.size }), isClosed: false })
+    updateGpt(worker, { brief: worker.brief, ...(wanted && { size: wanted.size }), isClosed: false, saved: undefined })
     await nameThread(codex, worker.thread, worker.name)
     const result = `${worker.name} goes on${choice ? `\nAstra: ${inWords(choice)}.${before && ` Before: ${before}.`}` : ''}`
     return { message: result, warning: build.warning(opened.sandbox) }
@@ -451,9 +484,9 @@ const giveRights = async (codex: Codex, { thread }: Gpt, permissions: string) =>
 export const wakeGpt = async (worker: Gpt) =>
   withCodex(async codex => {
     const status = !worker.isClosed && (await statusIn(codex, worker.thread)).type
-    if (status === 'active') return true
     try {
-      await load(codex, worker, status === 'idle')
+      if (status !== 'active') await load(codex, worker, status === 'idle')
+      updateGpt(worker, { saved: undefined })
       if (worker.isClosed) await nameThread(codex, worker.thread, worker.name)
       return true
     } catch (error) {

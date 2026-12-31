@@ -3,9 +3,10 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import type { Overview } from '../types/index.d.ts'
-import { computer, git, openPr, upFor, worker } from './helpers.ts'
+import { computer, git, openPr, prs, upFor, worker } from './helpers.ts'
 
 type Pc = ReturnType<typeof computer>
 const slash = (path: string) => path.replace(/\\/g, '/')
@@ -15,6 +16,7 @@ const asked = (pc: Pc, method: string) =>
     .filter(call => call.me === 'service' && call.args[0] === method)
     .map(call => call.params!)
 const services = (pc: Pc) => pc.calls().filter(call => call.args.includes('--listen'))
+const readers = (pc: Pc) => pc.calls().filter(call => call.args[0] === 'app-server' && !call.args.includes('--listen'))
 const jobIn = async (pc: Pc) => JSON.parse((await pc.tower(['status', pc.project, '--json'])).out).jobs[0]
 
 /** A computer where Codex trusts the project, which is in git. */
@@ -738,6 +740,12 @@ test('a late failure stays visible after the turn ends', async () => {
   service({ turn: { status: 'failed', error: { message: 'usage limit' } } })
   const { state, now } = await jobIn(pc)
   assert.deepEqual([state, now], ['failed', 'usage limit'])
+  service({ isLoaded: false, turn: { status: 'failed', error: { message: 'usage limit' } } })
+  assert.equal((await jobIn(pc)).isOpen, false, 'a panel read must not make an old job recent again')
+  process.kill(JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/codex.json'), 'utf8')).pid)
+  const before = readers(pc).length
+  assert.equal((await jobIn(pc)).now, 'usage limit')
+  assert.equal(readers(pc).length, before)
 })
 
 test('it gets a message while it works, and more to do when it is done', async () => {
@@ -901,32 +909,105 @@ test('looking never starts the service, and says so when a job was cut off with 
   assert.equal(services(pc).length, 2)
 })
 
+test('one silent Codex cannot hold up the panel or hide the last known result', async () => {
+  const pc = computer()
+  const trusted = [pc.project]
+  pc.answer({ service: { trusted } })
+  await start(pc, 'known')
+  pc.answer({ service: { trusted, flags: ['waitingOnApproval'] } })
+  assert.equal((await jobIn(pc)).state, 'blocked')
+  for (const name of ['one', 'two', 'three']) assert.equal((await start(pc, name)).code, 0)
+  process.kill(JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/codex.json'), 'utf8')).pid)
+  pc.board('## Working\n- Fix login | my project | claude | other\n')
+  pc.answer({
+    agents: { out: JSON.stringify([worker('other', 'working', pc.project)]) },
+    gh: { out: prs([openPr]) },
+    service: { silent: true },
+  })
+  const before = readers(pc).length
+  const cli = fileURLToPath(new URL('../tower.mjs', import.meta.url))
+  const out = execFileSync(process.execPath, ['--experimental-strip-types', cli, 'status', pc.home, '--json'], {
+    env: pc.env,
+    encoding: 'utf8',
+    timeout: 10_000,
+  })
+  const seen: Overview = JSON.parse(out)
+  assert.equal(readers(pc).length, before + 1)
+  assert.deepEqual(
+    seen.prs.map(pr => pr.url),
+    [openPr.url],
+  )
+  assert.equal(seen.board.working[0]?.what, 'Fix login')
+  assert.deepEqual(Object.fromEntries(seen.jobs.map(job => [job.name, [job.state, job.now]])), {
+    other: ['working', ''],
+    known: ['blocked', ''],
+    one: ['stopped', ''],
+    two: ['stopped', ''],
+    three: ['stopped', ''],
+  })
+  assert.equal(seen.jobs.find(job => job.name === 'known')?.waitingFor, 'permission prompt')
+  const thread = asked(pc, 'turn/start')[0]!.threadId
+  pc.answer({ service: { savedTurns: { [thread]: { status: 'completed' } } } })
+  const next: Overview = JSON.parse((await pc.tower(['status', pc.home, '--json'])).out)
+  assert.equal(next.jobs.find(job => job.name === 'known')?.state, 'done')
+})
+
 test('after a reboot the panel reads saved turns without reopening jobs or trusting their reports', async () => {
   const pc = computer()
   const trusted = [pc.project]
   pc.answer({ service: { trusted } })
   const savedTurns: Record<string, object> = {}
+  let missing = ''
   for (const status of ['completed', 'failed', 'interrupted', 'missing']) {
     assert.equal((await start(pc, status)).code, 0)
     pc.report(status + '/report.md')
     const id = asked(pc, 'turn/start').at(-1)!.threadId
     if (status !== 'missing')
       savedTurns[id] = { status, error: status === 'failed' ? { message: 'usage limit' } : null }
+    else missing = id
   }
   pc.answer({ service: { trusted, savedTurns, isOld: true } })
   const file = join(pc.root, '.cache/control-tower/codex.json')
   const old = JSON.parse(readFileSync(file, 'utf8'))
   writeFileSync(file, JSON.stringify({ ...old, since: Date.now() - 10 * 60_000 }))
-  const { out } = await pc.tower(['status', pc.project, '--json'], '', { NODE_OPTIONS: upFor(120) })
-  const { jobs }: Overview = JSON.parse(out)
-  assert.deepEqual(Object.fromEntries(jobs.map(({ name, state, isOpen, now }) => [name, [state, isOpen, now]])), {
+  const look = async () => {
+    const { out } = await pc.tower(['status', pc.project, '--json'], '', { NODE_OPTIONS: upFor(120) })
+    const { jobs }: Overview = JSON.parse(out)
+    return Object.fromEntries(jobs.map(({ name, state, isOpen, now }) => [name, [state, isOpen, now]]))
+  }
+  const first = await look()
+  assert.deepEqual(first, {
     completed: ['done', false, ''],
     failed: ['failed', false, 'usage limit'],
     interrupted: ['stopped', false, ''],
     missing: ['stopped', false, ''],
   })
+  // Only the missing turn needs another look. Once known, none needs a new process.
+  pc.answer({ service: { savedTurns: { [missing]: { status: 'completed' } } } })
+  const next = { ...first, missing: ['done', false, ''] }
+  assert.deepEqual(await look(), next)
+  const count = readers(pc).length
+  assert.deepEqual(await look(), next)
+  assert.equal(readers(pc).length, count)
   assert.equal(services(pc).length, 1)
   assert.deepEqual(asked(pc, 'thread/resume'), [])
+})
+
+test('a resumed job needs its new saved turn, including when Chat can send it', async () => {
+  const { pc, service } = withCodex()
+  await start(pc)
+  const thread = asked(pc, 'turn/start')[0]!.threadId
+  const afterExit = async (status: string) => {
+    process.kill(JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/codex.json'), 'utf8')).pid)
+    service({ savedTurns: { [thread]: { status } } })
+    return (await jobIn(pc)).state
+  }
+  assert.equal(await afterExit('completed'), 'done')
+  assert.equal((await pc.tower(['resume', 'my-job'], 'next')).code, 0)
+  assert.equal(await afterExit('failed'), 'failed')
+  service({ isLoaded: false })
+  assert.equal(interactive(pc), 'true')
+  assert.equal(await afterExit('interrupted'), 'stopped')
 })
 
 test('the service goes away by itself when it holds no session any more', async () => {

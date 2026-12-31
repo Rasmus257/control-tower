@@ -204,7 +204,7 @@ export const askEach = <T>(
   [file, ...before]: Program,
   method: string,
   params: (object | undefined)[],
-  ifUnsupported?: T,
+  { timeoutMs = ANSWER_MS, ifUnsupported }: { timeoutMs?: number; ifUnsupported?: T } = {},
 ) =>
   new Promise<(T | undefined)[]>(done => {
     const answers: (T | undefined)[] = []
@@ -215,12 +215,15 @@ export const askEach = <T>(
       stdio: ['pipe', 'pipe', 'ignore'],
     })
     const say = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`)
-    const end = () => {
+    const end = (signal?: NodeJS.Signals) => {
       clearTimeout(timer)
-      child.kill()
+      // A launcher can leave another process holding the pipes open past the deadline.
+      child.stdin.destroy()
+      child.stdout.destroy()
+      child.kill(signal)
       done(answers)
     }
-    const timer = setTimeout(end, ANSWER_MS)
+    const timer = setTimeout(() => end('SIGKILL'), timeoutMs)
     child.on('error', () => end()).on('exit', () => end())
     child.stdin.on('error', () => end())
     createInterface({ input: child.stdout }).on('line', line => {
@@ -237,7 +240,7 @@ export const askEach = <T>(
   })
 
 export const askOnce = async <T>(codex: Program, method: string, params?: object, ifUnsupported?: T) =>
-  (await askEach<T>(codex, method, [params], ifUnsupported))[0]
+  (await askEach<T>(codex, method, [params], { ifUnsupported }))[0]
 
 /** The sessions that Codex has open right now. */
 export const loadedIn = async (codex: Codex) => (await codex.call<{ data: string[] }>('thread/loaded/list')).data
