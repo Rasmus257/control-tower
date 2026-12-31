@@ -47,7 +47,6 @@ if (args.includes('--listen')) {
 if (args[0] === 'app-server') {
   let experimental = false
   for await (const line of createInterface({ input: process.stdin })) {
-    if (answers.service?.silent) continue
     const { id, method, params } = JSON.parse(line)
     if (method === 'initialize') experimental = params.capabilities?.experimentalApi
     if (method === 'account/rateLimits/read' && !answers.limits) process.exit(1)

@@ -1,10 +1,9 @@
 // Workers built by Astra. Each one is a session of its own in Codex, so you can open it, and it goes on when you close it again.
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
-import { Worker } from 'node:worker_threads'
 
 import { dropTree, newTree } from './branch.ts'
-import { activeService, askEach, type Codex, loadedIn, lookAtCodex, unknownMethod, withCodex } from './codex.ts'
+import { askOnce, type Codex, loadedIn, lookAtCodex, unknownMethod, withCodex } from './codex.ts'
 import { CACHE, folderOf, slash, writeCache } from './home.ts'
 import { type Choice, inWords, modelsFor, type Size, type Wanted } from './models.ts'
 import { findCodex, firstLine, parse, Stop } from './programs.ts'
@@ -15,6 +14,7 @@ import {
   type Config,
   type ConfigRead,
   FULL,
+  fullAccess,
   TOO_OLD,
   userConfig,
   withoutProject,
@@ -53,7 +53,8 @@ export type Gpt = {
   brief: string
   started: number
   isClosed?: boolean
-  saved?: { changed: number; finished: boolean; result: GptState }
+  /** Rights temporarily replaced by :read-only while the job is closed. */
+  beforeStop?: Restore
 }
 type Item = { type: string; text?: string; content?: { type: string; text?: string }[]; startedAtMs?: number }
 type Turn = {
@@ -75,19 +76,32 @@ export type GptState = {
 
 const DIR = `${CACHE}/astra`
 const HOUR = 60 * 60_000
-const PANEL_MS = 2000
 const fileOf = (name: string) => `${DIR}/${name}.json`
 
 /** A file for each, so two that start at the same moment never lose each other. */
 const keepGpt = (worker: Gpt) => {
   mkdirSync(DIR, { recursive: true, mode: 0o700 })
-  writeCache(`astra/${worker.name}.json`, worker)
+  const { name, thread, rightsVersion, cwd, project, tree, branch, size, brief, started, isClosed, beforeStop } = worker
+  writeCache(`astra/${name}.json`, {
+    name,
+    thread,
+    rightsVersion,
+    cwd,
+    project,
+    tree,
+    branch,
+    size,
+    brief,
+    started,
+    isClosed,
+    beforeStop,
+  })
 }
 export const gptCalled = (name: string) =>
   existsSync(fileOf(name)) ? parse<Gpt>(readFileSync(fileOf(name), 'utf8')) : null
 const updateGpt = (
   worker: Gpt,
-  fields: Partial<Pick<Gpt, 'rightsVersion' | 'brief' | 'size' | 'isClosed' | 'saved'>>,
+  fields: Partial<Pick<Gpt, 'rightsVersion' | 'brief' | 'size' | 'isClosed' | 'beforeStop'>>,
 ) => {
   const current = gptCalled(worker.name)
   if (current?.thread === worker.thread) keepGpt({ ...current, ...fields })
@@ -98,9 +112,8 @@ export const keepBranch = (name: string, change: Partial<Branch>) => {
   if (gpt?.branch) keepGpt({ ...gpt, branch: { ...gpt.branch, ...change } })
 }
 export const gptWith = (thread: string) => allGpt().find(worker => worker.thread === thread)
-const modified = (worker: Gpt) => statSync(fileOf(worker.name), { throwIfNoEntry: false })?.mtimeMs ?? 0
-/** Reading the result must not make an old job recent again. */
-const changed = (worker: Gpt) => worker.saved?.changed ?? modified(worker)
+/** When Tower last told it something. */
+const changed = (worker: Gpt) => statSync(fileOf(worker.name), { throwIfNoEntry: false })?.mtimeMs ?? 0
 const allGpt = () =>
   existsSync(DIR)
     ? readdirSync(DIR)
@@ -108,7 +121,8 @@ const allGpt = () =>
         .filter(worker => !!worker)
     : []
 
-const lastTurn = ({ thread }: Gpt) => ({ threadId: thread, limit: 1, itemsView: 'full', deferImages: true })
+const lastTurn = async (codex: Codex, thread: string) =>
+  (await codex.call<{ data: Turn[] }>('thread/turns/list', { threadId: thread, limit: 1, itemsView: 'full' })).data[0]
 
 const stateFrom = ({ type, activeFlags = [] }: Status, turn?: Turn) => {
   if (type === 'active') return activeFlags.length > 0 ? 'blocked' : 'working'
@@ -133,90 +147,47 @@ const describe = (status: Status, turn?: Turn, isOpen = false): GptState => {
   }
 }
 
-const observed = (worker: Gpt, before: number, status: Status, turn?: Turn, isOpen = false) => {
-  const result = describe(status, turn, isOpen)
-  // An idle Chat can start another turn without Tower seeing it before a restart.
-  const finished = status.type === 'notLoaded'
-  if (status.type !== 'active' && !['completed', 'failed', 'interrupted'].includes(turn?.status ?? '')) return result
-  // Keep only what the panel shows, without copying a whole turn into the record.
-  const summary = { ...result, steps: result.steps.slice(-1), isOpen: false }
-  if (worker.saved?.finished === finished && JSON.stringify(worker.saved.result) === JSON.stringify(summary))
-    return result
-  try {
-    // A resume or another panel may have updated the record during the lookup.
-    if (modified(worker) === before)
-      updateGpt(worker, { saved: { changed: worker.saved?.changed ?? before, finished, result: summary } })
-  } catch {
-    // A read-only cache must not cost the panel the other jobs.
-  }
-  return result
-}
-
-export const stateIn = async (codex: Codex, worker: Gpt, loaded: string[], panel = false): Promise<GptState> => {
-  // Codex can put an idle one away. It comes back by itself, so it still counts as open.
-  const isLoaded = loaded.includes(worker.thread)
-  const isOpen = !worker.isClosed && (isLoaded || Date.now() - changed(worker) < HOUR)
-  if (panel && !isLoaded && worker.saved?.finished) return { ...worker.saved.result, isOpen }
-  const before = modified(worker)
+const stateIn = async (codex: Codex, worker: Gpt, loaded: string[]): Promise<GptState> => {
   const status = await statusIn(codex, worker.thread)
-  const { data } = await codex.call<{ data: Turn[] }>('thread/turns/list', lastTurn(worker))
-  return observed(worker, before, status, data[0], isOpen)
+  const turn = await lastTurn(codex, worker.thread)
+  const isOpen = !worker.isClosed && (loaded.includes(worker.thread) || Date.now() - changed(worker) < HOUR)
+  return describe(status, turn, isOpen)
 }
 
-// A service can exit after the job finished or halfway through it. Only the saved turn tells us which.
-const savedStates = async (workers: Gpt[], panel = false) => {
-  // Wait checks the actual turn before review and push. Only the panel can reuse a previous result.
-  const pending = panel ? workers.filter(worker => !worker.saved?.finished) : workers
-  const before = pending.map(modified)
-  const codex = pending.length && findCodex()
-  const turns = codex
-    ? await askEach<{ data: Turn[] }>(codex, 'thread/turns/list', pending.map(lastTurn), {
-        timeoutMs: panel ? PANEL_MS : undefined,
-      })
-    : []
-  let next = 0
-  return workers.map(worker => {
-    if (panel && worker.saved?.finished) return worker.saved.result
-    const i = next++
-    if (panel && !turns[i] && worker.saved) return worker.saved.result
-    return observed(worker, before[i]!, { type: 'notLoaded' }, turns[i]?.data?.[0])
-  })
+const AWAY = describe({ type: 'notLoaded' })
+
+// Wait needs the actual outcome before review and push, even after the service has exited.
+export const stateOf = async (worker: Gpt) => {
+  const live = await lookAtCodex((codex, loaded) => stateIn(codex, worker, loaded))
+  if (live) return live
+  const codex = findCodex()
+  const saved =
+    codex &&
+    (await askOnce<{ data: Turn[] }>(codex, 'thread/turns/list', {
+      threadId: worker.thread,
+      limit: 1,
+      itemsView: 'full',
+      deferImages: true,
+    }))
+  return describe({ type: 'notLoaded' }, saved?.data?.[0])
 }
-
-export const stateOf = async (worker: Gpt) =>
-  (await lookAtCodex((codex, loaded) => stateIn(codex, worker, loaded))) ?? (await savedStates([worker]))[0]!
-
-const lastKnown = (worker: Gpt) => worker.saved?.result ?? describe({ type: 'notLoaded' })
-
-// A frozen service can even hang the WebSocket close handshake. Keep its socket and timers off the panel's event loop.
-const liveStates = (workers: Gpt[]) =>
-  new Promise<GptState[]>(resolve => {
-    const states = workers.map(lastKnown)
-    const reader = new Worker(new URL('./gpt-live.ts', import.meta.url), { workerData: workers })
-    const finish = () => {
-      clearTimeout(timer)
-      void reader.terminate()
-      resolve(states)
-    }
-    const timer = setTimeout(finish, PANEL_MS)
-    reader.on('error', finish)
-    reader.on('message', (answer: { index: number; state: GptState } | null) => {
-      if (answer) states[answer.index] = answer.state
-      else finish()
-    })
-  })
 
 /** The ones from the last week. Older ones are on the board, and answer to their name. */
 export const recentGpt = async (): Promise<(Gpt & GptState)[]> => {
   const workers = allGpt().filter(worker => Date.now() - changed(worker) < WEEK)
-  if (!workers.length) return []
-  let states: GptState[]
-  try {
-    states = await (activeService() ? liveStates(workers) : savedStates(workers, true))
-  } catch {
-    states = workers.map(lastKnown)
-  }
-  return workers.map((worker, index) => ({ ...worker, ...states[index]! }))
+  const states =
+    workers.length === 0
+      ? []
+      : await lookAtCodex((codex, loaded) =>
+          Promise.all(
+            workers.map(worker =>
+              loaded.includes(worker.thread) || Date.now() - changed(worker) < HOUR
+                ? stateIn(codex, worker, loaded).catch(() => AWAY)
+                : { ...AWAY, state: 'done' },
+            ),
+          ),
+        )
+  return workers.map((worker, index) => ({ ...worker, ...(states?.[index] ?? AWAY) }))
 }
 
 const configFor = async (codex: Codex) => {
@@ -331,32 +302,43 @@ const sandboxFits = (build: ReturnType<typeof settings>, opened: Opened) => {
   return (!!runtimeWorkspaceRoots && activePermissionProfile?.id === default_permissions) || withinJob(writableRoots)
 }
 
+type Restore = { permissions: string } | { sandboxPolicy: NonNullable<Opened['sandbox']> }
+const unrestricted = { sandboxPolicy: { type: 'dangerFullAccess' } }
+
+const towerProfile = (opened: Opened, config: Config) => {
+  const active = opened.activePermissionProfile?.id
+  return active && Object.hasOwn(config.permissions ?? {}, active)
+}
+
 /** Starts a session or opens it again, with its rights. An older Codex skips settings it does not know, and would give it more. */
 const open = async (
   codex: Codex,
   build: ReturnType<typeof settings>,
   id: { threadId: string } | { model: string },
-  mode: 'open' | 'join' | 'reload' = 'open',
+  mode: 'open' | 'join' | 'reload' | Restore = 'open',
 ) => {
   const method = 'threadId' in id ? 'thread/resume' : 'thread/start'
   // Config overrides unload an idle session and stop its background commands.
   const params = mode === 'join' ? { ...id, excludeTurns: true } : { ...id, ...build.params }
-  if ('threadId' in id && mode === 'reload') codex.unloaded.delete(id.threadId)
+  if ('threadId' in id) codex.unloaded.delete(id.threadId)
   let opened = await codex.call<Opened>(method, params)
   // Full access and legacy sandboxes can keep the same name even if web search changed.
   if ('threadId' in id && mode === 'reload' && !codex.unloaded.has(id.threadId))
     throw new Stop("Codex kept this job's earlier permissions. Close any chat connected to this job and try again.")
   const { permissions: expected, ...policy } = build.turn
   const active = opened.activePermissionProfile?.id
-  const { permissions: profiles }: Config = build.params.config
+  const restore =
+    typeof mode === 'object' && active === ':read-only' && 'threadId' in id && !codex.unloaded.has(id.threadId)
+      ? mode
+      : undefined
   // Switch out of Tower's own profile in a connected chat, but leave stricter limits set by Codex alone.
   const switchProfile =
     expected === FULL
-      ? active && Object.hasOwn(profiles ?? {}, active) && sandboxFits(build, opened)
+      ? (restore || towerProfile(opened, build.params.config)) && sandboxFits(build, opened)
       : expected && active !== expected
   if ('threadId' in id && switchProfile) {
-    const change = expected === FULL ? { sandboxPolicy: { type: 'dangerFullAccess' } } : { permissions: expected }
-    await codex.call('thread/settings/update', { ...id, ...policy, ...change })
+    const change = expected === FULL ? (restore ?? unrestricted) : { permissions: expected }
+    await codex.call('thread/settings/update', { ...change, ...id, ...policy })
     opened = await codex.call<Opened>(method, params)
   }
   if (!sandboxFits(build, opened)) {
@@ -408,16 +390,17 @@ const load = async (codex: Codex, worker: Gpt, idleChat = false) => {
   const config = await configFor(codex)
   const build = settings(worker, config)
   const changed = worker.rightsVersion !== build.revision
-  const reload = changed && (await loadedIn(codex)).includes(worker.thread)
+  const loaded = (changed || worker.beforeStop) && (await loadedIn(codex)).includes(worker.thread)
+  const reload = changed && loaded
   // Reattaching to an older server would restart its idle timer on every retry.
   if (reload && !codex.reloadsIdle)
     throw new Stop(
       'This version of Codex keeps the earlier permissions until the job has been idle for 30 minutes with no chat open. Resume then.',
     )
-  const mode = reload ? 'reload' : idleChat && !changed ? 'join' : 'open'
+  const mode = reload ? 'reload' : loaded ? worker.beforeStop : idleChat && !changed ? 'join' : 'open'
   const opened = await open(codex, build, { threadId: worker.thread }, mode)
   const { model, reasoningEffort } = opened
-  if (changed) updateGpt(worker, { rightsVersion: build.revision })
+  if (changed || worker.beforeStop) updateGpt(worker, { rightsVersion: build.revision, beforeStop: undefined })
   return { build, opened, before: model && reasoningEffort ? inWords([model, reasoningEffort]) : '' }
 }
 
@@ -489,24 +472,18 @@ export const tellGpt = async (
       if (wanted && (wanted.model || wanted.size !== worker.size))
         throw new Stop(`${worker.name} is still working, and only gets another size or model when it has stopped`)
       await codex.call('turn/steer', { threadId: worker.thread, expectedTurnId: turn, input: [{ type: 'text', text }] })
-      updateGpt(worker, { brief: worker.brief, saved: undefined })
+      updateGpt(worker, { brief: worker.brief })
       return { message: `${worker.name} is still working and has it now`, warning: '' }
     }
     const choice = wanted && (await choiceFor(codex, wanted))
     // A refused resume must leave both the current and previous reports in place.
     const { before, build, opened } = await load(codex, worker)
     await begin(() => say(codex, worker.thread, opened, choice, text + whenStopped))
-    updateGpt(worker, { brief: worker.brief, ...(wanted && { size: wanted.size }), isClosed: false, saved: undefined })
+    updateGpt(worker, { brief: worker.brief, ...(wanted && { size: wanted.size }), isClosed: false })
     await nameThread(codex, worker.thread, worker.name)
     const result = `${worker.name} goes on${choice ? `\nAstra: ${inWords(choice)}.${before && ` Before: ${before}.`}` : ''}`
     return { message: result, warning: build.warning(opened.sandbox) }
   })
-
-/** Which rights the next message in it has. The simple sandbox on Windows has none with a name. */
-const giveRights = async (codex: Codex, { thread }: Gpt, permissions: string) => {
-  const { windows } = await configFor(codex)
-  if (canClose(windows)) await codex.call('thread/settings/update', { threadId: thread, permissions })
-}
 
 /** A terminal can send the next turn itself, so an idle session needs the same checks as a resume. */
 export const wakeGpt = async (worker: Gpt) =>
@@ -514,7 +491,6 @@ export const wakeGpt = async (worker: Gpt) =>
     const status = !worker.isClosed && (await statusIn(codex, worker.thread)).type
     try {
       if (status !== 'active') await load(codex, worker, status === 'idle')
-      updateGpt(worker, { saved: undefined })
       if (worker.isClosed) await nameThread(codex, worker.thread, worker.name)
       return true
     } catch (error) {
@@ -560,9 +536,28 @@ export const transcript = (threadId: string) =>
  */
 const freeGpt = (worker: Gpt) =>
   withCodex(async codex => {
-    if (!(await loadedIn(codex)).includes(worker.thread)) await load(codex, worker)
-    await giveRights(codex, worker, ':read-only')
-    await nameThread(codex, worker.thread, worker.name, true)
+    const threadId = worker.thread
+    const loaded = (await loadedIn(codex)).includes(threadId)
+    const opened = loaded ? null : (await load(codex, worker)).opened
+    const config = await configFor(codex)
+    if (canClose(config.windows)) {
+      // Only undo a restriction we put there. Codex or the user may already have limited full access.
+      const before =
+        config.hasProfiles && fullAccess(config)
+          ? (opened ?? (await codex.call<Opened>('thread/resume', { threadId, excludeTurns: true }).catch(() => null)))
+          : null
+      await codex.call('thread/settings/update', { threadId, permissions: ':read-only' })
+      if (before?.sandbox && ['dangerFullAccess', 'workspaceWrite'].includes(before.sandbox.type)) {
+        const profile = before.activePermissionProfile?.id
+        const beforeStop = towerProfile(before, buildRights(config, [], true).settings)
+          ? unrestricted
+          : profile && profile !== FULL
+            ? { permissions: profile }
+            : { sandboxPolicy: before.sandbox }
+        updateGpt(worker, { beforeStop })
+      }
+    }
+    await nameThread(codex, threadId, worker.name, true)
   })
 
 export const stopGpt = async (worker: Gpt) => {

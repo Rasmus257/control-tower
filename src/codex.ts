@@ -110,14 +110,10 @@ const connect = (port: number) =>
     }
   })
 
-export const activeService = () => {
+const join = async () => {
   const kept = readCache<Service>(SERVICE)
   // After a restart of the computer its number and its port can belong to another program.
-  return kept && kept.since > Date.now() - uptime() * 1000 && isAlive(kept.pid) ? kept : null
-}
-
-const join = async () => {
-  const service = activeService()
+  const service = kept && kept.since > Date.now() - uptime() * 1000 ? kept : null
   const until = Date.now() + CONNECT_MS
   // On a busy computer one try can fail, and a second service would not know the sessions of the first.
   for (let tries = 0; service && tries < 5 && Date.now() < until && isAlive(service.pid); tries++) {
@@ -203,15 +199,9 @@ export const unknownMethod = (method: string, error: Message['error']) =>
   error?.code === -32601 ||
   (error?.code === -32600 && error.message?.startsWith('Invalid request: unknown variant `' + method + '`,'))
 
-/** One short-lived Codex for all the questions, without starting the background service. */
-export const askEach = <T>(
-  [file, ...before]: Program,
-  method: string,
-  params: (object | undefined)[],
-  { timeoutMs = ANSWER_MS, ifUnsupported }: { timeoutMs?: number; ifUnsupported?: T } = {},
-) =>
-  new Promise<(T | undefined)[]>(done => {
-    const answers: (T | undefined)[] = []
+/** One question to a Codex of its own, for what needs no session. Nothing comes back when it cannot answer. */
+export const askOnce = <T>([file, ...before]: Program, method: string, params?: object, ifUnsupported?: T) =>
+  new Promise<T | undefined>(done => {
     const child = spawn(file, [...before, 'app-server'], {
       cwd: tmpdir(),
       env: codexEnv(),
@@ -220,13 +210,13 @@ export const askEach = <T>(
       stdio: ['pipe', 'pipe', 'ignore'],
     })
     const say = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`)
-    const end = () => {
+    const end = (answer?: T) => {
       clearTimeout(timer)
       // A launcher can leave another process holding the pipes open past the deadline.
       child.stdin.destroy()
       child.stdout.destroy()
       child.kill()
-      done(answers)
+      done(answer)
     }
     const timer = setTimeout(() => {
       // npm starts Codex as a child. Stop the whole reader before the launcher can exit.
@@ -242,24 +232,19 @@ export const askEach = <T>(
         }
       }
       end()
-    }, timeoutMs)
+    }, ANSWER_MS)
     child.on('error', () => end()).on('exit', () => end())
     child.stdin.on('error', () => end())
     createInterface({ input: child.stdout }).on('line', line => {
       const got = parse<Message & { result?: T }>(line)
-      if (!got || got.method) return
-      if (got.id === 1) say({ method: 'initialized' })
-      else if (got.id === answers.length + 2)
-        answers.push(unknownMethod(method, got.error) ? ifUnsupported : got.result)
-      else return
-      if (answers.length === params.length) end()
-      else say({ id: answers.length + 2, method, params: params[answers.length] })
+      if (got?.id === 1) {
+        say({ method: 'initialized' })
+        say({ id: 2, method, params })
+      }
+      if (got?.id === 2) end(unknownMethod(method, got.error) ? ifUnsupported : got.result)
     })
     say({ id: 1, method: 'initialize', params: CLIENT })
   })
-
-export const askOnce = async <T>(codex: Program, method: string, params?: object, ifUnsupported?: T) =>
-  (await askEach<T>(codex, method, [params], { ifUnsupported }))[0]
 
 /** The sessions that Codex has open right now. */
 export const loadedIn = async (codex: Codex) => (await codex.call<{ data: string[] }>('thread/loaded/list')).data

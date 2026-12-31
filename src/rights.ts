@@ -196,7 +196,7 @@ export const userConfig = ({ config, layers }: ConfigRead) => {
 }
 
 export const FULL = ':danger-full-access'
-const fullAccess = (config: Config) =>
+export const fullAccess = (config: Config) =>
   config.default_permissions === FULL || config.sandbox_mode === 'danger-full-access'
 
 const NO_PROTECTION = "Codex cannot protect your GitHub sign-in or Tower's key and settings"

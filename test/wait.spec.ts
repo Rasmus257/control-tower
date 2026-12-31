@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { commandAnswer } from '../hooks/notice.ts'
-import { computer, git, gitHub, openPr, prs, readPanel, upFor, worker } from './helpers.ts'
+import type { Overview } from '../types/index.d.ts'
+import { computer, git, gitHub, openPr, prs, upFor, worker } from './helpers.ts'
 
 const pc = computer()
 const service = { trusted: [pc.project] }
@@ -99,6 +100,17 @@ test('waiting ends when the worker stops, and gives up when nobody can say how i
   pc.answer({ service })
   process.kill(JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/codex.json'), 'utf8')).pid)
   assert.equal(await follow('gpt-job', 5), 'gpt-job: stopped\nno report')
+  const thread = JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/astra/gpt-job.json'), 'utf8')).thread
+  for (const status of ['failed', 'interrupted']) {
+    pc.answer({
+      service: {
+        isOld: true,
+        savedTurns: { [thread]: { status, error: status === 'failed' ? { message: 'usage limit reached' } : null } },
+      },
+    })
+    const result = status === 'failed' ? 'failed usage limit reached' : 'stopped'
+    assert.equal(await follow('gpt-job', 5), `gpt-job: ${result}\nno report`)
+  }
 })
 
 test('what needs no thinking is done before Tower hears of it: the review, back to Astra once, the push and the board', async () => {
@@ -167,8 +179,10 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   isDone('No problems found.')
   pc.report('new-page/report.md', 'Status: done')
   // The panel can look first, while wait still needs the finished turn to review and push.
-  const checkPanel = async (options?: string) => {
-    const { jobs } = await readPanel(pc, pc.project, options)
+  const checkPanel = async (env = {}) => {
+    const { code, out, err } = await pc.tower(['status', pc.project, '--json'], '', env)
+    assert.equal(code, 0, err)
+    const { jobs }: Overview = JSON.parse(out)
     assert.equal(jobs.find(job => job.name === 'new-page')?.state, 'done')
   }
   // Only the first panel check needs an old service. Its fake start can predate the runner's boot.
@@ -176,7 +190,7 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   const saved = readFileSync(file, 'utf8')
   writeFileSync(file, JSON.stringify({ ...JSON.parse(saved), since: Date.now() - 10 * 60_000 }))
   await checkPanel().finally(() => writeFileSync(file, saved))
-  await checkPanel(upFor(120))
+  await checkPanel({ NODE_OPTIONS: upFor(120) })
   // The service exits before wait gets to the completed turn. Review and push must still happen.
   process.kill(JSON.parse(saved).pid)
   const thread = JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/astra/new-page.json'), 'utf8')).thread

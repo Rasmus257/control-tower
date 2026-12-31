@@ -185,7 +185,6 @@ export const serve = (address, keyFile, answers, log) => {
             const { id, method, params } = JSON.parse(text)
             if (id === undefined) return
             log(method, params)
-            if (answers().hang === method) return socket.pause()
             try {
               const send = message => socket.write(frame(JSON.stringify(message)))
               send({ id, result: reply(method, params, send) })
