@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { commandAnswer } from '../hooks/notice.ts'
-import { computer, git, gitHub, openPr, prs, worker } from './helpers.ts'
+import type { Overview } from '../types/index.d.ts'
+import { computer, git, gitHub, openPr, prs, upFor, worker } from './helpers.ts'
 
 const pc = computer()
 const service = { trusted: [pc.project] }
@@ -150,9 +151,18 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   isDone('No problems found.')
   pc.report('new-page/report.md', 'Status: done')
   // The panel can look first, while wait still needs the finished turn to review and push.
+  const checkPanel = async (env = {}) => {
+    const { code, out, err } = await pc.tower(['status', pc.project, '--json'], '', env)
+    assert.equal(code, 0, err)
+    const { jobs }: Overview = JSON.parse(out)
+    assert.equal(jobs.find(job => job.name === 'new-page')?.state, 'done')
+  }
+  // Only the first panel check needs an old service. Its fake start can predate the runner's boot.
   const file = join(pc.root, '.cache/control-tower/codex.json')
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), since: Date.now() - 10 * 60_000 }))
-  assert.equal((await pc.tower(['status', pc.project, '--json'])).code, 0)
+  const saved = readFileSync(file, 'utf8')
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(saved), since: Date.now() - 10 * 60_000 }))
+  await checkPanel().finally(() => writeFileSync(file, saved))
+  await checkPanel({ NODE_OPTIONS: upFor(120) })
   assert.match(
     await follow('new-page', 5),
     /^new-page: done\nOn the board[^]+\nClaude's review: No problems found\.\nTower pushed its branch new-page\. PR: https:\/\/github\.com\/me\/web\/pull\/4\nPR: https:\/\/github\.com\/me\/web\/pull\/4, tests pass, New page\nIts report, written 0 min ago:\nStatus: done\nP-\w+$/,

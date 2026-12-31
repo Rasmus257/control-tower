@@ -18,10 +18,10 @@ import { fileURLToPath } from 'node:url'
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 const STAND_IN = at('./stand-in.mjs')
 
-// A test says that something started an hour ago, and GitHub's computers were only just turned on.
-const ON_FOR_DAYS = `--import data:text/javascript,${encodeURIComponent(
-  "import os from 'node:os'; import { syncBuiltinESMExports } from 'node:module'; os.uptime = () => 1e6; syncBuiltinESMExports()",
-)}`
+export const upFor = (seconds: number) =>
+  `--import data:text/javascript,${encodeURIComponent(
+    `import os from 'node:os'; import { syncBuiltinESMExports } from 'node:module'; os.uptime = () => ${seconds}; syncBuiltinESMExports()`,
+  )}`
 
 const NPM_CMD = `@ECHO off
 GOTO start
@@ -94,7 +94,8 @@ export const computer = () => {
     CODEX_API_KEY: 'secret',
     PGPASSWORD: 'secret',
     CLAUDE_CONFIG_DIR: '',
-    NODE_OPTIONS: ON_FOR_DAYS,
+    // Some tests use a service that started an hour ago, even on a freshly booted runner.
+    NODE_OPTIONS: upFor(1e6),
   }
   const answer = (answers: Record<string, Answer | object>) =>
     writeFileSync(
