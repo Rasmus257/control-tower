@@ -168,17 +168,64 @@ test('a change to web search needs a reload even when full access keeps the same
   assert.equal(asked(pc, 'turn/start').length, 2)
 })
 
+// Run the same preparation as the Chat button without opening a terminal.
+const interactive = (pc: Pc) => {
+  const gpt = new URL('../src/gpt.ts', import.meta.url)
+  const code = `import { wakeGpt, gptCalled } from ${JSON.stringify(gpt.href)}; console.log(await wakeGpt(gptCalled('my-job')))`
+  return execFileSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', code], {
+    env: pc.env,
+    encoding: 'utf8',
+  }).trim()
+}
+
+test('Chat leaves a running job alone but takes full access away when it is idle', async () => {
+  const { pc, service } = withCodex()
+  const config = { sandbox_mode: 'danger-full-access' }
+  service({ config })
+  await pc.tower(['settings', 'rights', 'codex'])
+  await start(pc)
+  await pc.tower(['settings', 'rights', 'tower'])
+  interactive(pc)
+  assert.deepEqual(asked(pc, 'thread/resume'), [])
+  service({ config, chatOpen: true, turn: { status: 'completed' } })
+  const live = interactive(pc)
+  assert.equal(asked(pc, 'thread/settings/update').at(-1)?.permissions, 'tower')
+  assert.equal(live, 'true')
+  assert.equal(asked(pc, 'turn/start').length, 1)
+})
+
 test('Chat can show a closed job without restoring old build rights', async () => {
   const { pc, service } = withCodex()
   await start(pc)
   service({ turn: { status: 'completed' } })
   await pc.tower(['stop', 'my-job'])
   service({ turn: { status: 'completed' }, config: { web_search: 'disabled' }, chatOpen: true })
-  // Run the same preparation as the Chat button without opening a terminal.
-  const gpt = new URL('../src/gpt.ts', import.meta.url)
-  const code = `import { wakeGpt, gptCalled } from ${JSON.stringify(gpt.href)}; await wakeGpt(gptCalled('my-job'))`
-  execFileSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', code], { env: pc.env })
+  assert.equal(interactive(pc), 'false')
   assert.equal(asked(pc, 'thread/settings/update').at(-1)!.permissions, ':read-only')
+  assert.equal(asked(pc, 'turn/start').length, 1)
+})
+
+test('Chat shows text only if stop could not take full access away and Codex still has the old rules', async () => {
+  const { pc, service } = withCodex()
+  const old = { isOld: true, sandbox: 'unelevated', fails: { 'thread/settings/update': 'unknown method' } }
+  service({ ...old, config: { sandbox_mode: 'danger-full-access' } })
+  await pc.tower(['settings', 'rights', 'codex'])
+  assert.equal((await start(pc)).code, 0)
+  const turn = {
+    status: 'completed',
+    items: [
+      { type: 'userMessage', content: [{ type: 'text', text: 'Original question' }] },
+      { type: 'agentMessage', text: 'The answer\x1b[2J' },
+    ],
+  }
+  service({ ...old, config: { sandbox_mode: 'danger-full-access' }, turn })
+  await pc.tower(['stop', 'my-job'])
+  service({ ...old, config: { sandbox_mode: 'read-only' }, turn })
+  assert.equal(interactive(pc), 'false')
+  const view = await pc.tower(['open', '01a2c200-0000-7000-8000-000000000001', '--read-only'])
+  assert.match(view.out, /Read-only[^]*Original question[^]*The answer/)
+  assert.ok(!view.out.includes('\x1b'))
+  assert.deepEqual(asked(pc, 'thread/resume'), [])
   assert.equal(asked(pc, 'turn/start').length, 1)
 })
 
@@ -265,6 +312,55 @@ test('a read-only base can allow workspace writes without making temporary folde
   assert.deepEqual(profile.filesystem[':workspace_roots'], { '.': 'write', '.claude': 'read', '.env': 'deny' })
   assert.equal(profile.network.enabled, false)
   for (const dir of [':tmpdir', ':slash_tmp']) assert.equal(profile.filesystem[dir], 'read')
+})
+
+test('Tower caps root writes at its own folders and preserves explicit temporary writes', async () => {
+  const { pc, service } = withCodex()
+  const profile = async (name: string, local: object) => {
+    service({ config: { default_permissions: 'local', permissions: { local } } })
+    const result = await start(pc, name)
+    assert.equal(result.code, 0, result.err)
+    const config = asked(pc, 'thread/start').at(-1)!.config
+    return config.permissions[config.default_permissions]
+  }
+  const wide = await profile('wide', { filesystem: { ':root': 'write', ':slash_tmp': 'deny', '/private': 'deny' } })
+  assert.equal(wide.extends, ':workspace')
+  assert.equal(wide.filesystem[':root'], 'read')
+  assert.equal(wide.filesystem[':workspace_roots']['.claude'], 'read')
+  assert.equal(wide.filesystem[':slash_tmp'], 'deny')
+  assert.equal(wide.filesystem['/private'], 'deny')
+  const bare = await profile('bare', { filesystem: { ':tmpdir': 'write' } })
+  assert.equal(bare.filesystem[':tmpdir'], 'write')
+  assert.equal(bare.filesystem[':root'], 'deny')
+  assert.equal(bare.filesystem[':slash_tmp'], 'deny')
+  const local = {
+    extends: ':read-only',
+    filesystem: { ':workspace_roots': { '.': 'write' }, ':tmpdir': 'write' },
+  }
+  const scoped = await profile('scoped', local)
+  assert.equal(scoped.filesystem[':tmpdir'], 'write')
+  assert.equal(scoped.filesystem[':slash_tmp'], 'read')
+  if (process.platform !== 'win32') return
+  service({ sandbox: 'unelevated', config: { default_permissions: 'local', permissions: { local } } })
+  assert.equal((await start(pc, 'simple')).code, 0)
+  const policy = asked(pc, 'turn/start').at(-1)!.sandboxPolicy
+  assert.equal(policy.excludeTmpdirEnvVar, false)
+  assert.equal(policy.excludeSlashTmp, true)
+})
+
+test('a personal named profile without file protection still gets both job folders', async () => {
+  const { pc, service } = withCodex()
+  const config = { default_permissions: 'mine', permissions: { mine: { filesystem: { ':workspace_roots': 'write' } } } }
+  service({ isOld: process.platform !== 'win32', sandbox: 'unelevated', config })
+  await pc.tower(['settings', 'rights', 'codex'])
+  const job = await start(pc)
+  assert.equal(job.code, 0, job.err)
+  const given = asked(pc, 'thread/start')[0]!.config
+  assert.deepEqual(given.permissions.mine.workspace_roots, {
+    [slash(join(pc.home, 'reports/my-job'))]: true,
+    [slash(pc.project) + '-worktrees/my-job']: true,
+  })
+  assert.equal(asked(pc, 'turn/start')[0]!.permissions, 'mine')
 })
 
 test('a scoped network rule never turns into unrestricted shell internet', async () => {

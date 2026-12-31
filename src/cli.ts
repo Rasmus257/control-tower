@@ -59,7 +59,7 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
       return resume(args[0]!, args[1] === undefined ? undefined : asWanted(args[1]), await readPrompt())
     case 'wait':
       usage(args.length === 1)
-      return follow(args[0]!)
+      return follow(args[0]!, undefined, console.log)
     case 'row': {
       const [place = '', row = '', note] = args
       usage(isPlace(place) && row.trim() !== '' && args.length <= 3)
@@ -95,7 +95,7 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
       return JSON.stringify(await (args.length === 0 ? settings() : pickModel(size, builder, model)))
     }
     case 'open':
-      return openChat(args[0] ?? '')
+      return openChat(args[0] ?? '', args[1] === '--read-only')
     case 'trust':
       return askTrust(folder(args[0]))
     case 'logs':

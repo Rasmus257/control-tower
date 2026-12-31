@@ -235,8 +235,12 @@ const limits = (config: Config) => {
   const files: Files = {}
   const workspace: Record<string, string> = Object.create(null)
   const warnings = new Set<string>()
+  const skippedWrite = 'Tower left out extra write permissions that it could not safely combine with its own.'
   const restrict = (path: string, access: string) => {
-    if (access === 'write') return
+    if (access === 'write' && ![':root', ':tmpdir', ':slash_tmp'].includes(path)) {
+      warnings.add(skippedWrite)
+      return
+    }
     if (access === 'read' && !path.startsWith(':')) {
       // A read grant can reopen a path under a broader deny, and cannot cancel an equally specific write.
       files[path] = 'deny'
@@ -254,6 +258,7 @@ const limits = (config: Config) => {
         const scoped = typeof rule === 'string' ? { '.': rule } : rule
         for (const [child, access] of Object.entries(scoped)) {
           if (child === '.' || access !== 'write') workspace[child] = access
+          else warnings.add(skippedWrite)
         }
       } else if (typeof rule === 'object') {
         for (const [child, access] of Object.entries(rule)) restrict(join(path, child), access)
@@ -276,13 +281,14 @@ const limits = (config: Config) => {
     warnings.add('Tower turned off shell internet because it could not safely combine your Codex network rules.')
   }
   const bare = chain.length > 0 && !base
-  const write = workspace['.'] === 'write' || (!readOnly && !bare && !workspace['.'])
-  if (readOnly && write) {
-    // :workspace also opens the temporary directories, which :read-only kept closed to writes.
-    for (const root of [':tmpdir', ':slash_tmp']) files[root] ??= files[':root'] === 'deny' ? 'deny' : 'read'
-  }
-  if (bare) {
-    for (const root of [':root', ':tmpdir', ':slash_tmp']) files[root] ??= 'deny'
+  // A writable root includes the workspace and temp folders. Tower only reads the rest.
+  const rootWrite = files[':root'] === 'write'
+  if (rootWrite) files[':root'] = 'read'
+  const write = workspace['.'] === 'write' || (!workspace['.'] && (rootWrite || (!readOnly && !bare)))
+  if (bare) files[':root'] ??= 'deny'
+  if (bare || (readOnly && write) || rootWrite) {
+    for (const root of [':tmpdir', ':slash_tmp'])
+      files[root] ??= rootWrite ? 'write' : files[':root'] === 'deny' ? 'deny' : 'read'
   }
   if (workspace['.'] === 'write') delete workspace['.']
   return { write, network, files, workspace, chain, warning: [...warnings].join(' ') }
@@ -320,7 +326,8 @@ export const buildRights = (config: Config, more: string[], hasProfiles: boolean
       : ''
   const standard = unusedName(config, PROFILE + version)
   const custom = unusedName(config, 'tower-own' + version)
-  const revision = full ? FULL + version : standard
+  // A legacy sandbox cannot switch between two preloaded profiles when the user changes the choice.
+  const revision = (strong ? '' : own ? 'personal-' : 'legacy-') + (full ? FULL + version : standard)
   const permissions = own ? (full ? FULL : custom) : standard
   const notice = own ? `This job uses your own Codex setup${full ? ' with full access' : ''}.` : warning
   const common = { ...ENVIRONMENT, web_search: config.web_search ?? 'live' }
@@ -348,10 +355,14 @@ export const buildRights = (config: Config, more: string[], hasProfiles: boolean
   const warningText = [notice, !(own && full) && (hasProfiles ? CANNOT_CLOSE : NO_PROTECTION)]
     .filter(Boolean)
     .join('\n')
-  if (own && config.default_permissions && !full)
+  if (own && config.default_permissions && !config.default_permissions.startsWith(':'))
     return {
       revision,
-      settings: { ...common, default_permissions: config.default_permissions },
+      settings: {
+        ...common,
+        default_permissions: config.default_permissions,
+        permissions: { [config.default_permissions]: { workspace_roots: roots(more) } },
+      },
       turn: { permissions: config.default_permissions },
       approvals,
       full: false,
@@ -359,6 +370,8 @@ export const buildRights = (config: Config, more: string[], hasProfiles: boolean
     }
   const networkAccess = own ? (personal.network?.enabled ?? false) : network.enabled
   const writableRoots = own ? [...more, ...(legacy?.writable_roots ?? [])] : more
+  const excludeTmpdirEnvVar = files[':tmpdir'] === 'read' || files[':tmpdir'] === 'deny'
+  const excludeSlashTmp = files[':slash_tmp'] === 'read' || files[':slash_tmp'] === 'deny'
   const sandboxPolicy =
     own && full
       ? { type: 'dangerFullAccess' }
@@ -368,15 +381,20 @@ export const buildRights = (config: Config, more: string[], hasProfiles: boolean
             type: 'workspaceWrite',
             networkAccess,
             writableRoots,
-            excludeTmpdirEnvVar: !!legacy?.exclude_tmpdir_env_var,
-            excludeSlashTmp: !!legacy?.exclude_slash_tmp,
+            excludeTmpdirEnvVar,
+            excludeSlashTmp,
           }
   return {
     revision,
     settings: {
       ...common,
       sandbox_mode: own && full ? 'danger-full-access' : write ? 'workspace-write' : 'read-only',
-      sandbox_workspace_write: { network_access: networkAccess, writable_roots: writableRoots },
+      sandbox_workspace_write: {
+        network_access: networkAccess,
+        writable_roots: writableRoots,
+        exclude_tmpdir_env_var: excludeTmpdirEnvVar,
+        exclude_slash_tmp: excludeSlashTmp,
+      },
     },
     turn: { sandboxPolicy, permissions: undefined },
     approvals,

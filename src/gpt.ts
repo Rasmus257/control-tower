@@ -53,7 +53,7 @@ export type Gpt = {
   started: number
   isClosed?: boolean
 }
-type Item = { type: string; text?: string; startedAtMs?: number }
+type Item = { type: string; text?: string; content?: { type: string; text?: string }[]; startedAtMs?: number }
 type Turn = {
   id: string
   status: 'completed' | 'interrupted' | 'failed' | 'inProgress'
@@ -109,10 +109,11 @@ const stateFrom = ({ type, activeFlags = [] }: Status, turn?: Turn) => {
   return turn?.status === 'failed' || type === 'systemError' ? 'failed' : 'stopped'
 }
 
+const statusIn = async (codex: Codex, threadId: string) =>
+  (await codex.call<{ thread: { status: Status } }>('thread/read', { threadId })).thread.status
+
 const stateIn = async (codex: Codex, worker: Gpt, loaded: string[]): Promise<GptState> => {
-  const {
-    thread: { status },
-  } = await codex.call<{ thread: { status: Status } }>('thread/read', { threadId: worker.thread })
+  const status = await statusIn(codex, worker.thread)
   const turn = await lastTurn(codex, worker.thread)
   const flags = status.activeFlags ?? []
   return {
@@ -269,24 +270,22 @@ const say = (
   })
 
 /** Opens it with its own settings. `before` is what it worked with last, empty when Codex does not say. */
-const load = async (codex: Codex, worker: Gpt, forChat = false) => {
+const load = async (codex: Codex, worker: Gpt) => {
   const config = await configFor(codex)
   const build = settings(worker, config)
   const changed = worker.rightsVersion !== build.revision
   const reload = changed && (await loadedIn(codex)).includes(worker.thread)
-  // A closed job can still be read with the rights it got at stop.
-  if (reload && forChat) return { build, before: '' }
   // Reattaching to an older server would restart its idle timer on every retry.
   if (reload && !codex.reloadsIdle)
     throw new Stop(
       'This version of Codex keeps the earlier permissions until the job has been idle for 30 minutes with no chat open. Resume then.',
     )
-  const { model, reasoningEffort } = await open(codex, build, { threadId: worker.thread }, reload)
+  const { model, reasoningEffort, sandbox } = await open(codex, build, { threadId: worker.thread }, reload)
   if (changed) {
     worker.rightsVersion = build.revision
     keepGpt(worker)
   }
-  return { build, before: model && reasoningEffort ? inWords([model, reasoningEffort]) : '' }
+  return { build, sandbox, before: model && reasoningEffort ? inWords([model, reasoningEffort]) : '' }
 }
 
 /**
@@ -359,17 +358,15 @@ export const tellGpt = async (
         throw new Stop(`${worker.name} is still working, and only gets another size or model when it has stopped`)
       await codex.call('turn/steer', { threadId: worker.thread, expectedTurnId: turn, input: [{ type: 'text', text }] })
       keepGpt(worker)
-      return `${worker.name} is still working and has it now`
+      return { message: `${worker.name} is still working and has it now`, warning: '' }
     }
     const choice = wanted && (await choiceFor(codex, wanted))
-    const { before, build } = await begin(async () => {
-      const loaded = await load(codex, worker)
-      await say(codex, worker.thread, loaded.build, choice, text + whenStopped)
-      return loaded
-    })
+    // A refused resume must leave both the current and previous reports in place.
+    const { before, build } = await load(codex, worker)
+    await begin(() => say(codex, worker.thread, build, choice, text + whenStopped))
     keepGpt({ ...worker, size: wanted?.size ?? worker.size, isClosed: false })
     const result = `${worker.name} goes on${choice ? `\nAstra: ${inWords(choice)}.${before && ` Before: ${before}.`}` : ''}`
-    return [result, build.warning].filter(Boolean).join('\n')
+    return { message: result, warning: build.warning }
   })
 
 /** Which rights the next message in it has. The simple sandbox on Windows has none with a name. */
@@ -378,10 +375,48 @@ const giveRights = async (codex: Codex, { thread }: Gpt, permissions: string) =>
   if (canClose(windows)) await codex.call('thread/settings/update', { threadId: thread, permissions })
 }
 
-/** Before a terminal joins it, because that would open it with other settings. */
+/** A terminal can send the next turn itself, so an idle session needs the same checks as a resume. */
 export const wakeGpt = async (worker: Gpt) =>
   withCodex(async codex => {
-    if (worker.isClosed || !(await loadedIn(codex)).includes(worker.thread)) await load(codex, worker, true)
+    if (!worker.isClosed && (await statusIn(codex, worker.thread)).type === 'active') return true
+    try {
+      const { build, sandbox } = await load(codex, worker)
+      return !!build.turn.permissions || (!!sandbox && sandbox.type === build.turn.sandboxPolicy?.type)
+    } catch (error) {
+      if (error instanceof Stop) return false
+      throw error
+    }
+  })
+
+/** Reading stored messages never attaches a client that could start work with stale rights. */
+export const transcript = (threadId: string) =>
+  withCodex(async codex => {
+    const lines: string[] = []
+    let cursor: string | null = null
+    do {
+      const page: { data: Turn[]; nextCursor: string | null } = await codex.call('thread/turns/list', {
+        threadId,
+        cursor,
+        sortDirection: 'asc',
+        itemsView: 'full',
+        deferImages: true,
+      })
+      for (const turn of page.data) {
+        for (const item of turn.items) {
+          if (item.type === 'userMessage' && item.content)
+            lines.push(
+              'User: ' +
+                item.content
+                  .filter(part => part.type === 'text')
+                  .map(part => part.text)
+                  .join('\n'),
+            )
+          if (item.type === 'agentMessage' && item.text) lines.push('Astra: ' + item.text)
+        }
+      }
+      cursor = page.nextCursor
+    } while (cursor)
+    return lines.join('\n\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '')
   })
 
 /**

@@ -67,7 +67,7 @@ export const serve = (address, keyFile, answers, log) => {
     const reload = method === 'thread/resume' && !chatOpen && !beforeReload && !isOld && last?.status !== 'inProgress'
     const profile = (!reload && loaded(thread) && thread.profile) || params.config?.default_permissions
     const rights = {
-      activePermissionProfile: profile && !isOld ? { id: profile } : null,
+      activePermissionProfile: profile ? { id: profile } : null,
       sandbox: { type: profile === ':danger-full-access' ? 'dangerFullAccess' : 'workspaceWrite' },
     }
     switch (method) {

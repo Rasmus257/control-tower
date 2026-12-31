@@ -192,3 +192,69 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   assert.doesNotMatch(reviews().at(-1)!.input, /it is empty/)
   assert.equal(sent().length, 1)
 })
+
+test('a refused resume keeps the review, report and board row, and retries only review changed work', async () => {
+  const project = join(pc.root, 'review-retry')
+  mkdirSync(project)
+  git(project, 'init', '-q', '-b', 'main')
+  writeFileSync(join(project, 'page.js'), 'first')
+  git(project, 'add', 'page.js')
+  git(project, 'commit', '-qm', 'first')
+  const trusted = [project]
+  pc.answer({ service: { trusted } })
+  assert.equal((await pc.tower(['start', project, 'retry-job', 'astra', 'normal', 'Update page'], 'x')).code, 0)
+  const tree = join(project + '-worktrees', 'retry-job')
+  const file = join(tree, 'page.js')
+  writeFileSync(file, 'second')
+  pc.report('retry-job/report.md', 'Status: done, original report')
+  pc.report('retry-job/report.old.md', 'Previous report')
+  const refusals = (found: string) =>
+    pc.answer({
+      service: { trusted, chatOpen: true, turn: { status: 'completed' }, config: { web_search: 'disabled' } },
+      '-p': { out: found },
+    })
+  const reviews = () => pc.calls().filter(call => call.args[0] === '-p' && call.cwd === tree)
+  refusals('page.js:1, missing title')
+  for (let i = 0; i < 2; i++) {
+    const text = await follow('retry-job', 5)
+    assert.match(text, /Claude's review: page.js:1, missing title/)
+    assert.match(text, /earlier permissions/)
+    assert.match(text, /Status: done, original report/)
+    assert.equal(readFileSync(join(pc.home, 'reports/retry-job/report.old.md'), 'utf8'), 'Previous report')
+    assert.match(readFileSync(join(pc.home, 'board.md'), 'utf8'), /## Needs you\n(?:(?!##)[^])*retry-job/)
+    assert.equal(reviews().length, 1)
+  }
+  writeFileSync(file, 'third')
+  refusals('page.js:1, different problem')
+  assert.match(await follow('retry-job', 5), /different problem/)
+  assert.equal(reviews().length, 2)
+  // A modified cache must never turn findings into a clean review.
+  const cache = join(pc.root, '.cache/control-tower/review-retry-job.json')
+  writeFileSync(cache, JSON.stringify({ ...JSON.parse(readFileSync(cache, 'utf8')), found: 'No problems found.' }))
+  assert.match(await follow('retry-job', 5), /different problem/)
+  assert.equal(reviews().length, 3)
+  pc.answer({
+    service: { trusted, turn: { status: 'completed' }, config: { web_search: 'disabled', approval_policy: 'never' } },
+  })
+  const warnings: string[] = []
+  assert.match(await follow('retry-job', 5, line => warnings.push(line)), /different problem[^]*went back to Astra/)
+  assert.match(warnings.join('\n'), /unable to commit/)
+  assert.equal(reviews().length, 3)
+})
+
+test('wait reports personal full access when it resumes a job with review findings', async () => {
+  const project = join(pc.root, 'review-rights')
+  mkdirSync(project)
+  git(project, 'init', '-q', '-b', 'main')
+  git(project, 'commit', '-q', '--allow-empty', '-m', 'first')
+  const service = { trusted: [project], config: { sandbox_mode: 'danger-full-access' } }
+  pc.answer({ service })
+  assert.equal((await pc.tower(['start', project, 'auto-job', 'astra'], 'x')).code, 0)
+  await pc.tower(['settings', 'rights', 'codex'])
+  writeFileSync(join(project + '-worktrees/auto-job', 'page.js'), 'first')
+  pc.report('auto-job/report.md')
+  pc.answer({ service: { ...service, turn: { status: 'completed' } }, '-p': { out: 'Check the title' } })
+  const result = await follow('auto-job', 5)
+  assert.match(result, /your own Codex setup with full access/)
+  assert.match(result, /Check the title/)
+})

@@ -182,7 +182,7 @@ Pick another one in the panel's settings, or write it in `models.json`. Name onl
 
 The second word is how hard it thinks. For Claude you can name more models with commas: the next one takes over when you do not have the first, or it is busy.
 
-Tower calls the GPT builder Astra, after its model. A job for Astra is a session of its own in Codex. The Chat button opens it, and once the job is over the Codex app can open it too, read-only until you pick more there. When it is done, Claude reads the diff and looks for problems. Small jobs skip that, unless there is a branch to push.
+Tower calls the GPT builder Astra, after its model. A job for Astra is a session of its own in Codex. The Chat button opens it. When you stop a job, Tower asks Codex to switch it to read-only where supported. Check the permissions before continuing in another Codex app. When the job is done, Claude reads the diff and looks for problems. Small jobs skip that, unless there is a branch to push.
 
 </details>
 
@@ -215,7 +215,9 @@ Reviews are read-only, both ways. A GPT job only starts in a project you have to
 - **Use the internet** for builds and search the web.
 - **Read** the other files on your computer, but not your keys and sign-ins (`~/.ssh`, `~/.aws`, the Mac's keychain, the ones of `gh`, npm, Docker, Claude Code and Codex, and a few more) and not your chats with Claude and Codex. The whole list is in [`src/rights.ts`](src/rights.ts). It also does not see environment variables with KEY, SECRET, TOKEN, PASS or CREDENTIAL in the name.
 
-Tower also checks your personal Codex settings. A read-only sandbox stays read-only. Extra denied folders stay closed and a ban on shell internet stays in place. Web search has its own Codex setting. Tower tells you if it has to close more or cannot read or combine a rule. If you edit a Codex profile while the job's chat is open, Codex may keep the old rules loaded. Tower stops the resume and tells you to close the chat and try again once Codex has unloaded it.
+Tower also checks your personal Codex settings. A read-only sandbox stays read-only. Extra denied folders stay closed and a ban on shell internet stays in place. Web search has its own Codex setting. Tower tells you if it has to close more or cannot read or combine a rule.
+
+Chat checks the current permissions before reopening an idle job. If Codex still holds the old rules, you can read the messages without sending new ones. Close any connected chat and resume the job. Older versions of Codex need 30 idle minutes with no chat open. If this interrupts a review, `tower wait` shows the findings and moves the job to Needs you. Run it again to send those findings without paying for another review of the same change.
 
 **My own Codex setup** uses your Codex permissions. A job may read keys, sign-ins and chats while it reads the web unattended. Where Codex supports it, Tower still closes common GitHub sign-in files, its own service key and the settings file. **Full access removes those protections.** The job can then change files anywhere, including this setting, use your GitHub sign-in and push without review.
 
