@@ -10,7 +10,7 @@ import { HOME, real } from './home.ts'
 import { isForClaude, modelsFor, type Size } from './models.ts'
 import { type Program, Stop } from './programs.ts'
 import { isInside, originalOf, topOf } from './project.ts'
-import { asFlags, canClose, rights, TOO_OLD, type Windows } from './rights.ts'
+import { asFlags, canClose, rights, TOO_OLD, type Windows, withoutProject } from './rights.ts'
 
 const programs = () =>
   [process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME].filter(own => !!own).map(own => real(own!))
@@ -52,9 +52,9 @@ export const mayBuildIn = async (dir: string, isTrusted = false) => {
   return isWorktree || (isFine(dir) && (isTrusted || holds(top) || (await workerFolders()).some(holds)))
 }
 
-const isStrong = async (codex: Program, dir: string) => {
+const isStrong = async (codex: Program) => {
   if (process.platform !== 'win32') return true
-  const settings = await askOnce<{ config: { windows?: Windows } }>(codex, 'config/read', { cwd: dir })
+  const settings = await askOnce<{ config: { windows?: Windows } }>(codex, 'config/read', {})
   return canClose(settings?.config.windows)
 }
 
@@ -70,9 +70,9 @@ export const astra = async (dir: string, mode: string | undefined, size: Size, i
   if (missing) throw new Stop(`no such image: ${missing}`)
   const codex = needCodex()
   const [file, ...before] = codex
-  const isClosed = await isStrong(codex, dir)
+  const isClosed = await isStrong(codex)
   // An older Codex skips settings it does not know, and would give it more.
-  if (isClosed && !(await askOnce(codex, 'permissionProfile/list', { cwd: dir }))) throw new Stop(TOO_OLD)
+  if (isClosed && !(await askOnce(codex, 'permissionProfile/list', {}))) throw new Stop(TOO_OLD)
   const may = rights(mode, isClosed)
   const [model, effort] = modelsFor(size).astra
   const own = mkdtempSync(join(tmpdir(), 'tower-'))
@@ -86,7 +86,7 @@ export const astra = async (dir: string, mode: string | undefined, size: Size, i
         ...before,
         'exec',
         ...images.flatMap(image => ['-i', resolve(image)]),
-        ...asFlags({ ...may, web_search: 'live', model_reasoning_effort: effort }),
+        ...asFlags({ ...withoutProject(dir), ...may, web_search: 'live', model_reasoning_effort: effort }),
         '--skip-git-repo-check',
         '-C',
         resolve(dir),

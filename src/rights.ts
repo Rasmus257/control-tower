@@ -1,11 +1,19 @@
 // What Astra may do in a job. It reads the web, and a page can try to talk it into things, so what opens other doors is closed to it.
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { CACHE, real } from './home.ts'
 
 export const PROFILE = 'tower'
+
+/** Codex merges project settings into named profiles. Skip each project layer for this session only. */
+export const withoutProject = (cwd: string) => {
+  const projects: Record<string, { trust_level: string }> = {}
+  for (let dir = real(cwd); dir !== dirname(dir); dir = dirname(dir)) projects[dir] = { trust_level: 'untrusted' }
+  return { projects }
+}
+
 /** Codex's name for what it uses on Windows to keep a session inside its rights. */
 export type Windows = { sandbox?: string | null } | null
 

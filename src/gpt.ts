@@ -8,7 +8,7 @@ import { CACHE, folderOf, slash } from './home.ts'
 import { type Choice, inWords, modelsFor, type Size, type Wanted } from './models.ts'
 import { firstLine, parse, Stop } from './programs.ts'
 import { isSame, originalOf, topOf, treePlace } from './project.ts'
-import { CANNOT_CLOSE, canClose, PROFILE, rights, TOO_OLD, type Windows } from './rights.ts'
+import { CANNOT_CLOSE, canClose, PROFILE, rights, TOO_OLD, type Windows, withoutProject } from './rights.ts'
 import { WEEK } from './shared.ts'
 
 /** The branch Tower made for a job. Astra cannot read or change what stands here. */
@@ -146,8 +146,7 @@ type Config = {
   project_doc_fallback_filenames?: string[] | null
   windows?: Windows
 }
-const configFor = async (codex: Codex, dir: string) =>
-  (await codex.call<{ config: Config }>('config/read', { cwd: dir })).config
+const configFor = async (codex: Codex) => (await codex.call<{ config: Config }>('config/read', {})).config
 
 /**
  * Codex runs what a project's own settings say, so it asks you once if you trust the project. Starting a session through the service
@@ -165,11 +164,12 @@ const checkTrust = ({ projects = {} }: Config, dir: string, top: string, origina
 }
 
 /** The same every time: Codex forgets these when it puts a session away. */
-const settings = ({ name, tree }: Pick<Gpt, 'name' | 'tree'>, config: Config) => ({
+const settings = ({ name, tree, cwd }: Pick<Gpt, 'name' | 'tree' | 'cwd'>, config: Config) => ({
   // Inside its folders it works freely. A step outside them, which a commit is too, goes to Codex's own reviewer and not to you.
   approvalPolicy: 'on-request',
   approvalsReviewer: 'auto_review',
   config: {
+    ...withoutProject(cwd),
     ...rights('build', canClose(config.windows), [folderOf(name), tree].filter(Boolean)),
     web_search: 'live',
     project_doc_fallback_filenames: [...new Set([...(config.project_doc_fallback_filenames ?? []), 'CLAUDE.md'])],
@@ -210,8 +210,8 @@ const say = (codex: Codex, thread: string, config: Config, choice: Choice | unde
 
 /** Opens it with its own settings. `before` is what it worked with last, empty when Codex does not say. */
 const load = async (codex: Codex, worker: Gpt) => {
-  const config = await configFor(codex, worker.cwd)
-  const params = { threadId: worker.thread, ...settings(worker, config) }
+  const config = await configFor(codex)
+  const params = { threadId: worker.thread, cwd: worker.cwd, ...settings(worker, config) }
   const { model, reasoningEffort } = await open(codex, 'thread/resume', params, config)
   return { config, before: model && reasoningEffort ? inWords([model, reasoningEffort]) : '' }
 }
@@ -231,7 +231,7 @@ export const startGpt = async (
   const top = topOf(dir)
   const original = await originalOf(top)
   return withCodex(async codex => {
-    const config = await configFor(codex, dir)
+    const config = await configFor(codex)
     checkTrust(config, dir, top, original)
     const choice = await choiceFor(codex, wanted)
     const place = top && !original ? await treePlace(top, name) : ''
@@ -241,7 +241,7 @@ export const startGpt = async (
       const branch = made?.branch
         ? { name: made.branch, remote: made.remote, base: made.base, from: made.from, isFromRemote: made.isFromRemote }
         : undefined
-      const params = { cwd: dir, model: choice[0], ...settings({ name, tree }, config) }
+      const params = { cwd: dir, model: choice[0], ...settings({ name, tree, cwd: dir }, config) }
       const started = await open(codex, 'thread/start', params, config).catch(async error => {
         if (branch) await dropTree(top, place, branch.name)
         throw error
@@ -285,8 +285,8 @@ export const tellGpt = async (
   })
 
 /** Which rights the next message in it has. The simple sandbox on Windows has none with a name. */
-const giveRights = async (codex: Codex, { thread, cwd }: Gpt, permissions: string) => {
-  const { windows } = await configFor(codex, cwd)
+const giveRights = async (codex: Codex, { thread }: Gpt, permissions: string) => {
+  const { windows } = await configFor(codex)
   if (canClose(windows)) await codex.call('thread/settings/update', { threadId: thread, permissions })
 }
 

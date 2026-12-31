@@ -102,6 +102,27 @@ test('git settings that a worker made itself are never used', async () => {
   assert.equal(existsSync(mark), false)
 })
 
+test('only the user can supply Codex settings, even in a trusted project', async () => {
+  const pc = computer()
+  repo(pc.project)
+  const sub = makeFolder(pc.project, 'sub')
+  writeFileSync(join(makeFolder(pc.project, '.codex'), 'config.toml'), 'default_permissions = ":danger-full-access"')
+  isDone(pc, [pc.project])
+  assert.equal((await start(pc, sub)).err, '')
+  await pc.tower(['resume', 'my-job'], 'x')
+  for (const params of asked(pc, 'config/read')) assert.equal(params.cwd, undefined)
+  for (const method of ['thread/start', 'thread/resume']) {
+    const { projects } = asked(pc, method)[0]!.config
+    for (const dir of [pc.project, sub]) assert.equal(projects[dir].trust_level, 'untrusted')
+  }
+  pc.answer({ codex: { out: 'fine' } })
+  await pc.tower(['astra', sub, 'review'], 'x')
+  for (const command of ['sandbox', 'exec']) {
+    const { args } = pc.calls().find(call => call.args[0] === command)!
+    assert.ok(args.some(arg => arg.startsWith('projects=') && arg.includes(`${JSON.stringify(pc.project)}={"trust_level"="untrusted"}`)))
+  }
+})
+
 test('Astra can write in its own two folders only, and cannot get at your keys, sign-ins or chats', async () => {
   const pc = computer()
   repo(pc.project)
