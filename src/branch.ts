@@ -8,6 +8,7 @@ import {
   copyFileSync,
   existsSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -182,17 +183,18 @@ export const changesBetween = (project: string, { from, remote, isFromRemote }: 
     }
   })
 
-/**
- * Git in the project, in the sandbox. What a job cannot write in is opened for this one command, and for what a hook of the project
- * leaves running after it: the project's own .git, and the file by that name in the worktree, which says where its branch is.
- */
-const inProject = async (project: string, tree: string, ...args: string[]) =>
-  gitInSandbox(
-    project,
-    [tree],
-    [dirname(await gitPath(project, 'config')), join(tree, '.git')],
-    ['-C', project, ...args],
-  )
+const inProject = async (project: string, tree: string, ...args: string[]) => {
+  const opened = [dirname(await gitPath(project, 'config'))]
+  // Codex protects these names under every workspace root. Only git adding or removing this tree needs them.
+  if (args[0] === 'worktree' && lstatSync(tree, { throwIfNoEntry: false })?.isDirectory()) {
+    for (const name of ['.git', '.agents', '.codex', '.aws']) {
+      const path = join(tree, name)
+      // On removal a tracked link could point outside the worktree.
+      if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) opened.push(path)
+    }
+  }
+  return gitInSandbox(project, [tree], opened, ['-C', project, ...args])
+}
 
 /** Takes away a worktree and a branch that Tower just made, when the job did not start after all. Without force, so never one with work in it. */
 export const dropTree = async (project: string, tree: string, branch: string) => {

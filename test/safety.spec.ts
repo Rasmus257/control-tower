@@ -128,14 +128,41 @@ test('only the user can supply Codex settings, even in a trusted project', async
   }
 })
 
-test('Astra can write in its own two folders only, and cannot get at your keys, sign-ins or chats', async () => {
+test('only adding and removing the worktree opens its tracked Codex folders', async () => {
   const pc = computer()
   repo(pc.project)
+  const names = ['.agents', '.codex', '.aws']
+  for (const name of names) writeFileSync(join(makeFolder(pc.project, name), 'file'), name)
+  git(pc.project, 'add', ...names)
+  git(pc.project, 'commit', '-q', '-m', 'track project settings')
+  const tree = `${pc.project}-worktrees/my-job`
+  // If the session fails to open, git also needs to remove the files it checked out.
+  pc.answer({ service: { trusted: [pc.project], fails: { 'thread/start': 'cannot start' } } })
+  assert.match((await start(pc)).err, /cannot start/)
+  assert.equal(existsSync(tree), false)
+  for (const step of ['add', 'remove', 'branch']) {
+    const { args } = pc.calls().find(call => call.args[0] === 'sandbox' && call.args.includes(step))!
+    const flags = args.slice(0, args.indexOf('--')).join('\n')
+    for (const name of names) {
+      assert.equal(flags.includes(`${JSON.stringify(join(tree, name))}="write"`), step !== 'branch', name)
+      assert.ok(!flags.includes(`${JSON.stringify(join(pc.project, name))}="write"`))
+      assert.ok(!flags.includes(`"${name}"="write"`))
+    }
+  }
+})
+
+test('Astra cannot write tracked .agents on start or resume, or get at your keys, sign-ins or chats', async () => {
+  const pc = computer()
+  repo(pc.project)
+  writeFileSync(join(makeFolder(pc.project, '.agents'), 'rules'), 'tracked')
+  git(pc.project, 'add', '.agents')
+  git(pc.project, 'commit', '-q', '-m', 'track the rules')
   const secrets = ['.ssh', '.aws', '.claude/projects', '.codex/sessions', 'Library/Keychains']
   for (const dir of secrets) makeFolder(pc.root, dir)
   for (const file of ['.codex/auth.json', '.claude/.credentials.json', '.npmrc']) writeFileSync(join(pc.root, file), '')
   isDone(pc, [pc.project])
   assert.equal((await start(pc)).err, '')
+  assert.equal(readFileSync(join(`${pc.project}-worktrees/my-job`, '.agents/rules'), 'utf8'), 'tracked')
   const { config, ...others } = asked(pc, 'thread/start')[0]!
   const { extends: base, network, workspace_roots, filesystem } = config.permissions.tower
   assert.deepEqual(

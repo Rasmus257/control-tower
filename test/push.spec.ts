@@ -85,14 +85,18 @@ const runs = (pc: Pc, name: string) =>
 const noting = (pc: Pc, name: string) => `echo "$IN_SANDBOX" >> '${ran(pc, name)}'`
 
 test('Tower gets the newest code and makes the branch, and Astra is told that it never pushes', async () => {
-  const { pc, remote, tree, isDone, start, commit, review } = withRemote()
+  const { pc, remote, tree, isDone, start, commit, review, push } = withRemote()
   // Someone else pushed in the meantime, and this computer has not fetched it.
   const other = join(pc.root, 'other')
   git(pc.root, 'clone', '-q', remote, other)
+  writeFileSync(join(makeFolder(other, '.agents'), 'rules'), 'newer')
+  git(other, 'add', '.agents')
+  git(other, 'commit', '-q', '-m', 'track the rules')
   git(other, 'commit', '-q', '--allow-empty', '-m', 'newer')
   git(other, 'push', '-q', 'origin', 'main')
   const { out, err } = await start()
   assert.equal(err, '')
+  assert.equal(readFileSync(join(tree, '.agents/rules'), 'utf8'), 'newer')
   assert.match(out, /\nAstra: gpt-6\.3-astra, high effort\. Claude: opus, high effort, reviews\.$/)
   assert.deepEqual(
     [git(tree, 'rev-parse', 'HEAD'), git(tree, 'branch', '--show-current')],
@@ -117,10 +121,14 @@ test('Tower gets the newest code and makes the branch, and Astra is told that it
     isFromRemote: true,
   })
   // The commit the job began at has all its files in common with the one before it. Claude reads the change against it all the same.
-  commit()
+  const made = commit()
   isDone()
   assert.equal((await review()).out, 'No problems found.')
   assert.match(pc.calls().findLast(call => call.args[0] === '-p')!.input, /\n\+let page\n/)
+  assert.equal((await push()).err, '')
+  assert.equal(at(remote, 'my-job'), made)
+  const check = inSandbox(pc).find(call => call.args.includes('--dry-run'))!
+  assert.ok(!check.args.join('\n').includes(`${JSON.stringify(join(tree, '.agents'))}="write"`))
 
   // A name that is taken, here or on the remote, is never used again. Not main either.
   git(pc.project, 'branch', 'taken')
