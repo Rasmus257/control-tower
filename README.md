@@ -169,9 +169,9 @@ By default Tower asks you before it merges or sends anything. To change that, or
 | Size | Claude | GPT |
 |---|---|---|
 | `easy` | `sonnet`, medium | `gpt-6.2-sol`, medium |
-| `clear` | `sonnet`, high | `gpt-6.3-astra`, high |
-| `normal` | `opus`, high | `gpt-6.3-astra`, high |
-| `hard` | `opus`, xhigh | `gpt-6.3-astra`, xhigh |
+| `clear` | `sonnet`, high | `gpt-6.3-astra`, medium |
+| `normal` | `opus`, medium | `gpt-6.3-astra`, medium |
+| `hard` | `opus`, high | `gpt-6.3-astra`, high |
 | `audit` | `claude-mythos-5-2,opus`, xhigh | the one of `security` |
 | `security` | `opus`, xhigh | `gpt-6.3-astra`, xhigh |
 | `fable` | `fable`, high | `gpt-6.3-astra`, xhigh |
