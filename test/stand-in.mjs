@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
-import { configOf, MODELS, serve } from './codex-service.mjs'
+import { configOf, MODELS, profileError, serve } from './codex-service.mjs'
 
 const dir = process.env.STAND_IN
 const args = process.argv.slice(2)
@@ -45,11 +45,23 @@ if (args.includes('--listen')) {
 
 // Codex answers questions one line at a time, and stays open until it is stopped.
 if (args[0] === 'app-server') {
+  let experimental = false
   for await (const line of createInterface({ input: process.stdin })) {
-    const { id, method } = JSON.parse(line)
+    const { id, method, params } = JSON.parse(line)
+    if (method === 'initialize') experimental = params.capabilities?.experimentalApi
     if (method === 'account/rateLimits/read' && !answers.limits) process.exit(1)
-    if (method === 'permissionProfile/list' && answers.service?.isOld)
-      console.log(JSON.stringify({ id, error: { message: 'unknown method' } }))
+    const error = method === 'permissionProfile/list' && profileError(answers.service)
+    if (method === 'thread/turns/list' && answers.service?.isOld && !experimental) {
+      console.log(
+        JSON.stringify({
+          id,
+          error: { code: -32600, message: 'thread/turns/list requires experimentalApi capability' },
+        }),
+      )
+    } else if (method === 'thread/turns/list') {
+      const last = answers.service?.savedTurns?.[params.threadId]
+      console.log(JSON.stringify({ id, result: { data: last ? [last] : [] } }))
+    } else if (error) console.log(JSON.stringify({ id, error }))
     else if (id)
       console.log(
         JSON.stringify({

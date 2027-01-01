@@ -24,6 +24,7 @@ With a colon behind it you pick the builder's model yourself: easy:luna, easy:ha
   plans [claude|codex]                                 how much is left of the Claude and the Codex plan
   tokens [folder]                                      new tokens today in that project, and per open Claude chat
   settings [size claude|astra model]                   your folder, rules and models, and with words behind it another model for that size
+  settings rights tower|codex                          Tower's rights or my own Codex setup for the next GPT build or resume
   open <session-id>                                    open that worker in a terminal window
   trust <project-dir>                                  open a window where Codex asks the user if they trust that project
   logs <job-name>                                      the last things that worker did
@@ -58,7 +59,7 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
       return resume(args[0]!, args[1] === undefined ? undefined : asWanted(args[1]), await readPrompt())
     case 'wait':
       usage(args.length === 1)
-      return follow(args[0]!)
+      return follow(args[0]!, undefined, console.log)
     case 'row': {
       const [place = '', row = '', note] = args
       usage(isPlace(place) && row.trim() !== '' && args.length <= 3)
@@ -88,12 +89,13 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
     case 'tokens':
       return JSON.stringify(await tokens(folder(args[0])))
     case 'settings': {
+      if (args[0] === 'rights' && args.length === 2) return JSON.stringify(await settings(args[1]))
       usage(args.length === 0 || args.length === 3)
       const [size = '', builder = '', model = ''] = args
       return JSON.stringify(await (args.length === 0 ? settings() : pickModel(size, builder, model)))
     }
     case 'open':
-      return openChat(args[0] ?? '')
+      return openChat(args[0] ?? '', args[1] === '--read-only')
     case 'trust':
       return askTrust(folder(args[0]))
     case 'logs':

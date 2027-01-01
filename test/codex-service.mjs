@@ -37,32 +37,112 @@ export const MODELS = [
 ]
 
 /** What Codex says its settings are. On Windows it has more than one sandbox. */
-export const configOf = ({ trusted = [], sandbox = 'elevated' } = {}) => ({
+export const configOf = ({ trusted = [], sandbox = 'elevated', config } = {}) => ({
   projects: Object.fromEntries(trusted.map(path => [path, { trust_level: 'trusted' }])),
   windows: { sandbox },
+  ...config,
 })
+
+// Codex 0.132.0 rejects the method while decoding the request.
+export const profileError = service =>
+  service?.isOld
+    ? {
+        code: -32600,
+        message:
+          'Invalid request: unknown variant `permissionProfile/list`, expected one of `initialize`, `thread/start`, `thread/resume`',
+      }
+    : service?.profileError
 
 /** `answers()` is what the test wants right now: { slowToStart: ms, trusted: [folders], sandbox, isOld, isLoaded, flags, turn: { status, error, items }, fails: { method: message } } */
 export const serve = (address, keyFile, answers, log) => {
   const threads = new Map()
   const key = readFileSync(keyFile, 'utf8')
-  const reply = (method, params) => {
-    const { isOld, isLoaded = true, flags = [], turn, fails = {} } = answers()
+  const reply = (method, params, notify) => {
+    const {
+      isOld,
+      isLoaded,
+      chatOpen,
+      beforeReload,
+      flags = [],
+      turn,
+      fails = {},
+      unloadOnInterrupt,
+      effectiveSandbox,
+      effectiveProfile,
+      runtimeWorkspaceRoots,
+    } = answers()
     if (fails[method]) throw Error(fails[method])
     const thread = threads.get(params.threadId) ?? { turns: [] }
-    const last = thread.turns.at(-1) && { ...thread.turns.at(-1), ...turn }
-    const profile = params.config?.default_permissions
-    const rights = { activePermissionProfile: profile && !isOld ? { id: profile } : null }
+    const current = thread.turns.at(-1)
+    const last = current && (!turn?.id || turn.id === current.id) ? { ...current, ...turn } : current
+    const loaded = one =>
+      isLoaded ?? (!one.unloaded && !(one.immediate && turn?.status && turn.status !== 'inProgress'))
+    const reload =
+      method === 'thread/resume' &&
+      params.config &&
+      !chatOpen &&
+      !beforeReload &&
+      !isOld &&
+      last?.status !== 'inProgress'
+    const profile =
+      effectiveProfile === undefined
+        ? (!reload && loaded(thread) && thread.profile) || params.config?.default_permissions
+        : effectiveProfile
+    const mode = (!reload && loaded(thread) && thread.mode) || params.config?.sandbox_mode
+    const rights = {
+      runtimeWorkspaceRoots,
+      activePermissionProfile: profile ? { id: profile } : null,
+      sandbox: effectiveSandbox ?? {
+        type:
+          profile === ':danger-full-access' || mode === 'danger-full-access'
+            ? 'dangerFullAccess'
+            : profile === ':read-only' || mode === 'read-only'
+              ? 'readOnly'
+              : 'workspaceWrite',
+      },
+    }
     switch (method) {
+      case 'initialize':
+        return { userAgent: `control-tower/${isOld ? '0.132.0' : beforeReload ? '0.134.0' : '0.180.0'} (test)` }
       case 'config/read':
         return { config: configOf(answers()) }
+      case 'permissionProfile/list': {
+        const error = profileError(answers())
+        if (error) throw error
+        return { data: [] }
+      }
       case 'thread/start': {
         const id = `01a2c200-0000-7000-8000-${String(threads.size + 1).padStart(12, '0')}`
-        threads.set(id, { turns: [] })
+        threads.set(id, {
+          turns: [],
+          profile,
+          mode,
+          profiles: params.config.permissions,
+          immediate: params.config.thread_unload_delay_secs === 0,
+        })
         return { thread: { id }, ...rights }
       }
       case 'thread/resume':
+        if (reload && loaded(thread))
+          notify({
+            method: 'thread/status/changed',
+            params: { threadId: params.threadId, status: { type: 'notLoaded' } },
+          })
+        if (reload || !loaded(thread)) thread.profiles = params.config.permissions
+        thread.profile = profile
+        thread.mode = mode
         return { ...rights, model: thread.model, reasoningEffort: thread.effort }
+      case 'thread/settings/update':
+        if (params.permissions && !params.permissions.startsWith(':') && !thread.profiles?.[params.permissions])
+          throw Object.assign(new Error('undefined profile'), { code: -32600 })
+        thread.profile = params.sandboxPolicy?.type === 'dangerFullAccess' ? ':danger-full-access' : params.permissions
+        return {}
+      case 'turn/interrupt':
+        if (unloadOnInterrupt) thread.unloaded = true
+        return {}
+      case 'thread/backgroundTerminals/clean':
+        if (!loaded(thread)) throw Error('thread not found')
+        return {}
       case 'model/list':
         return { data: MODELS }
       case 'turn/start':
@@ -70,14 +150,14 @@ export const serve = (address, keyFile, answers, log) => {
         Object.assign(thread, { model: params.model ?? thread.model, effort: params.effort ?? thread.effort })
         return {}
       case 'thread/loaded/list':
-        return { data: isLoaded ? [...threads.keys()] : [] }
+        return { data: [...threads.keys()].filter(id => loaded(threads.get(id))) }
       case 'thread/read':
         return {
           thread: {
             status:
               last?.status === 'inProgress'
                 ? { type: 'active', activeFlags: flags }
-                : { type: isLoaded ? 'idle' : 'notLoaded' },
+                : { type: loaded(thread) ? 'idle' : 'notLoaded' },
           },
         }
       case 'thread/turns/list':
@@ -106,9 +186,10 @@ export const serve = (address, keyFile, answers, log) => {
             if (id === undefined) return
             log(method, params)
             try {
-              socket.write(frame(JSON.stringify({ id, result: reply(method, params) })))
+              const send = message => socket.write(frame(JSON.stringify(message)))
+              send({ id, result: reply(method, params, send) })
             } catch (error) {
-              socket.write(frame(JSON.stringify({ id, error: { message: error.message } })))
+              socket.write(frame(JSON.stringify({ id, error: { code: error.code, message: error.message } })))
             }
           },
           () => socket.end(Buffer.from([0x88, 0])),

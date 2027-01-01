@@ -16,6 +16,7 @@ const WINDOWS = process.platform === 'win32'
 // By full path, always: Windows looks for a bare name in the current folder first, and that can be a project from anywhere.
 const SYSTEM = join(process.env.SystemRoot ?? 'C:/Windows', 'System32')
 export const CMD = join(SYSTEM, 'cmd.exe')
+export const TASKKILL = join(SYSTEM, 'taskkill.exe')
 
 const asProgram = (file: string): Program => (/\.[cm]?js$/i.test(file) ? [process.execPath, file] : [file])
 

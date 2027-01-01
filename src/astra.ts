@@ -5,12 +5,12 @@ import { homedir, tmpdir } from 'node:os'
 import { join, parse, relative, resolve } from 'node:path'
 
 import { workerFolders } from './chats.ts'
-import { askOnce, codexEnv, needCodex } from './codex.ts'
+import { codexEnv, needCodex } from './codex.ts'
 import { HOME, real } from './home.ts'
 import { isForClaude, modelsFor, type Size } from './models.ts'
-import { type Program, Stop } from './programs.ts'
+import { Stop } from './programs.ts'
 import { isInside, originalOf, topOf } from './project.ts'
-import { asFlags, canClose, rights, TOO_OLD, type Windows } from './rights.ts'
+import { asFlags, buildRights, readPermissions, rights, userConfig, withoutProject } from './rights.ts'
 
 const programs = () =>
   [process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME].filter(own => !!own).map(own => real(own!))
@@ -52,12 +52,6 @@ export const mayBuildIn = async (dir: string, isTrusted = false) => {
   return isWorktree || (isFine(dir) && (isTrusted || holds(top) || (await workerFolders()).some(holds)))
 }
 
-const isStrong = async (codex: Program, dir: string) => {
-  if (process.platform !== 'win32') return true
-  const settings = await askOnce<{ config: { windows?: Windows } }>(codex, 'config/read', { cwd: dir })
-  return canClose(settings?.config.windows)
-}
-
 export const astra = async (dir: string, mode: string | undefined, size: Size, images: string[], prompt: string) => {
   if (mode !== 'review' && mode !== 'build') throw new Stop('mode must be review or build')
   if (mode === 'build' && isForClaude(size))
@@ -70,10 +64,10 @@ export const astra = async (dir: string, mode: string | undefined, size: Size, i
   if (missing) throw new Stop(`no such image: ${missing}`)
   const codex = needCodex()
   const [file, ...before] = codex
-  const isClosed = await isStrong(codex, dir)
-  // An older Codex skips settings it does not know, and would give it more.
-  if (isClosed && !(await askOnce(codex, 'permissionProfile/list', { cwd: dir }))) throw new Stop(TOO_OLD)
-  const may = rights(mode, isClosed)
+  const setup = await readPermissions(codex)
+  const build = mode === 'build' && buildRights(userConfig(setup), [], setup.hasProfiles)
+  if (build && build.warning) console.error(build.warning)
+  const may = build ? build.settings : { ...rights('review', setup), web_search: 'live' }
   const [model, effort] = modelsFor(size).astra
   const own = mkdtempSync(join(tmpdir(), 'tower-'))
   const answer = join(own, 'answer')
@@ -86,7 +80,7 @@ export const astra = async (dir: string, mode: string | undefined, size: Size, i
         ...before,
         'exec',
         ...images.flatMap(image => ['-i', resolve(image)]),
-        ...asFlags({ ...may, web_search: 'live', model_reasoning_effort: effort }),
+        ...asFlags({ ...withoutProject(dir), ...may, model_reasoning_effort: effort }),
         '--skip-git-repo-check',
         '-C',
         resolve(dir),

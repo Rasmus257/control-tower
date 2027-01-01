@@ -1,15 +1,31 @@
 // On its own: it runs inside this process to look faster than every 15 seconds, so it needs the environment for itself.
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { computer, git, gitHub, openPr, prs, worker } from './helpers.ts'
+import { commandAnswer } from '../hooks/notice.ts'
+import type { Overview } from '../types/index.d.ts'
+import { computer, git, gitHub, openPr, prs, upFor, worker } from './helpers.ts'
 
 const pc = computer()
 const service = { trusted: [pc.project] }
 Object.assign(process.env, pc.env)
 const { follow } = await import('../src/workers.ts')
+
+test('a failed cache rename does not block the next write in the same wait', async () => {
+  const { CACHE, writeCache, readCache } = await import('../src/home.ts')
+  const target = join(CACHE, 'busy.json')
+  mkdirSync(target, { recursive: true })
+  assert.throws(() => writeCache('busy.json', 'first'))
+  renameSync(target, target + '-aside')
+  writeCache('busy.json', 'second')
+  assert.equal(readCache('busy.json'), 'second')
+  assert.deepEqual(
+    readdirSync(CACHE).filter(file => file.startsWith('busy.json.')),
+    [],
+  )
+})
 
 test('waiting ends when the worker stops, and gives up when nobody can say how it is doing', async () => {
   pc.report('my-job/report.md')
@@ -84,6 +100,17 @@ test('waiting ends when the worker stops, and gives up when nobody can say how i
   pc.answer({ service })
   process.kill(JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/codex.json'), 'utf8')).pid)
   assert.equal(await follow('gpt-job', 5), 'gpt-job: stopped\nno report')
+  const thread = JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/astra/gpt-job.json'), 'utf8')).thread
+  for (const status of ['failed', 'interrupted']) {
+    pc.answer({
+      service: {
+        isOld: true,
+        savedTurns: { [thread]: { status, error: status === 'failed' ? { message: 'usage limit reached' } : null } },
+      },
+    })
+    const result = status === 'failed' ? 'failed usage limit reached' : 'stopped'
+    assert.equal(await follow('gpt-job', 5), `gpt-job: ${result}\nno report`)
+  }
 })
 
 test('what needs no thinking is done before Tower hears of it: the review, back to Astra once, the push and the board', async () => {
@@ -102,9 +129,9 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   const remote = gitHub(pc.root, pc.project)
   git(pc.project, 'push', '-q', remote, 'HEAD:refs/heads/main')
   const pr = { ...openPr, title: 'New page', url }
-  const isDone = (found: string) =>
+  const isDone = (found: string, more = {}) =>
     pc.answer({
-      service: { ...service, turn: { status: 'completed' } },
+      service: { ...service, turn: { status: 'completed' }, ...more },
       gh: { out: prs([{ ...pr, url: `${url}2`, title: 'Another' }, pr]) },
       'gh open': { out: JSON.stringify({ html_url: url }) },
       '-p': { out: found },
@@ -121,7 +148,9 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   assert.deepEqual([row()![1], row()![0].split('- ')[1]], ['Working', 'New page | my project | astra | new-page'])
   commit('')
   // Claude starts with the words for no problems, and has one all the same.
-  isDone('No problems found in the styles.\npage.js:1, it is empty')
+  const problem = 'No problems found in the styles.\npage.js:1, it is empty'
+  // The next turn must stay in progress until its commit and report exist.
+  isDone(problem, { turn: { id: 'turn-1', status: 'completed' } })
   pc.report('new-page/report.md', 'Status: done, first try')
   const first = follow('new-page', 5)
   // Claude's findings went back, and Astra works again. Not for ever, or a review that never comes would hang the test.
@@ -133,6 +162,7 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   // What it fixed is a new commit. Claude still finds something in that one, so it stays on this computer.
   const fixed = commit('let page\n')
   pc.report('new-page/report.md', 'Status: done')
+  isDone(problem)
   assert.match(
     await first,
     /^new-page: done\nOn the board it is under Needs you now\.\nWorkers wrote .+\nP-\w+\nClaude's review: No problems found in the styles\.\npage\.js:1, it is empty\nThat went back to Astra.+\nClaude's review of what Astra changed after the first one: No problems found in the styles\.\npage\.js:1, it is empty\nNot pushed, because Claude still finds problems in it\.\nIts report, written 0 min ago:\nStatus: done\nP-\w+$/,
@@ -148,6 +178,23 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   const more = commit('let page = 1\n')
   isDone('No problems found.')
   pc.report('new-page/report.md', 'Status: done')
+  // The panel can look first, while wait still needs the finished turn to review and push.
+  const checkPanel = async (env = {}) => {
+    const { code, out, err } = await pc.tower(['status', pc.project, '--json'], '', env)
+    assert.equal(code, 0, err)
+    const { jobs }: Overview = JSON.parse(out)
+    assert.equal(jobs.find(job => job.name === 'new-page')?.state, 'done')
+  }
+  // Only the first panel check needs an old service. Its fake start can predate the runner's boot.
+  const file = join(pc.root, '.cache/control-tower/codex.json')
+  const saved = readFileSync(file, 'utf8')
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(saved), since: Date.now() - 10 * 60_000 }))
+  await checkPanel().finally(() => writeFileSync(file, saved))
+  await checkPanel({ NODE_OPTIONS: upFor(120) })
+  // The service exits before wait gets to the completed turn. Review and push must still happen.
+  process.kill(JSON.parse(saved).pid)
+  const thread = JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/astra/new-page.json'), 'utf8')).thread
+  isDone('No problems found.', { savedTurns: { [thread]: { status: 'completed' } } })
   assert.match(
     await follow('new-page', 5),
     /^new-page: done\nOn the board[^]+\nClaude's review: No problems found\.\nTower pushed its branch new-page\. PR: https:\/\/github\.com\/me\/web\/pull\/4\nPR: https:\/\/github\.com\/me\/web\/pull\/4, tests pass, New page\nIts report, written 0 min ago:\nStatus: done\nP-\w+$/,
@@ -187,4 +234,152 @@ test('what needs no thinking is done before Tower hears of it: the review, back 
   // What a review found is not part of the job, or the next one would ask for it too.
   assert.doesNotMatch(reviews().at(-1)!.input, /it is empty/)
   assert.equal(sent().length, 1)
+})
+
+test('a refused resume keeps the review, report and board row, and retries only review changed work', async () => {
+  const project = join(pc.root, 'review-retry')
+  mkdirSync(project)
+  git(project, 'init', '-q', '-b', 'main')
+  writeFileSync(join(project, 'page.js'), 'first')
+  git(project, 'add', 'page.js')
+  git(project, 'commit', '-qm', 'first')
+  const trusted = [project]
+  pc.answer({ service: { trusted } })
+  assert.equal((await pc.tower(['start', project, 'retry-job', 'astra', 'normal', 'Update page'], 'x')).code, 0)
+  const tree = join(project + '-worktrees', 'retry-job')
+  const file = join(tree, 'page.js')
+  writeFileSync(file, 'second')
+  pc.report('retry-job/report.md', 'Status: done, original report')
+  pc.report('retry-job/report.old.md', 'Previous report')
+  const refusals = (found: string) =>
+    pc.answer({
+      service: { trusted, chatOpen: true, turn: { status: 'completed' }, config: { web_search: 'disabled' } },
+      '-p': { out: found },
+    })
+  const reviews = () => pc.calls().filter(call => call.args[0] === '-p' && call.cwd === tree)
+  refusals('page.js:1, missing title')
+  for (let i = 0; i < 2; i++) {
+    const text = await follow('retry-job', 5)
+    assert.match(text, /Claude's review: page.js:1, missing title/)
+    assert.match(text, /earlier permissions/)
+    assert.match(text, /Status: done, original report/)
+    assert.equal(readFileSync(join(pc.home, 'reports/retry-job/report.old.md'), 'utf8'), 'Previous report')
+    assert.match(readFileSync(join(pc.home, 'board.md'), 'utf8'), /## Needs you\n(?:(?!##)[^])*retry-job/)
+    assert.equal(reviews().length, 1)
+  }
+  writeFileSync(file, 'third')
+  refusals('page.js:1, different problem')
+  assert.match(await follow('retry-job', 5), /different problem/)
+  assert.equal(reviews().length, 2)
+  // A modified cache must never turn findings into a clean review.
+  const cache = join(pc.root, '.cache/control-tower/review-retry-job.json')
+  writeFileSync(cache, JSON.stringify({ ...JSON.parse(readFileSync(cache, 'utf8')), found: 'No problems found.' }))
+  assert.match(await follow('retry-job', 5), /different problem/)
+  assert.equal(reviews().length, 3)
+  pc.answer({
+    service: { trusted, turn: { status: 'completed' }, config: { web_search: 'disabled', approval_policy: 'never' } },
+  })
+  const warnings: string[] = []
+  assert.match(await follow('retry-job', 5, line => warnings.push(line)), /different problem[^]*went back to Astra/)
+  assert.match(warnings.join('\n'), /unable to commit/)
+  assert.equal(reviews().length, 3)
+})
+
+test('the notice keeps the rights from start, resume and a review that resumes with full access', async () => {
+  const notice = (output: string) => commandAnswer('<output-file>job.output</output-file>', async () => output)
+  const project = join(pc.root, 'review-rights')
+  mkdirSync(project)
+  git(project, 'init', '-q', '-b', 'main')
+  git(project, 'commit', '-q', '--allow-empty', '-m', 'first')
+  const service = { trusted: [project], config: { approval_policy: 'never' } }
+  pc.answer({ service })
+  const started = await pc.tower(['start', project, 'auto-job', 'astra'], 'x')
+  assert.equal(started.code, 0)
+  await pc.tower(['settings', 'rights', 'codex'])
+  writeFileSync(join(project + '-worktrees/auto-job', 'page.js'), 'first')
+  pc.report('auto-job/report.md')
+  const done = { trusted: [project], turn: { status: 'completed' } }
+  pc.answer({ service: { ...done, config: { sandbox_mode: 'danger-full-access' } }, '-p': { out: 'Check the title' } })
+  const waited = await pc.tower(['wait', 'auto-job'])
+  const result = await notice(waited.out)
+  assert.match(result, /your own Codex setup with full access/)
+  assert.match(result, /Check the title/)
+  assert.match(await notice(started.out + '\n' + waited.out), /may be unable to commit/)
+  pc.answer({ service: { ...done, config: { approvals_reviewer: 'user' } } })
+  const resumed = await pc.tower(['resume', 'auto-job'], 'next')
+  const answer = await notice(resumed.out + '\n' + (await follow('auto-job', 5)))
+  assert.match(answer, /your own Codex setup[^]*may wait for you to approve/)
+})
+
+test('a personal workspace on old Codex includes both job folders and its notice explains the missing worktree', async () => {
+  const project = join(pc.root, 'old-workspace')
+  mkdirSync(project)
+  git(project, 'init', '-q', '-b', 'main')
+  git(project, 'commit', '-q', '--allow-empty', '-m', 'first')
+  const config = { sandbox_mode: 'workspace-write', approval_policy: 'never' }
+  const old = { isOld: true, trusted: [project], config }
+  pc.answer({ service: old })
+  await pc.tower(['settings', 'rights', 'codex'])
+  const name = 'old-job'
+  const started = await pc.tower(['start', project, name, 'astra'], 'x')
+  assert.equal(started.code, 0, started.err)
+  pc.answer({ service: { ...old, turn: { status: 'completed' } } })
+  const text = started.out + '\n' + (await follow(name, 5))
+  const notice = await commandAnswer('<output-file>job.output</output-file>', async () => text)
+  assert.equal((await pc.tower(['resume', name], 'next')).code, 0)
+  for (const method of ['thread/start', 'thread/resume']) {
+    const params = pc
+      .calls()
+      .filter(call => call.args[0] === method)
+      .at(-1)!.params!
+    const roots = [project, join(pc.home, 'reports', name), join(project + '-worktrees', name)]
+    assert.deepEqual(
+      params.runtimeWorkspaceRoots?.map((path: string) => join(path)),
+      roots,
+    )
+    assert.equal(params.approvalPolicy, 'never')
+    assert.equal(params.config.sandbox_workspace_write, undefined)
+  }
+  assert.match(notice, /could not make the worktree.*nothing is pushed/)
+  assert.match(notice, /your own Codex setup/)
+
+  // A chat switched the loaded session to full access before the review finished.
+  writeFileSync(join(project, 'page.js'), 'first')
+  pc.report(name + '/report.md', 'Status: done, original report')
+  pc.answer({
+    service: { ...old, turn: { status: 'completed' }, chatOpen: true, effectiveSandbox: { type: 'dangerFullAccess' } },
+    '-p': { out: 'Check the title' },
+  })
+  const turns = () => pc.calls().filter(call => call.args[0] === 'turn/start').length
+  const before = turns()
+  const reviewed = await follow(name, 5)
+  assert.match(reviewed, /Check the title[^]*could not resume[^]*original report/)
+  assert.equal(turns(), before)
+})
+
+test('a failed turn keeps the latest review and push and adds the new brief only on retry', async () => {
+  const { gptCalled, keepBranch, tellGpt } = await import('../src/gpt.ts')
+  const project = join(pc.root, 'fresh-record')
+  mkdirSync(project)
+  git(project, 'init', '-q', '-b', 'main')
+  git(project, 'commit', '-q', '--allow-empty', '-m', 'first')
+  pc.answer({ service: { trusted: [project] } })
+  const name = 'fresh-job'
+  assert.equal((await pc.tower(['start', project, name, 'astra'], 'original')).code, 0)
+  const stale = gptCalled(name)!
+  const latest = { reviewed: 'reviewed', pushed: 'pushed' }
+  keepBranch(name, latest)
+  const done = { trusted: [project], turn: { status: 'completed' }, config: { web_search: 'disabled' } }
+  pc.answer({ service: { ...done, fails: { 'turn/start': 'try later' } } })
+  await assert.rejects(
+    tellGpt({ ...stale, brief: 'premature' }, undefined, 'next', '', run => run()),
+    /try later/,
+  )
+  const saved = gptCalled(name)!
+  assert.deepEqual(saved.branch, { ...stale.branch, ...latest })
+  assert.equal(saved.brief, 'original')
+  pc.answer({ service: done })
+  assert.equal((await pc.tower(['resume', name], 'next')).code, 0)
+  assert.equal(gptCalled(name)!.brief, 'original\n\nAdded later:\nnext')
+  assert.deepEqual(gptCalled(name)!.branch, saved.branch)
 })

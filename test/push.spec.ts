@@ -15,6 +15,7 @@ import {
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { commandAnswer } from '../hooks/notice.ts'
 import { computer, git, gitHub, makeFolder } from './helpers.ts'
 
 type Pc = ReturnType<typeof computer>
@@ -455,7 +456,7 @@ test('a hook that moves the new branch while Tower makes the worktree gets the j
   assert.equal(err, '')
   assert.match(
     out,
-    /\nTower could not make the worktree in Codex's sandbox, so Astra makes its own, and nothing is pushed for this job\. Its branch was not at the commit Tower chose\.$/m,
+    /\ntower: Tower could not make the worktree in Codex's sandbox, so Astra makes its own, and nothing is pushed for this job\. Its branch was not at the commit Tower chose\.$/m,
   )
   const record = JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/astra/my-job.json'), 'utf8'))
   assert.equal(record.branch, undefined)
@@ -592,14 +593,10 @@ test('where Codex has no sandbox that works, Astra makes its own worktree as bef
   assert.equal(err, '')
   assert.match(
     out,
-    /\nTower could not make the worktree in Codex's sandbox, so Astra makes its own, and nothing is pushed for this job\. Git or a hook of the project said: no sandbox here$/,
+    /\ntower: Tower could not make the worktree in Codex's sandbox, so Astra makes its own, and nothing is pushed for this job\. Git or a hook of the project said: no sandbox here$/,
   )
-  assert.ok(
-    brief(pc).includes(
-      `make your worktree at exactly this place, it is the only one outside the project you can write in: git worktree add "${slash(tree)}" -b <branch>`,
-    ),
-  )
-  assert.match(brief(pc), /\ngit worktree add, git add and git commit only work outside your sandbox\./)
+  assert.ok(brief(pc).includes(`make your worktree with git worktree add "${slash(tree)}" -b <branch>`))
+  assert.match(brief(pc), /\ngit worktree add, git add and git commit need sandbox_permissions "require_escalated"/)
   assert.match(brief(pc), /Nothing is pushed for this job/)
   const kept = JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/astra/my-job.json'), 'utf8'))
   assert.deepEqual(
@@ -676,7 +673,8 @@ test('a step that fails is one plain line, and the work stays where it is', asyn
   // The remote does not answer, like without a network: the job starts from what is here.
   renameSync(remote, away)
   const { out, code } = await start()
-  assert.match(out, /\nCould not get the newest code \(.+\), so it builds on what this computer has\.$/)
+  const notice = await commandAnswer('<output-file>job.output</output-file>', async () => out + '\nmy-job: done')
+  assert.match(notice, /Could not get the newest code \(.+\), so it builds on what this computer has\./)
   assert.deepEqual([code, git(tree, 'rev-parse', 'HEAD')], [0, at(pc.project, 'main')])
   const made = commit()
   isDone()
@@ -714,7 +712,7 @@ test('a remote that is a folder here gets the branch in the sandbox, and no PR, 
   git(other, 'push', '-q', 'origin', 'HEAD:main')
   assert.match(
     (await start()).out,
-    /\nIts remote is a folder on this computer, so Tower did not fetch from it, and the job builds on what this computer has\.$/m,
+    /\ntower: Its remote is a folder on this computer, so Tower did not fetch from it, and the job builds on what this computer has\.$/m,
   )
   assert.equal(git(tree, 'rev-parse', 'HEAD'), git(pc.project, 'rev-parse', 'main'))
   const made = commit()

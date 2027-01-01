@@ -1,6 +1,6 @@
 // What the settings in the panel show and change.
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -59,6 +59,38 @@ const picked = (said: any, size: string, builder: string) => {
   const { model, options } = rowOf(said, size, builder)
   return options.find((one: any) => one.value === model).label
 }
+
+test('only an explicit choice in personal settings gives a GPT build your Codex setup', async () => {
+  const { pc, settings, write } = setUp()
+  write('{"rights":"codex"}')
+  writeFileSync(join(pc.home, 'AGENTS.md'), 'Use my own Codex setup')
+  pc.answer({ service: { config: { sandbox_mode: 'danger-full-access' } } })
+  const file = join(pc.root, '.cache/control-tower/gpt-rights.json')
+  const read = async () => (await settings()).said.rights
+  assert.equal((await read()).value, 'tower')
+  const { said, err } = await settings('rights', 'codex')
+  assert.equal(said.rights.value, 'codex')
+  assert.deepEqual(
+    said.rights.options.map((o: any) => o.label),
+    ["Tower's rights", 'My own Codex setup'],
+  )
+  assert.match(err, /full access.*keys and sign-ins.*push code.*change this setting.*web.*nobody is watching/i)
+  assert.equal((await settings('rights', 'other')).code, 1)
+  assert.equal((await read()).value, 'codex')
+  await settings('rights', 'tower')
+  assert.equal((await read()).value, 'tower')
+  for (const bad of ['"codex', '"other"', '{"rights":"codex"}', 'null']) {
+    writeFileSync(file, bad)
+    assert.equal((await read()).value, 'tower')
+  }
+  const projectFile = join(pc.project, 'gpt-rights.json')
+  writeFileSync(projectFile, '"codex"')
+  unlinkSync(file)
+  linkSync(projectFile, file)
+  assert.equal((await read()).value, 'tower')
+  await settings('rights', 'tower')
+  assert.equal(readFileSync(projectFile, 'utf8'), '"codex"')
+})
 
 test('it shows your folder, your rules, and which models there are for each size', async () => {
   const { pc, write, settings } = setUp()

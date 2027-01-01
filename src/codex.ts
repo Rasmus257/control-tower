@@ -1,5 +1,5 @@
 // Codex's own service, which holds Astra's sessions so they go on without a window. Tower has one running, on this computer only and behind a key.
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -8,11 +8,21 @@ import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { CACHE, readCache } from './home.ts'
-import { findCodex, isAlive, parse, Stop, type Program } from './programs.ts'
+import { findCodex, isAlive, parse, Stop, TASKKILL, type Program } from './programs.ts'
 
-export type Codex = { call: <T>(method: string, params?: object) => Promise<T> }
+export type Codex = {
+  call: <T>(method: string, params?: object) => Promise<T>
+  reloadsIdle: boolean
+  unloaded: Set<string>
+}
 type Service = { port: number; pid: number; since: number }
-type Message = { id?: number; method?: string; result?: unknown; error?: { message: string } }
+type Message = {
+  id?: number
+  method?: string
+  params?: { threadId: string; status?: { type: string } }
+  result?: unknown
+  error?: { code?: number; message: string }
+}
 
 const SERVICE = 'codex.json'
 const LOG = `${CACHE}/codex.log`
@@ -24,7 +34,10 @@ const CONNECT_MS = 10_000
 /** On a computer busy with tests a program can take 40 seconds. */
 export const ANSWER_MS = 2 * 60_000
 /** How Tower introduces itself to Codex. */
-const CLIENT = { clientInfo: { name: 'control-tower', title: 'Tower', version: '1' } }
+const CLIENT = {
+  clientInfo: { name: 'control-tower', title: 'Tower', version: '1' },
+  capabilities: { experimentalApi: true },
+}
 const addressOf = (port?: number) => `ws://127.0.0.1:${port}`
 
 /**
@@ -34,13 +47,17 @@ const addressOf = (port?: number) => `ws://127.0.0.1:${port}`
 export const codexEnv = () =>
   Object.fromEntries(
     Object.entries(process.env).filter(
-      ([name]) => !/^(OPENAI_API_KEY$|CODEX_API_KEY$|CLAUDE)|PASS|CREDENTIAL|_PAT$/i.test(name),
+      ([name]) =>
+        !/^(OPENAI_API_KEY$|CODEX_API_KEY$|(?:GH|GITHUB)_(?:ENTERPRISE_)?TOKEN$|CLAUDE)|PASS|CREDENTIAL|_PAT$/i.test(
+          name,
+        ),
     ),
   )
 
 const connect = (port: number) =>
   new Promise<Codex & { close: () => void }>((done, fail) => {
     const waiting = new Map<number, { done: (result: never) => void; fail: (error: Error) => void }>()
+    const unloaded = new Set<string>()
     // Node takes headers here, the type from the browser does not know them.
     const socket = new WebSocket(addressOf(port), {
       headers: { Authorization: `Bearer ${readFileSync(KEY, 'utf8')}` },
@@ -72,17 +89,21 @@ const connect = (port: number) =>
     socket.onerror = failAll
     socket.onclose = failAll
     socket.onmessage = ({ data }) => {
-      const { id, method, result, error } = parse<Message>(String(data)) ?? {}
+      const { id, method, params, result, error } = parse<Message>(String(data)) ?? {}
+      if (method === 'thread/status/changed' && params?.status?.type === 'notLoaded') unloaded.add(params.threadId)
       const one = method ? undefined : waiting.get(id ?? 0)
-      if (error) one?.fail(new Stop(`Codex: ${error.message}`))
+      if (error) one?.fail(new Stop(`Codex: ${error.message}`, { cause: error }))
       else one?.done(result as never)
     }
     socket.onopen = async () => {
       try {
-        await call('initialize', { ...CLIENT, capabilities: { experimentalApi: true } })
+        const { userAgent } = await call<{ userAgent: string }>('initialize', CLIENT)
+        // Since 0.135 a config override on resume reloads an idle thread with no subscribers.
+        const version = /\/(\d+)\.(\d+)\./.exec(userAgent)
+        const reloadsIdle = !!version && (Number(version[1]) > 0 || Number(version[2]) >= 135)
         socket.send(JSON.stringify({ method: 'initialized' }))
         clearTimeout(silent)
-        done({ call, close: () => socket.close() })
+        done({ call, reloadsIdle, unloaded, close: () => socket.close() })
       } catch (error) {
         fail(error)
       }
@@ -173,31 +194,54 @@ export const needCodex = () => {
   return codex
 }
 
+/** Older app servers reject an unknown method while decoding the request. */
+export const unknownMethod = (method: string, error: Message['error']) =>
+  error?.code === -32601 ||
+  (error?.code === -32600 && error.message?.startsWith('Invalid request: unknown variant `' + method + '`,'))
+
 /** One question to a Codex of its own, for what needs no session. Nothing comes back when it cannot answer. */
-export const askOnce = <T>([file, ...before]: Program, method: string, params?: object) =>
+export const askOnce = <T>([file, ...before]: Program, method: string, params?: object, ifUnsupported?: T) =>
   new Promise<T | undefined>(done => {
     const child = spawn(file, [...before, 'app-server'], {
       cwd: tmpdir(),
       env: codexEnv(),
+      detached: process.platform !== 'win32',
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'ignore'],
     })
     const say = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`)
     const end = (answer?: T) => {
       clearTimeout(timer)
+      // A launcher can leave another process holding the pipes open past the deadline.
+      child.stdin.destroy()
+      child.stdout.destroy()
       child.kill()
       done(answer)
     }
-    const timer = setTimeout(end, ANSWER_MS)
+    const timer = setTimeout(() => {
+      // npm starts Codex as a child. Stop the whole reader before the launcher can exit.
+      if (child.pid && child.pid > 1) {
+        if (process.platform === 'win32')
+          spawnSync(TASKKILL, ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, timeout: 1500 })
+        else {
+          try {
+            process.kill(-child.pid, 'SIGKILL')
+          } catch {
+            // It exited as the timer fired.
+          }
+        }
+      }
+      end()
+    }, ANSWER_MS)
     child.on('error', () => end()).on('exit', () => end())
     child.stdin.on('error', () => end())
     createInterface({ input: child.stdout }).on('line', line => {
-      const got = parse<{ id?: number; result?: T }>(line)
+      const got = parse<Message & { result?: T }>(line)
       if (got?.id === 1) {
         say({ method: 'initialized' })
         say({ id: 2, method, params })
       }
-      if (got?.id === 2) end(got.result)
+      if (got?.id === 2) end(unknownMethod(method, got.error) ? ifUnsupported : got.result)
     })
     say({ id: 1, method: 'initialize', params: CLIENT })
   })

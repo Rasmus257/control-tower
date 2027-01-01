@@ -261,6 +261,14 @@ test('in a terminal it is rows of text, with the same buttons', async ($, on) =>
 
 const settings: Settings = {
   home: '/me/control-tower',
+  rights: {
+    value: 'tower',
+    options: [
+      { value: 'tower', label: "Tower's rights" },
+      { value: 'codex', label: 'My own Codex setup' },
+    ],
+    warning: 'Your Codex has full access.',
+  },
   rules: '- Merge small fixes yourself.',
   claude: [
     {
@@ -293,7 +301,7 @@ for (const pane of [PANE, terminal]) {
   test(`${pane.surface}: the settings say whether empty parts are shown, and that is kept`, async ($, on) => {
     const store: Record<string, unknown> = {}
     const said: Record<string, unknown> = { status: quiet, settings }
-    around(on, command => (said[command] ? JSON.stringify(said[command]) : ''), store)
+    const seen = around(on, command => (said[command] ? JSON.stringify(said[command]) : ''), store)
     await $.session.start(start)
     await $.command.run(typed('tower-panel'))
     await settle()
@@ -303,6 +311,11 @@ for (const pane of [PANE, terminal]) {
     await ui.press({ key: 'settings' })
     await settle()
     expect([await says(/No idle workers/), await says(/control-tower/)]).toEqual([false, true])
+    expect(await says(/Your Codex has full access/)).toBe(true)
+    expect((await ui.find({ type: 'Select', key: 'rights' }))?.props.value).toBe('tower')
+    await ui.select({ key: 'rights', value: 'codex' })
+    await settle()
+    expect(seen.ran.some(argv => argv.slice(2).join(' ') === 'settings rights codex')).toBe(true)
     // Security has a part of its own, with who looks for holes, who fixes them and who reviews that.
     const names = (await ui.findAll({ type: 'Text' })).map(({ text }) => text)
     expect(names.filter(text => /^(Easy|Audit|Security|Claude .*|Astra .*)$/.test(text))).toEqual([
