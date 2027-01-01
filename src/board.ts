@@ -109,6 +109,10 @@ const dropOldest = (lines: string[], project: string) => {
   for (const { from, to } of done.slice(KEEP_DONE).reverse()) lines.splice(from, to - from)
 }
 
+/** The link in the row of a job that is not done, empty when it has none. */
+export const linkOf = (text: string, job: string) =>
+  rowsIn(text.split(/\r?\n/)).find(({ part, row }) => part !== 'done' && row.job === job)?.row.link ?? ''
+
 /** The job that a row is about, from the whole row or only its name. */
 export const jobOf = (said: string) => (said.includes('|') ? readRow(said).job : said.trim())
 

@@ -123,3 +123,106 @@ export const openPr = async (repo: string, branch: string, base: string, title: 
   const into = base || (await ask<{ default_branch: string }>(`repos/${repo}`)).default_branch
   return (await ask<{ html_url: string }>(`repos/${repo}/pulls`, { title, body, head: branch, base: into })).html_url
 }
+
+type Check = {
+  name?: string
+  context?: string
+  workflowName?: string
+  status?: string
+  conclusion?: string
+  state?: string
+  startedAt?: string
+  detailsUrl?: string
+}
+/**
+ * One PR as it is now. `bad` is what stands in its way: nothing, a failed check, a clash, or a check that ended without an answer. Not
+ * there while checks still run.
+ */
+export type Look = { state: string; head: string; bad?: '' | 'fail' | 'clash' | 'unsure'; failed: Check[] }
+const nameOf = ({ name, context }: Check) => name ?? context ?? ''
+
+const FAILED = ['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ERROR']
+// A newer commit cancels a check, and so does GitHub when it takes too long. Neither says what there is to fix.
+const UNSURE = ['CANCELLED', 'ACTION_REQUIRED', 'STALE']
+const isRunning = ({ status, state }: Check) =>
+  status ? status !== 'COMPLETED' : state === 'PENDING' || state === 'EXPECTED'
+/** The number of a check in GitHub's own system. An app that reports a check writes the link itself, and it could lead to any repo. */
+const jobIn = (repo: string, { detailsUrl }: Check) => {
+  const [, from, job] =
+    detailsUrl?.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/\d+\/job\/(\d+)(?:[?#].*)?$/) ?? []
+  return from?.toLowerCase() === repo.toLowerCase() ? job : undefined
+}
+const repoOf = (url: string) => url.split('/').slice(3, 5).join('/')
+/** GitHub calls a check that took too long cancelled too, and only a note on it tells which one it was. */
+const tookTooLong = async (gh: Parameters<typeof run>[0], repo: string, check: Check) => {
+  const job = check.conclusion === 'CANCELLED' && jobIn(repo, check)
+  if (!job) return false
+  const path = `repos/${repo}/check-runs/${job}/annotations`
+  const notes = parse<{ message?: string }[]>((await run(gh, ['api', path, '--hostname', 'github.com'])).out)
+  return Array.isArray(notes) && notes.some(({ message }) => message?.includes('exceeded the maximum execution time'))
+}
+const runOf = ({ detailsUrl }: Check) =>
+  detailsUrl?.match(/^https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/(\d+)/)?.[1]
+
+export const lookAtPr = async (url: string): Promise<Look> => {
+  const gh = findGh()
+  if (!gh) throw new Stop("GitHub's program gh is not installed")
+  const { ok, out, err } = await run(gh, ['pr', 'view', url, '--json', 'state,mergeable,headRefOid,statusCheckRollup'])
+  type Answer = { state: string; mergeable: string; headRefOid: string; statusCheckRollup: Check[] | null }
+  const pr = ok ? parse<Answer>(out) : null
+  if (!pr) throw new Stop(err || 'GitHub gave an answer that makes no sense')
+  // A check that ran again is in the list twice, and only its last run counts. One for the push and one for the PR both count.
+  const last = new Map<string, Check>()
+  for (const check of (pr.statusCheckRollup ?? []).toSorted((a, b) =>
+    (a.startedAt ?? '').localeCompare(b.startedAt ?? ''),
+  ))
+    last.set(`${check.workflowName} ${nameOf(check)} ${runOf(check)}`, check)
+  const checks = [...last.values()]
+  const failed = checks.filter(({ conclusion, state }) => FAILED.includes(conclusion || state || ''))
+  const running = checks.filter(isRunning)
+  const badNow = (): Look['bad'] => {
+    // GitHub starts no checks for a PR that clashes, so that one does not wait for them.
+    if (pr.mergeable === 'CONFLICTING') return 'clash'
+    if (pr.mergeable === 'UNKNOWN') return undefined
+    // Only GitHub's own are sure to end. One of an app, or one that waits for someone's yes, can stay open for days.
+    if (failed.length > 0 && !running.some(check => runOf(check) && check.status !== 'WAITING')) return 'fail'
+    if (running.length > 0 || failed.length > 0) return undefined
+    return checks.some(({ conclusion }) => UNSURE.includes(conclusion ?? '')) ? 'unsure' : ''
+  }
+  const look = { state: pr.state, head: pr.headRefOid, bad: badNow(), failed }
+  if (look.bad !== 'unsure') return look
+  const isLate = await Promise.all(checks.map(check => tookTooLong(gh, repoOf(url), check)))
+  const late = checks.filter((_, index) => isLate[index]).map(check => ({ ...check, conclusion: 'TIMED_OUT' }))
+  return late.length > 0 ? { ...look, bad: 'fail', failed: late } : look
+}
+
+/** So much of the logs goes along, for all failed checks together. */
+const MAX_LOG = 6000
+const MAX_CHECKS = 3
+/** What the failed checks said last, so the worker does not have to look for it. Only GitHub's own have a log that can be read. */
+export const logsOf = async (url: string, failed: Check[]) => {
+  const repo = repoOf(url)
+  const some = failed.slice(0, MAX_CHECKS)
+  const logs = await Promise.all(
+    some.map(async check => {
+      const isLate = check.conclusion === 'TIMED_OUT'
+      const job = jobIn(repo, check)
+      const gh = findGh()
+      // No step of one that took too long has failed, so that one gives its whole log.
+      const got =
+        job && gh && (await run(gh, ['run', 'view', '--job', job, isLate ? '--log' : '--log-failed', '--repo', repo]))
+      if (!got || !got.ok) return `${nameOf(check)}: no log here, see ${check.detailsUrl ?? 'GitHub'}`
+      const lines = got.out
+        .split(/\r?\n/)
+        .map(line => line.replace(/^[^\t]*\t[^\t]*\t\uFEFF?\S+Z ?|\x1b\[[\d;]*m/g, ''))
+      // After the last error GitHub only cleans up.
+      const end = lines.findLastIndex(line => line.startsWith('##[error]')) + 1 || lines.length
+      return `${nameOf(check)}${isLate ? ' (stopped by GitHub, because it took too long)' : ''}:\n${lines
+        .slice(0, end)
+        .join('\n')
+        .slice(-Math.floor(MAX_LOG / some.length))}`
+    }),
+  )
+  const more = failed.slice(MAX_CHECKS).map(nameOf)
+  return [...logs, more.length > 0 && `Also failed: ${more.join(', ')}`].filter(Boolean).join('\n\n')
+}

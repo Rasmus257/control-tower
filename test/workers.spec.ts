@@ -562,6 +562,7 @@ test('the manager chat may not run Astra, or push what wait did not, without ask
     'tokens',
     'trust',
     'wait',
+    'watch',
   ])
 })
 

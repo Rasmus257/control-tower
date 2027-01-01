@@ -105,6 +105,7 @@ export const computer = () => {
         launch: { out: 'started abc123' },
         gh: { out: prs() },
         'gh find': { out: '[]' },
+        'gh notes': { out: '[]' },
         'gh open': { out: JSON.stringify({ html_url: 'https://github.com/me/web/pull/7' }) },
         'gh repo': { out: JSON.stringify({ default_branch: 'main' }) },
         ...answers,
@@ -120,8 +121,9 @@ export const computer = () => {
     calls: (): Call[] =>
       existsSync(join(root, 'calls.jsonl'))
         ? readFileSync(join(root, 'calls.jsonl'), 'utf8')
-            .trim()
             .split('\n')
+            // Behind the last line break stands nothing, or a line that is still being written.
+            .slice(0, -1)
             .map(line => JSON.parse(line))
         : [],
     launches() {
