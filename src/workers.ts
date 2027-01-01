@@ -287,8 +287,11 @@ const tellAstra = async (gpt: Gpt, wanted: Wanted | undefined, text: string) => 
   return said
 }
 
-/** Without a size the same worker goes on with the models it had. With one, Claude Code starts a copy of it. */
-export const resume = async (name: string, wanted: Wanted | undefined, prompt: string) => {
+/**
+ * Without a size the same worker goes on with the models it had. With one, Claude Code starts a copy of it. `added` is what the prompt
+ * adds to the job, said without words of others that are in it.
+ */
+export const resume = async (name: string, wanted: Wanted | undefined, prompt: string, added = prompt) => {
   const size = wanted?.size
   const worker = await existing(name)
   if (worker.state === 'working' && !worker.gpt)
@@ -299,7 +302,7 @@ export const resume = async (name: string, wanted: Wanted | undefined, prompt: s
     if (isForClaude(size)) throw new Stop(NO_SECURITY)
     // The review holds the change against the brief, so what you add later has to be in there too.
     const { message, warning } = await tellAstra(
-      { ...worker.gpt, brief: `${worker.gpt.brief}\n\nAdded later:\n${prompt}` },
+      { ...worker.gpt, brief: `${worker.gpt.brief}\n\nAdded later:\n${added}` },
       wanted,
       prompt,
     )

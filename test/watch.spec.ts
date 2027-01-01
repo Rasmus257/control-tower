@@ -117,6 +117,16 @@ test('failed tests go back to the same worker with their log, and it tells when 
   ])
 })
 
+test('a log is only read from the repo of the PR itself', async () => {
+  const other = { detailsUrl: 'https://github.com/evil/web/actions/runs/1/job/22' }
+  say(pr('aaa', [check('unit', 'FAILURE', other), check('e2e', 'FAILURE', { detailsUrl: 'https://ci.example/7' })]))
+  const watching = watch('my-job', 5)
+  await works(1, pr('bbb', passed))
+  await watching
+  assert.match(sent()[0]!, /unit: no log here[^]+e2e: no log here, see https:\/\/ci\.example\/7/)
+  assert.equal(pc.calls().filter(call => call.args[0] === 'run').length, 0)
+})
+
 test('a clash goes back too, also when GitHub runs no tests for it', async () => {
   say(pr('aaa', [], { mergeable: 'CONFLICTING' }))
   const watching = watch('my-job', 5)
@@ -186,8 +196,10 @@ test('it gives up after two tries, and says nothing more until there is a newer 
   const again = watch('my-job', 5)
   await looked(4)
   assert.equal(sent().length, 2, 'the same commit is not tried again')
-  say(pr('ddd', failing))
-  await works(3, pr('eee', passed))
+  // But a clash in that same commit is something new.
+  say(pr('ccc', failing, { mergeable: 'CONFLICTING' }))
+  await works(3, pr('ddd', failing))
+  await works(4, pr('eee', passed))
   assert.match(await again, /its worker fixed it/)
 })
 
@@ -258,6 +270,12 @@ test("Astra gets failed tests back, but never a clash, because Tower does not pu
   const text = turns()[1]!.params!.input[0].text as string
   assert.match(text, /failed on commit bbb[^]+Commit it on your branch, as a new commit\.[^]+it broke/)
   assert.doesNotMatch(text, /push|Get the branch from GitHub/)
+  // Claude's review goes by the brief, so what a test printed must not be able to say what the job is.
+  const saved = () => readFileSync(join(pc.root, '.cache/control-tower/astra/my-job.json'), 'utf8')
+  await until(() => saved().includes('Added later'), 'its job does not say what was added')
+  const { brief } = JSON.parse(saved())
+  assert.match(brief, /^Make a sum\n\nAdded later:\nFix what fails in the checks of its PR/)
+  assert.doesNotMatch(brief, /it broke/)
   pc.report('my-job/report.md')
   await merge(watching)
 })

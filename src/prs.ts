@@ -168,14 +168,21 @@ export const lookAtPr = async (url: string): Promise<Look> => {
 const MAX_LOG = 6000
 const MAX_CHECKS = 3
 /** What the failed checks said last, so the worker does not have to look for it. Only GitHub's own have a log that can be read. */
-export const logsOf = async (failed: Check[]) => {
+export const logsOf = async (url: string, failed: Check[]) => {
+  const repo = url.split('/').slice(3, 5).join('/')
   const some = failed.slice(0, MAX_CHECKS)
   const logs = await Promise.all(
     some.map(async check => {
-      const [, repo, job] =
-        check.detailsUrl?.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/\d+\/job\/(\d+)/) ?? []
+      const [, from, job] =
+        check.detailsUrl?.match(
+          /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/\d+\/job\/(\d+)(?:[?#].*)?$/,
+        ) ?? []
       const gh = findGh()
-      const got = repo && gh && (await run(gh, ['run', 'view', '--job', job!, '--log-failed', '--repo', repo]))
+      // An app that reports a check writes the link itself, and it could lead to any repo.
+      const got =
+        from?.toLowerCase() === repo.toLowerCase() &&
+        gh &&
+        (await run(gh, ['run', 'view', '--job', job!, '--log-failed', '--repo', repo]))
       if (!got || !got.ok) return `${nameOf(check)}: no log here, see ${check.detailsUrl ?? 'GitHub'}`
       const lines = got.out
         .split(/\r?\n/)
