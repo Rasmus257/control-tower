@@ -154,6 +154,42 @@ test('a failed start removes the checkout, registration and branch even with pro
   }
 })
 
+test('a failed start removes the empty parents of nested submodules', async () => {
+  const pc = computer()
+  repo(pc.project)
+  const commit = git(pc.project, 'rev-parse', 'HEAD')
+  for (const path of ['vendor/lib', '.agents/deps/lib', '.agents/deps/other'])
+    git(pc.project, 'update-index', '--add', '--cacheinfo', `160000,${commit},${path}`)
+  git(pc.project, 'commit', '-q', '-m', 'track nested submodules')
+  const before = git(pc.project, 'worktree', 'list', '--porcelain')
+  pc.answer({ service: { trusted: [pc.project], fails: { 'thread/start': 'cannot start' } } })
+  const { err } = await start(pc)
+  assert.match(err, /cannot start/)
+  assert.equal(existsSync(`${pc.project}-worktrees/my-job`), false, err)
+  assert.equal(git(pc.project, 'worktree', 'list', '--porcelain'), before)
+  assert.equal(git(pc.project, 'branch', '--list', 'my-job'), '')
+})
+
+test('a failed start keeps ignored work inside a checked out submodule', async () => {
+  const pc = computer()
+  const lib = repo(pc.root, 'lib')
+  repo(pc.project)
+  writeFileSync(join(pc.project, '.gitmodules'), '[submodule "lib"]\npath = vendor/lib\nurl = ../lib\n')
+  git(pc.project, 'add', '.gitmodules')
+  git(pc.project, 'update-index', '--add', '--cacheinfo', `160000,${git(lib, 'rev-parse', 'HEAD')},vendor/lib`)
+  git(pc.project, 'commit', '-q', '-m', 'track a submodule')
+  const hook = join(makeFolder(pc.project, '.git/hooks'), 'post-checkout')
+  const checkout = `git clone -q '${slash(lib)}' vendor/lib`
+  const ignore = 'echo work.txt > vendor/lib/.git/info/exclude'
+  writeFileSync(hook, `#!/bin/sh\n${checkout}\n${ignore}\necho keep > vendor/lib/work.txt\n`, { mode: 0o755 })
+  pc.answer({ service: { trusted: [pc.project], fails: { 'thread/start': 'cannot start' } } })
+  const { err } = await start(pc)
+  const tree = `${pc.project}-worktrees/my-job`
+  assert.ok(err.includes(slash(tree)), err)
+  assert.equal(readFileSync(join(tree, 'vendor/lib/work.txt'), 'utf8').trim(), 'keep')
+  assert.equal(git(tree, 'status', '--porcelain'), '')
+})
+
 test('a failed checkout with a dead .git file stops before starting the job', async () => {
   const pc = computer()
   repo(pc.project)

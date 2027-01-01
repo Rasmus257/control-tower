@@ -212,11 +212,32 @@ const emptyCheckout = async (project: string, tree: string) => {
     '--ignore-submodules=none',
   ])
   if (!status.ok || status.out || realpathSync.native(tree) !== resolve(tree)) return false
-  const dirs = protectedFolders(tree).filter(path => entry(path)?.isDirectory())
+  // Git can report a clean submodule and still delete ignored work inside it. Keep gitlinks out of git rm.
+  const index = await gitInSandbox(project, [], [], [...at, 'ls-files', '--stage', '-z'])
+  if (!index.ok || realpathSync.native(tree) !== resolve(tree)) return false
+  const opened = protectedFolders(tree).filter(path => entry(path)?.isDirectory())
+  const folders = new Set(opened)
   const rm = ['rm', '-r', '-q', '--ignore-unmatch', '--', '.']
-  const removed = await gitInSandbox(project, [tree], [admin, ...dirs], [...at, ...rm])
+  for (const row of index.out.split('\0')) {
+    if (!row.startsWith('160000 ')) continue
+    const path = row.slice(row.indexOf('\t') + 1)
+    let dir = tree
+    for (const name of path.split('/')) {
+      if (!name || name === '.' || name === '..' || /[\\\uFFFD]/.test(name)) return false
+      dir = join(dir, name)
+      if (!entry(dir)?.isDirectory()) return false
+      folders.add(dir)
+    }
+    if (readdirSync(dir).length) return false
+    rm.push(`:(exclude,literal)${path}`)
+  }
+  const removed = await gitInSandbox(project, [tree], [admin, ...opened], [...at, ...rm])
   if (!removed.ok || realpathSync.native(tree) !== resolve(tree)) return false
-  for (const dir of dirs) if (entry(dir)?.isDirectory()) rmdirSync(dir)
+  for (const dir of [...folders].reverse()) {
+    if (!entry(dir)?.isDirectory()) continue
+    if (realpathSync.native(dir) !== dir) return false
+    rmdirSync(dir)
+  }
   if (readdirSync(tree).join() !== '.git' || !entry(pointer)?.isFile() || readFileSync(pointer, 'utf8') !== text)
     return false
   unlinkSync(pointer)
@@ -325,9 +346,8 @@ export const newTree = async (project: string, tree: string, job: string): Promi
     const why = made.err
       ? `Git or a hook of the project said: ${made.err}`
       : 'Its branch was not at the commit Tower chose.'
-    if (left && !ready) throw new Stop(`${left} ${why}`)
-    const whyNot = `Tower could not make the worktree in Codex's sandbox, so Astra makes its own, and nothing is pushed for this job. ${why}`
-    const warning = [whyNot, left].filter(Boolean).join('\n')
+    if (left) throw new Stop(`${left} ${why}`)
+    const warning = `Tower could not make the worktree in Codex's sandbox, so Astra makes its own, and nothing is pushed for this job. ${why}`
     return { branch: '', remote: '', base: '', from: '', isFromRemote: false, warning }
   }
   return {

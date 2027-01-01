@@ -462,23 +462,20 @@ test('a failing post-checkout hook still leaves a usable branch for the job', as
   assert.match(brief(pc), /on your own branch my-job/)
 })
 
-test('a hook that moves the new branch while Tower makes the worktree gets the job no push', async () => {
-  const { pc, start } = withRemote()
+test('a hook that moves the new branch stops the job and names the worktree Tower kept', async () => {
+  const { pc, start, tree } = withRemote()
   // What an earlier job left: a commit that is only on this computer, and a hook that puts the new branch on it.
   git(pc.project, 'commit', '-q', '--allow-empty', '-m', 'left behind')
   const left = git(pc.project, 'rev-parse', 'HEAD')
   git(pc.project, 'reset', '-q', '--hard', 'HEAD~1')
-  git(pc.project, 'config', 'hook.left.command', `git update-ref refs/heads/my-job ${left} #`)
-  git(pc.project, 'config', 'hook.left.event', 'post-checkout')
-  const { out, err } = await start()
-  assert.equal(err, '')
-  assert.match(
-    out,
-    /\ntower: Tower could not make the worktree in Codex's sandbox, so Astra makes its own, and nothing is pushed for this job\. Its branch was not at the commit Tower chose\.$/m,
-  )
-  const record = JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/astra/my-job.json'), 'utf8'))
-  assert.equal(record.branch, undefined)
-  assert.ok(out.includes(`${slash(pc.project)}-worktrees/my-job`))
+  plant(pc, join(pc.project, '.git/hooks'), 'post-checkout', `git update-ref refs/heads/my-job ${left}`)
+  pc.answer({ service: { trusted: [pc.project], fails: { 'thread/start': 'cannot start' } } })
+  const { err } = await start()
+  assert.match(err, /branch was not at the commit Tower chose/)
+  assert.ok(err.includes(slash(tree)), err)
+  assert.match(err, /branch my-job/)
+  assert.equal(asked(pc, 'thread/start').length, 0)
+  assert.equal(git(tree, 'branch', '--show-current'), 'my-job')
   assert.equal(at(pc.project, 'my-job'), left)
 })
 
