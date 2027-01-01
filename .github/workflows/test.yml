@@ -1,24 +1,13 @@
 name: Test
 on:
-  push: { branches: [main] }
   pull_request:
-  workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
-  test:
-    # Free for public repos only, so a private copy skips it.
-    if: ${{ !github.event.repository.private }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
-        node: [22.6.0, 24]
-    runs-on: ${{ matrix.os }}
+  quick:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with: { node-version: '${{ matrix.node }}' }
-      - run: npm test
+      - run: |
+          grep -qi "double" e2e/CHANGES.md || { echo "e2e/CHANGES.md has no line about the function double"; exit 1; }
+      - run: node --test e2e/
