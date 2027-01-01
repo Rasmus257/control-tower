@@ -8,13 +8,16 @@ import {
   copyFileSync,
   existsSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmdirSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -22,7 +25,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { Branch, Gpt } from './gpt.ts'
-import { CACHE, folderOf } from './home.ts'
+import { CACHE, folderOf, slash } from './home.ts'
 import { firstLine, Stop } from './programs.ts'
 import { git, gitPath, githubName, longGit, slowGit, tipOf } from './project.ts'
 import { openPr } from './prs.ts'
@@ -182,22 +185,99 @@ export const changesBetween = (project: string, { from, remote, isFromRemote }: 
     }
   })
 
-/**
- * Git in the project, in the sandbox. What a job cannot write in is opened for this one command, and for what a hook of the project
- * leaves running after it: the project's own .git, and the file by that name in the worktree, which says where its branch is.
- */
-const inProject = async (project: string, tree: string, ...args: string[]) =>
-  gitInSandbox(
-    project,
-    [tree],
-    [dirname(await gitPath(project, 'config')), join(tree, '.git')],
-    ['-C', project, ...args],
-  )
+const protectedFolders = (tree: string) => ['.agents', '.codex', '.aws', '.claude'].map(name => join(tree, name))
+const entry = (path: string) => lstatSync(path, { throwIfNoEntry: false })
 
-/** Takes away a worktree and a branch that Tower just made, when the job did not start after all. Without force, so never one with work in it. */
-export const dropTree = async (project: string, tree: string, branch: string) => {
-  await inProject(project, tree, 'worktree', 'remove', tree).catch(() => {})
-  await inProject(project, tree, 'branch', '-D', branch).catch(() => {})
+// Git can empty a sandbox root on the Mac but cannot remove the root itself.
+const emptyCheckout = async (project: string, tree: string) => {
+  const pointer = join(tree, '.git')
+  if (!entry(pointer)?.isFile()) return false
+  // Codex protects the index behind .git too. Only open it when the two pointers agree and neither is a link.
+  const text = readFileSync(pointer, 'utf8')
+  const target = /^gitdir: (.+)$/.exec(text.trim())?.[1]
+  if (!target) return false
+  const admin = resolve(tree, target)
+  if (dirname(admin) !== join(project, '.git/worktrees') || realpathSync.native(admin) !== admin) return false
+  const back = join(admin, 'gitdir')
+  if (!entry(back)?.isFile() || resolve(admin, readFileSync(back, 'utf8').trim()) !== pointer) return false
+
+  const at = ['-C', tree, '--git-dir', admin, '--work-tree', tree, '-c', 'core.fsmonitor=false']
+  const status = await gitInSandbox(project, [], [], [
+    ...at,
+    '--no-optional-locks',
+    'status',
+    '--porcelain',
+    '--ignored',
+    '--untracked-files=all',
+    '--ignore-submodules=none',
+  ])
+  if (!status.ok || status.out || realpathSync.native(tree) !== resolve(tree)) return false
+  // Git can report a clean submodule and still delete ignored work inside it. Keep gitlinks out of git rm.
+  const index = await gitInSandbox(project, [], [], [...at, 'ls-files', '--stage', '-z'])
+  if (!index.ok || realpathSync.native(tree) !== resolve(tree)) return false
+  const opened = protectedFolders(tree).filter(path => entry(path)?.isDirectory())
+  const folders = new Set(opened)
+  const rm = ['rm', '-r', '-q', '--ignore-unmatch', '--', '.']
+  for (const row of index.out.split('\0')) {
+    if (!row.startsWith('160000 ')) continue
+    const path = row.slice(row.indexOf('\t') + 1)
+    let dir = tree
+    for (const name of path.split('/')) {
+      if (!name || name === '.' || name === '..' || /[\\\uFFFD]/.test(name)) return false
+      dir = join(dir, name)
+      if (!entry(dir)?.isDirectory()) return false
+      folders.add(dir)
+    }
+    if (readdirSync(dir).length) return false
+    rm.push(`:(exclude,literal)${path}`)
+  }
+  const removed = await gitInSandbox(project, [tree], [admin, ...opened], [...at, ...rm])
+  if (!removed.ok || realpathSync.native(tree) !== resolve(tree)) return false
+  for (const dir of [...folders].reverse()) {
+    if (!entry(dir)?.isDirectory()) continue
+    if (realpathSync.native(dir) !== dir) return false
+    rmdirSync(dir)
+  }
+  if (readdirSync(tree).join() !== '.git' || !entry(pointer)?.isFile() || readFileSync(pointer, 'utf8') !== text)
+    return false
+  unlinkSync(pointer)
+  return true
+}
+
+/** Only undo the checkout Tower made, while it is still clean, unlocked and at its starting commit. */
+export const dropTree = async (project: string, tree: string, branch: string, from?: string) => {
+  const left = `Tower could not safely clean up the worktree at ${tree} and branch ${branch} in ${project}.`
+  const common = join(project, '.git')
+  const ref = `refs/heads/${branch}`
+  const run = (...args: string[]) => gitInSandbox(project, [], [common], ['-C', project, ...args])
+  try {
+    if (!entry(common)?.isDirectory()) return left
+    let list = await run('worktree', 'list', '--porcelain', '-z')
+    // Before Git 2.36 a newline in a path cannot be told apart from a field separator.
+    const sep = list.ok ? '\0' : '\n'
+    if (!list.ok && !/[\r\n]/.test(tree)) list = await run('worktree', 'list', '--porcelain')
+    if (!list.ok) return left
+    const rows = list.out.split(sep + sep).map(row => row.split(sep))
+    const own = rows.find(row => row[0] === `worktree ${slash(tree)}`)
+    const start = from ?? rows[0]?.[1]?.match(/^HEAD ([0-9a-f]{40,64})$/)?.[1]
+    if (!start || rows.some(row => row !== own && row.includes(`branch ${ref}`))) return left
+    if (own && (!own.includes(`HEAD ${start}`) || !own.includes(`branch ${ref}`))) return left
+    if (own?.some(field => field.startsWith('locked'))) return left
+    const folder = entry(tree)
+    if (folder) {
+      if (!folder.isDirectory() || realpathSync.native(tree) !== resolve(tree)) return left
+      if (readdirSync(tree).length && (!own || !(await emptyCheckout(project, tree)))) return left
+      rmdirSync(tree)
+    }
+    // With the folder gone, Git can remove just this registration, without pruning anyone else's.
+    if (own && !(await run('worktree', 'remove', tree)).ok)
+      return `Check Git's worktree list for ${tree}. Tower left branch ${branch} in ${project}.`
+    if (!(await run('update-ref', '--no-deref', '-d', ref, start)).ok)
+      return `Tower left branch ${branch} in ${project}.`
+    return ''
+  } catch {
+    return left
+  }
 }
 
 export type NewTree = {
@@ -238,31 +318,35 @@ export const newTree = async (project: string, tree: string, job: string): Promi
     (await has(`refs/remotes/origin/${branch}`))
   let branch = job
   for (let n = 2; await isTaken(branch); n++) branch = `${job}-${n}`
-  // The checkout runs the project's hooks and filters, so it happens in the sandbox. Git fills the folder, Tower makes it.
-  mkdirSync(tree, { recursive: true })
-  // Which commit it starts at is decided here. Making the worktree runs the project's hooks, and one could move the new branch.
+  // Choose the commit before checkout. A project hook could move the branch.
   const at = await git(project, 'rev-parse', '--verify', '--quiet', `${newest?.commit || mains[0] || 'HEAD'}^{commit}`)
   const start = at.out
-  const made = await inProject(
+  const common = dirname(await gitPath(project, 'config'))
+  // Only open paths under a new folder. A pre-existing one could hold links to other places.
+  mkdirSync(dirname(tree), { recursive: true })
+  mkdirSync(tree)
+  const made = await gitInSandbox(
     project,
-    tree,
-    'worktree',
-    'add',
-    '--quiet',
-    '--no-track',
-    '-b',
-    branch,
-    tree,
-    start,
-  ).catch((error: Error) => ({ err: error.message }))
-  // A hook of the project that fails makes git say no with the worktree made, so what is there counts.
-  if (!start || (await tipOf(project, branch)) !== start || !existsSync(join(tree, '.git'))) {
-    await dropTree(project, tree, branch)
-    if (existsSync(tree) && readdirSync(tree).length === 0) rmdirSync(tree)
+    [tree],
+    [common, join(tree, '.git'), ...protectedFolders(tree)],
+    ['-C', project, 'worktree', 'add', '--quiet', '--no-track', '-b', branch, tree, start],
+  ).catch((error: Error) => ({ ok: false, err: error.message }))
+  const tip = await tipOf(project, branch)
+  // A failed post-checkout hook leaves a working checkout. A failed filter can leave just a dead .git file.
+  let ready = entry(tree)?.isDirectory() && entry(join(tree, '.git'))?.isFile()
+  if (ready && !made.ok) {
+    const check = ['-C', tree, 'rev-parse', '--verify', '--symbolic-full-name', 'HEAD']
+    const head = await gitInSandbox(project, [], [], check)
+    ready = head.ok && head.out === `refs/heads/${branch}`
+  }
+  if (!start || tip !== start || !ready) {
+    if (!tip && entry(tree)?.isDirectory() && readdirSync(tree).length === 0) rmdirSync(tree)
+    const left = tip || entry(tree) ? await dropTree(project, tree, branch, start) : ''
     // A hook of the project can have written the line, so it is given as what was said, not as Tower's own words.
     const why = made.err
       ? `Git or a hook of the project said: ${made.err}`
       : 'Its branch was not at the commit Tower chose.'
+    if (left) throw new Stop(`${left} ${why}`)
     const warning = `Tower could not make the worktree in Codex's sandbox, so Astra makes its own, and nothing is pushed for this job. ${why}`
     return { branch: '', remote: '', base: '', from: '', isFromRemote: false, warning }
   }

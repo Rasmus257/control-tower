@@ -128,14 +128,119 @@ test('only the user can supply Codex settings, even in a trusted project', async
   }
 })
 
-test('Astra can write in its own two folders only, and cannot get at your keys, sign-ins or chats', async () => {
+test('a failed start removes the checkout, registration and branch even with protected folders', async () => {
   const pc = computer()
   repo(pc.project)
+  const names = ['.agents', '.codex', '.aws', '.claude']
+  for (const name of [...names, 'src']) writeFileSync(join(makeFolder(pc.project, name), 'file'), name)
+  git(pc.project, 'add', ...names, 'src')
+  git(pc.project, 'commit', '-q', '-m', 'track project settings')
+  const tree = `${pc.project}-worktrees/my-job`
+  const before = git(pc.project, 'worktree', 'list', '--porcelain')
+  // If the session fails to open, git also needs to remove the files it checked out.
+  pc.answer({ service: { trusted: [pc.project], fails: { 'thread/start': 'cannot start' } } })
+  assert.match((await start(pc)).err, /cannot start/)
+  assert.equal(existsSync(tree), false)
+  assert.equal(git(pc.project, 'worktree', 'list', '--porcelain'), before)
+  assert.equal(git(pc.project, 'branch', '--list', 'my-job'), '')
+  for (const { args } of pc.calls().filter(call => call.args[0] === 'sandbox')) {
+    const flags = args.slice(0, args.indexOf('--')).join('\n')
+    for (const name of names) {
+      const opened = flags.includes(`${JSON.stringify(join(tree, name))}="write"`)
+      assert.equal(opened, args.includes('add') || args.includes('rm'), name)
+      assert.ok(!flags.includes(`${JSON.stringify(join(pc.project, name))}="write"`))
+      assert.ok(!flags.includes(`"${name}"="write"`))
+    }
+  }
+})
+
+test('a failed start removes the empty parents of nested submodules', async () => {
+  const pc = computer()
+  repo(pc.project)
+  const commit = git(pc.project, 'rev-parse', 'HEAD')
+  for (const path of ['vendor/lib', '.agents/deps/lib', '.agents/deps/other'])
+    git(pc.project, 'update-index', '--add', '--cacheinfo', `160000,${commit},${path}`)
+  git(pc.project, 'commit', '-q', '-m', 'track nested submodules')
+  const before = git(pc.project, 'worktree', 'list', '--porcelain')
+  pc.answer({ service: { trusted: [pc.project], fails: { 'thread/start': 'cannot start' } } })
+  const { err } = await start(pc)
+  assert.match(err, /cannot start/)
+  assert.equal(existsSync(`${pc.project}-worktrees/my-job`), false, err)
+  assert.equal(git(pc.project, 'worktree', 'list', '--porcelain'), before)
+  assert.equal(git(pc.project, 'branch', '--list', 'my-job'), '')
+})
+
+test('a failed start keeps ignored work inside a checked out submodule', async () => {
+  const pc = computer()
+  const lib = repo(pc.root, 'lib')
+  repo(pc.project)
+  writeFileSync(join(pc.project, '.gitmodules'), '[submodule "lib"]\npath = vendor/lib\nurl = ../lib\n')
+  git(pc.project, 'add', '.gitmodules')
+  git(pc.project, 'update-index', '--add', '--cacheinfo', `160000,${git(lib, 'rev-parse', 'HEAD')},vendor/lib`)
+  git(pc.project, 'commit', '-q', '-m', 'track a submodule')
+  const hook = join(makeFolder(pc.project, '.git/hooks'), 'post-checkout')
+  const checkout = `git clone -q '${slash(lib)}' vendor/lib`
+  const ignore = 'echo work.txt > vendor/lib/.git/info/exclude'
+  writeFileSync(hook, `#!/bin/sh\n${checkout}\n${ignore}\necho keep > vendor/lib/work.txt\n`, { mode: 0o755 })
+  pc.answer({ service: { trusted: [pc.project], fails: { 'thread/start': 'cannot start' } } })
+  const { err } = await start(pc)
+  const tree = `${pc.project}-worktrees/my-job`
+  assert.ok(err.includes(slash(tree)), err)
+  assert.equal(readFileSync(join(tree, 'vendor/lib/work.txt'), 'utf8').trim(), 'keep')
+  assert.equal(git(tree, 'status', '--porcelain'), '')
+})
+
+test('a failed checkout with a dead .git file stops before starting the job', async () => {
+  const pc = computer()
+  repo(pc.project)
+  writeFileSync(join(makeFolder(pc.project, '.agents'), 'rules'), 'tracked')
+  writeFileSync(join(pc.project, 'z.txt'), 'needs a filter')
+  writeFileSync(join(pc.project, '.gitattributes'), 'z.txt filter=missing\n')
+  git(pc.project, 'add', '.')
+  git(pc.project, 'commit', '-q', '-m', 'track the rules and a filtered file')
+  git(pc.project, 'config', 'filter.missing.smudge', 'echo filter-failed >&2 && exit 1 #')
+  git(pc.project, 'config', 'filter.missing.required', 'true')
+  const tree = `${pc.project}-worktrees/my-job`
+  const before = git(pc.project, 'worktree', 'list', '--porcelain')
+  pc.answer({ service: { trusted: [pc.project] }, partialCheckout: {} })
+  const { err } = await start(pc)
+  assert.ok(existsSync(join(tree, '.git')))
+  assert.equal(git(pc.project, 'worktree', 'list', '--porcelain'), before)
+  assert.equal(git(pc.project, 'rev-parse', 'my-job'), git(pc.project, 'rev-parse', 'HEAD'))
+  assert.match(err, /filter-failed/)
+  assert.ok(err.includes(slash(tree)), err)
+  assert.equal(asked(pc, 'thread/start').length, 0)
+})
+
+test('a failed start keeps and names a worktree even when Git ignores the file a hook left there', async () => {
+  const pc = computer()
+  repo(pc.project)
+  const tree = `${pc.project}-worktrees/my-job`
+  writeFileSync(join(makeFolder(pc.project, '.git/info'), 'exclude'), 'work.txt\n')
+  const hook = join(makeFolder(pc.project, '.git/hooks'), 'post-checkout')
+  writeFileSync(hook, '#!/bin/sh\necho keep > work.txt\n', { mode: 0o755 })
+  pc.answer({ service: { trusted: [pc.project], fails: { 'thread/start': 'cannot start' } } })
+  const { err } = await start(pc)
+  assert.match(err, /cannot start/)
+  assert.ok(err.includes(slash(tree)), err)
+  assert.equal(readFileSync(join(tree, 'work.txt'), 'utf8').trim(), 'keep')
+  assert.equal(git(tree, 'branch', '--show-current'), 'my-job')
+})
+
+test('Astra cannot write tracked .agents or .claude on start or resume, or get at your keys, sign-ins or chats', async () => {
+  const pc = computer()
+  repo(pc.project)
+  const names = ['.agents', '.claude']
+  for (const name of names) writeFileSync(join(makeFolder(pc.project, name), 'rules'), 'tracked')
+  git(pc.project, 'add', ...names)
+  git(pc.project, 'commit', '-q', '-m', 'track the rules')
   const secrets = ['.ssh', '.aws', '.claude/projects', '.codex/sessions', 'Library/Keychains']
   for (const dir of secrets) makeFolder(pc.root, dir)
   for (const file of ['.codex/auth.json', '.claude/.credentials.json', '.npmrc']) writeFileSync(join(pc.root, file), '')
   isDone(pc, [pc.project])
   assert.equal((await start(pc)).err, '')
+  for (const name of names)
+    assert.equal(readFileSync(join(`${pc.project}-worktrees/my-job`, name, 'rules'), 'utf8'), 'tracked')
   const { config, ...others } = asked(pc, 'thread/start')[0]!
   const { extends: base, network, workspace_roots, filesystem } = config.permissions.tower
   assert.deepEqual(
