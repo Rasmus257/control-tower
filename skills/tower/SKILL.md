@@ -148,7 +148,9 @@ Never run git or gh yourself in the worktree of an Astra job, and never push its
 - **It was fixed:** say in one line what was wrong, and that it is ready. Look at new screenshots only if the fix changed the UI. Then `watch` it again.
 - **It could not be fixed:** say what is really wrong and what you suggest. Then `watch` it again, it stays quiet until there is a newer commit. A clash in a PR of Astra's goes to a new Claude worker, size `clear`: it takes over that branch from GitHub in a worktree of its own, solves the clash and pushes to the same PR. Move the row of Astra's job to `done`, and `watch` only the new one.
 - **Its worker needs something:** as below.
-- **It is merged or closed:** move the row if it is still there, in as few words as you can. Already watched: say nothing.
+- **It waits for a permission:** see "A permission prompt" below. Then `watch` it again, it stays quiet until that is answered.
+- **It is merged or closed:** move the row if it is still there, in as few words as you can.
+- **It is not watched any more:** a newer chat does that, or the job is over or was stopped. Say nothing, and do not `watch` it again.
 
 A finished job's pictures and videos in `HOME/reports` are deleted seven days after its report, unless its row is on the board outside Done. So keep the row there as long as someone needs them.
 

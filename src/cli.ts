@@ -9,7 +9,7 @@ import { Stop } from './programs.ts'
 import { pickModel, settings } from './settings.ts'
 import { status } from './status.ts'
 import { tokens } from './tokens.ts'
-import { watch } from './watch.ts'
+import { mayWatch, unwatch, watch } from './watch.ts'
 import { askTrust, logs, moveRow, openChat, follow, push, resume, review, start, stop } from './workers.ts'
 
 const HELP = `Prompts come in on stdin. A size (easy, clear, normal, hard, audit, security, fable) picks the models, normal when left out.
@@ -55,10 +55,14 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
   switch (command) {
     case 'start':
       usage(args.length >= 3 && args.length <= 5)
-      return start(folder(args[0]), args[1]!, args[2], asWanted(args[3] ?? 'normal'), await readPrompt(), args[4])
+      return start(folder(args[0]), args[1]!, args[2], asWanted(args[3] ?? 'normal'), await readPrompt(), args[4]).then(
+        said => (mayWatch(args[1]!), said),
+      )
     case 'resume':
       usage(args.length === 1 || args.length === 2)
-      return resume(args[0]!, args[1] === undefined ? undefined : asWanted(args[1]), await readPrompt())
+      return resume(args[0]!, args[1] === undefined ? undefined : asWanted(args[1]), await readPrompt()).then(
+        said => (mayWatch(args[0]!), said),
+      )
     case 'wait':
       usage(args.length === 1)
       return follow(args[0]!, undefined, console.log)
@@ -108,6 +112,7 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
       return logs(args[0]!)
     case 'stop':
       usage(args.length === 1)
+      unwatch(args[0]!)
       return stop(args[0]!)
     default:
       throw new Stop(HELP)

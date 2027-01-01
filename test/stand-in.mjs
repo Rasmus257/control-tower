@@ -118,8 +118,14 @@ if (args[0] === 'app-server') {
   process.exit(0)
 }
 
-// GitHub's own API has an answer for each of its three questions: the open PR of a branch, opening one, and the repo.
-const rest = args.includes('--input') ? 'gh open' : args[1]?.includes('/pulls?') ? 'gh find' : 'gh repo'
+// GitHub's own API has an answer for each of its four questions: the open PR of a branch, opening one, the notes on a check, and the repo.
+const rest = args.includes('--input')
+  ? 'gh open'
+  : args[1]?.includes('/pulls?')
+    ? 'gh find'
+    : args[1]?.endsWith('/annotations')
+      ? 'gh notes'
+      : 'gh repo'
 const what =
   me === 'claude'
     ? args.includes('--bg')

@@ -67,6 +67,13 @@ export const findWorker = async (name: string): Promise<Chat | undefined> => {
   return worker
 }
 
+/** How many workers are at it right now, in all projects. */
+export const countWorking = async () => {
+  const [claude, gpt] = await Promise.all([allChats(), recentGpt()])
+  return withoutCopies([...claude, ...gpt.map(asChat)]).filter(chat => isWorker(chat) && chat.state === 'working')
+    .length
+}
+
 /** Claude Code only starts a worker in a folder the user has trusted. */
 export const workerFolders = async () => (await allChats()).filter(isWorker).map(chat => chat.cwd)
 

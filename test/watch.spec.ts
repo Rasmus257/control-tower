@@ -1,15 +1,23 @@
 // On its own, like wait.spec.ts: it runs inside this process to look faster than once a minute.
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
+import { commandAnswer } from '../hooks/notice.ts'
 import { computer, git, worker } from './helpers.ts'
 
 const pc = computer()
 Object.assign(process.env, pc.env)
-const { watch } = await import('../src/watch.ts')
+const { watch: watchIt } = await import('../src/watch.ts')
+/** All it says has to reach the chat, which only gets what the notice takes out of the file. */
+const watch = async (name: string, every: number) => {
+  const text = await watchIt(name, every)
+  const heard = await commandAnswer('<output-file>x</output-file>', async () => text)
+  assert.ok(heard.endsWith(`\n${text}`), `the chat does not hear: ${text}`)
+  return text
+}
 
 const URL_ = 'https://github.com/me/web/pull/4'
 const check = (name: string, conclusion: string, more = {}) => ({
@@ -36,9 +44,13 @@ const pr = (head: string, checks: object[], more = {}) => ({
     }),
   },
 })
-const agent = (state: string, more = {}) => ({
-  agents: { out: JSON.stringify([worker('my-job', state, pc.project, more)]) },
+const agent = (state: string, more = {}, others: object[] = []) => ({
+  agents: { out: JSON.stringify([worker('my-job', state, pc.project, more), ...others]) },
 })
+const board = (part: string, row = `- Sum | my project | claude | my-job | ${URL_}`) =>
+  pc.board(
+    ['Needs you', 'Working', 'Dates', 'Done'].map(one => `## ${one}\n\n${one === part ? `${row}\n\n` : ''}`).join(''),
+  )
 const log = (lines: string[]) => ({
   'gh run': { out: lines.map(line => `unit\tUNKNOWN STEP\t2026-12-31T16:36:36.5577098Z ${line}`).join('\n') },
 })
@@ -141,7 +153,7 @@ test('it says nothing and starts nobody while all is well, tests run, or only an
     ['passes', pr('aaa', passed)],
     ['no tests', pr('aaa', [])],
     ['one failed and one still runs', pr('aaa', [...failing, check('e2e', '')])],
-    ['a status that waits', pr('aaa', [...failing, { context: 'deploy', state: 'PENDING' }])],
+    ['a status that waits', pr('aaa', [...passed, { context: 'deploy', state: 'PENDING' }])],
     ['cancelled by a newer one', pr('aaa', [check('unit', 'CANCELLED')])],
     ['GitHub does not know yet if it clashes', pr('aaa', failing, { mergeable: 'UNKNOWN' })],
     [
@@ -227,16 +239,162 @@ test('it stops when the worker changed nothing, needs the user, is gone, or cann
 test('a PR has one watcher, and one that was cut off does not keep the next from starting', async () => {
   const first = watch('my-job', 5)
   await looked(1)
-  assert.equal(await watch('my-job', 5), 'my-job: its PR is watched already, so there is nothing to do')
-  await merge(first)
-  say(pr('aaa', passed, { state: 'CLOSED' }))
-  assert.match(await watch('my-job', 5), /its PR is closed/)
+  const second = watch('my-job', 5)
+  assert.match(await first, /^my-job: its PR is not watched here any more/)
+  await looked(2)
+  assert.match(await merge(second), /its PR is merged/)
 
-  const { utimesSync } = await import('node:fs')
   const note = join(pc.root, '.cache/control-tower/watched/my-job')
-  writeFileSync(note, '')
-  utimesSync(note, new Date(Date.now() - 600_000), new Date(Date.now() - 600_000))
-  assert.match(await watch('my-job', 5), /its PR is closed/)
+  assert.ok(!existsSync(note))
+  writeFileSync(note, 'P-of one that was cut off')
+  assert.match(await watch('my-job', 5), /its PR is merged/)
+})
+
+test('a new watch goes on where the last one was, and does not try the same commit again', async () => {
+  say(pr('aaa', failing))
+  const first = watch('my-job', 5)
+  await until(() => existsSync(join(pc.root, '.cache/control-tower/followed/my-job')), 'it was not sent back')
+  // A new chat takes over while the old one still waits for the worker.
+  const second = watch('my-job', 5)
+  say(pr('bbb', failing))
+  pc.report('my-job/report.md')
+  assert.match(await first, /not watched here any more/)
+  await until(() => sent().length === 2, 'it was not sent back a second time')
+  say(pr('ccc', failing))
+  pc.report('my-job/report.md')
+  assert.match(await second, /2 tries of its worker did not help/)
+  assert.equal(sent().length, 2)
+})
+
+test('a job that is over or was stopped is not opened again by its PR', async () => {
+  const moves = [
+    () => board('Done'),
+    () => board('Done', `- Sum | my project | claude | my-job | ${URL_} | cancelled`),
+    () => board(''),
+  ]
+  for (const move of moves) {
+    board('Needs you')
+    say(pr('aaa', passed))
+    const watching = watch('my-job', 5)
+    await looked(1)
+    move()
+    say(pr('aaa', failing))
+    assert.match(await watching, /^my-job: its PR is not watched any more, because the job is over/)
+    await assert.rejects(watch('my-job', 5), /no PR on the board, or is done/)
+  }
+
+  board('Needs you')
+  say(pr('aaa', passed))
+  const watching = watch('my-job', 5)
+  await looked(1)
+  assert.equal((await pc.tower(['stop', 'my-job'])).code, 0)
+  assert.match(await watching, /not watched here any more/)
+  say(pr('aaa', failing))
+  assert.match(await watch('my-job', 5), /^my-job: its PR is not watched, because this job was stopped/)
+  assert.equal(sent().length, 0)
+  // When the user lets it go on, its PR counts again.
+  assert.equal((await pc.tower(['resume', 'my-job'], 'Go on')).code, 0)
+  pc.report('my-job/report.md')
+  say(pr('bbb', failing))
+  const again = watch('my-job', 5)
+  await works(2, pr('ccc', passed))
+  assert.match(await again, /its worker fixed it/)
+})
+
+test('it tells when the worker waits for a permission, once, and sees the rest through', async () => {
+  say(pr('aaa', failing))
+  const watching = watch('my-job', 5)
+  await until(() => sent().length === 1, 'it was not sent back')
+  say(agent('blocked', { waitingFor: 'permission prompt' }))
+  assert.match(
+    await watching,
+    /^my-job: its worker got its PR back to fix it, and waits for a permission\. [^]+blocked permission prompt/,
+  )
+  const again = watch('my-job', 5)
+  await looked(4)
+  say({ ...agent('done'), ...pr('bbb', passed) })
+  pc.report('my-job/report.md', 'Status: done\nFixed the sum')
+  assert.match(await again, /its worker fixed it[^]+my-job: done[^]+Fixed the sum/)
+  assert.equal(sent().length, 1)
+})
+
+test('a worker that writes its report before it is done is waited for until the end', async () => {
+  say(pr('aaa', failing))
+  const watching = watch('my-job', 5)
+  await until(() => sent().length === 1, 'it was not sent back')
+  say(agent('working'))
+  await until(() => existsSync(join(pc.root, '.cache/control-tower/followed/my-job')), 'nobody waits for it')
+  pc.report('my-job/report.md', 'Status: ready to look at')
+  // The first look found it, the second came after it was sent back, and the third after its first report.
+  await until(() => looks() >= 3, 'its first report was not seen')
+  say({ ...agent('done'), ...pr('bbb', passed) })
+  pc.report('my-job/report.md', 'Status: done\nFixed the sum')
+  const text = await watching
+  assert.match(text, /its worker fixed it[^]+my-job: done/)
+  assert.doesNotMatch(text, /still working/)
+})
+
+test('a question of the worker is never run over, also not after a first try', async () => {
+  say(pr('aaa', failing))
+  const watching = watch('my-job', 5)
+  await works(1, pr('bbb', [check('unit', '')]))
+  await looked(3)
+  pc.report('my-job/report.md', 'Status: needs a decision\nWhich sum?')
+  say(pr('bbb', failing))
+  await looked(3)
+  assert.equal(sent().length, 1)
+  assert.ok(pc.has('my-job/report.md'))
+  await merge(watching)
+})
+
+test('a worker is not woken while four others work', async () => {
+  const others = (count: number) =>
+    Array.from({ length: count }, (_, index) => worker(`other-${index}`, 'working', pc.project))
+  say({ ...pr('aaa', failing), ...agent('done', {}, others(4)) })
+  const watching = watch('my-job', 5)
+  await looked(3)
+  assert.equal(sent().length, 0)
+  say(agent('done', {}, others(3)))
+  await works(1, pr('bbb', passed))
+  assert.match(await watching, /its worker fixed it/)
+})
+
+test('a failed check goes back when another can wait for days, or passed in a second run for the same commit', async () => {
+  const onPush = { detailsUrl: 'https://github.com/me/web/actions/runs/2/job/23', startedAt: '2027-01-01T11:00:00Z' }
+  const waits = { detailsUrl: 'https://github.com/me/web/actions/runs/3/job/24', status: 'WAITING' }
+  const all = [
+    [...failing, { context: 'license/cla', state: 'PENDING' }],
+    [...failing, check('cla', '', { workflowName: '', status: 'QUEUED', detailsUrl: 'https://cla.example/4' })],
+    [...failing, check('deploy', '', waits)],
+    [...failing, check('unit', 'SUCCESS', onPush)],
+  ]
+  for (const [index, checks] of all.entries()) {
+    say(pr(`a${index}`, checks))
+    const watching = watch('my-job', 5)
+    await works(index + 1, pr(`b${index}`, passed))
+    assert.match(await watching, /its worker fixed it/)
+  }
+})
+
+test('a check that GitHub stopped because it took too long is a failed one', async () => {
+  say({
+    ...pr('aaa', [check('unit', 'CANCELLED')]),
+    'gh notes': { out: JSON.stringify([{ message: 'The job has exceeded the maximum execution time of 20m0s' }]) },
+    ...log(['test 7 starts', '##[error]The operation was canceled.']),
+  })
+  const watching = watch('my-job', 5)
+  await works(1, pr('bbb', passed))
+  assert.match(await watching, /its worker fixed it/)
+  assert.match(sent()[0]!, /unit \(stopped by GitHub, because it took too long\):\ntest 7 starts/)
+  assert.ok(pc.calls().some(call => call.args.includes('repos/me/web/check-runs/22/annotations')))
+  assert.ok(pc.calls().some(call => call.args.includes('--log')))
+})
+
+test('a check that was cancelled after a fix is not called fine', async () => {
+  say(pr('aaa', failing))
+  const watching = watch('my-job', 5)
+  await works(1, pr('bbb', [...passed, check('e2e', 'CANCELLED')]))
+  assert.match(await watching, /a check was cancelled or waits for someone, so nobody knows if all is well/)
 })
 
 test('a job without a PR, or a link that is no PR, is not watched', async () => {
