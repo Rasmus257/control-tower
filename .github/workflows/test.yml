@@ -10,4 +10,4 @@ jobs:
       - uses: actions/checkout@v7
       - run: |
           grep -qi "double" e2e/CHANGES.md || { echo "e2e/CHANGES.md has no line about the function double"; exit 1; }
-      - run: node --test e2e/
+      - run: node --test "e2e/*.test.mjs"
