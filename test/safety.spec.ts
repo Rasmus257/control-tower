@@ -131,7 +131,7 @@ test('only the user can supply Codex settings, even in a trusted project', async
 test('a failed start removes the checkout, registration and branch even with protected folders', async () => {
   const pc = computer()
   repo(pc.project)
-  const names = ['.agents', '.codex', '.aws']
+  const names = ['.agents', '.codex', '.aws', '.claude']
   for (const name of [...names, 'src']) writeFileSync(join(makeFolder(pc.project, name), 'file'), name)
   git(pc.project, 'add', ...names, 'src')
   git(pc.project, 'commit', '-q', '-m', 'track project settings')
@@ -154,6 +154,28 @@ test('a failed start removes the checkout, registration and branch even with pro
   }
 })
 
+test('a failed checkout with a dead .git file stops before starting the job', async () => {
+  const pc = computer()
+  repo(pc.project)
+  writeFileSync(join(makeFolder(pc.project, '.agents'), 'rules'), 'tracked')
+  writeFileSync(join(pc.project, 'z.txt'), 'needs a filter')
+  writeFileSync(join(pc.project, '.gitattributes'), 'z.txt filter=missing\n')
+  git(pc.project, 'add', '.')
+  git(pc.project, 'commit', '-q', '-m', 'track the rules and a filtered file')
+  git(pc.project, 'config', 'filter.missing.smudge', 'echo filter-failed >&2 && exit 1 #')
+  git(pc.project, 'config', 'filter.missing.required', 'true')
+  const tree = `${pc.project}-worktrees/my-job`
+  const before = git(pc.project, 'worktree', 'list', '--porcelain')
+  pc.answer({ service: { trusted: [pc.project] }, partialCheckout: {} })
+  const { err } = await start(pc)
+  assert.ok(existsSync(join(tree, '.git')))
+  assert.equal(git(pc.project, 'worktree', 'list', '--porcelain'), before)
+  assert.equal(git(pc.project, 'rev-parse', 'my-job'), git(pc.project, 'rev-parse', 'HEAD'))
+  assert.match(err, /filter-failed/)
+  assert.ok(err.includes(slash(tree)), err)
+  assert.equal(asked(pc, 'thread/start').length, 0)
+})
+
 test('a failed start keeps and names a worktree even when Git ignores the file a hook left there', async () => {
   const pc = computer()
   repo(pc.project)
@@ -169,18 +191,20 @@ test('a failed start keeps and names a worktree even when Git ignores the file a
   assert.equal(git(tree, 'branch', '--show-current'), 'my-job')
 })
 
-test('Astra cannot write tracked .agents on start or resume, or get at your keys, sign-ins or chats', async () => {
+test('Astra cannot write tracked .agents or .claude on start or resume, or get at your keys, sign-ins or chats', async () => {
   const pc = computer()
   repo(pc.project)
-  writeFileSync(join(makeFolder(pc.project, '.agents'), 'rules'), 'tracked')
-  git(pc.project, 'add', '.agents')
+  const names = ['.agents', '.claude']
+  for (const name of names) writeFileSync(join(makeFolder(pc.project, name), 'rules'), 'tracked')
+  git(pc.project, 'add', ...names)
   git(pc.project, 'commit', '-q', '-m', 'track the rules')
   const secrets = ['.ssh', '.aws', '.claude/projects', '.codex/sessions', 'Library/Keychains']
   for (const dir of secrets) makeFolder(pc.root, dir)
   for (const file of ['.codex/auth.json', '.claude/.credentials.json', '.npmrc']) writeFileSync(join(pc.root, file), '')
   isDone(pc, [pc.project])
   assert.equal((await start(pc)).err, '')
-  assert.equal(readFileSync(join(`${pc.project}-worktrees/my-job`, '.agents/rules'), 'utf8'), 'tracked')
+  for (const name of names)
+    assert.equal(readFileSync(join(`${pc.project}-worktrees/my-job`, name, 'rules'), 'utf8'), 'tracked')
   const { config, ...others } = asked(pc, 'thread/start')[0]!
   const { extends: base, network, workspace_roots, filesystem } = config.permissions.tower
   assert.deepEqual(

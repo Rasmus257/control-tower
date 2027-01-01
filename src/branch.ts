@@ -185,7 +185,7 @@ export const changesBetween = (project: string, { from, remote, isFromRemote }: 
     }
   })
 
-const protectedFolders = (tree: string) => ['.agents', '.codex', '.aws'].map(name => join(tree, name))
+const protectedFolders = (tree: string) => ['.agents', '.codex', '.aws', '.claude'].map(name => join(tree, name))
 const entry = (path: string) => lstatSync(path, { throwIfNoEntry: false })
 
 // Git can empty a sandbox root on the Mac but cannot remove the root itself.
@@ -231,9 +231,12 @@ export const dropTree = async (project: string, tree: string, branch: string, fr
   const run = (...args: string[]) => gitInSandbox(project, [], [common], ['-C', project, ...args])
   try {
     if (!entry(common)?.isDirectory()) return left
-    const list = await run('worktree', 'list', '--porcelain', '-z')
+    let list = await run('worktree', 'list', '--porcelain', '-z')
+    // Before Git 2.36 a newline in a path cannot be told apart from a field separator.
+    const sep = list.ok ? '\0' : '\n'
+    if (!list.ok && !/[\r\n]/.test(tree)) list = await run('worktree', 'list', '--porcelain')
     if (!list.ok) return left
-    const rows = list.out.split('\0\0').map(row => row.split('\0'))
+    const rows = list.out.split(sep + sep).map(row => row.split(sep))
     const own = rows.find(row => row[0] === `worktree ${slash(tree)}`)
     const start = from ?? rows[0]?.[1]?.match(/^HEAD ([0-9a-f]{40,64})$/)?.[1]
     if (!start || rows.some(row => row !== own && row.includes(`branch ${ref}`))) return left
@@ -306,16 +309,23 @@ export const newTree = async (project: string, tree: string, job: string): Promi
     [tree],
     [common, join(tree, '.git'), ...protectedFolders(tree)],
     ['-C', project, 'worktree', 'add', '--quiet', '--no-track', '-b', branch, tree, start],
-  ).catch((error: Error) => ({ err: error.message }))
-  // A hook of the project that fails makes git say no with the worktree made, so what is there counts.
+  ).catch((error: Error) => ({ ok: false, err: error.message }))
   const tip = await tipOf(project, branch)
-  if (!start || tip !== start || !existsSync(join(tree, '.git'))) {
+  // A failed post-checkout hook leaves a working checkout. A failed filter can leave just a dead .git file.
+  let ready = entry(tree)?.isDirectory() && entry(join(tree, '.git'))?.isFile()
+  if (ready && !made.ok) {
+    const check = ['-C', tree, 'rev-parse', '--verify', '--symbolic-full-name', 'HEAD']
+    const head = await gitInSandbox(project, [], [], check)
+    ready = head.ok && head.out === `refs/heads/${branch}`
+  }
+  if (!start || tip !== start || !ready) {
     if (!tip && entry(tree)?.isDirectory() && readdirSync(tree).length === 0) rmdirSync(tree)
     const left = tip || entry(tree) ? await dropTree(project, tree, branch, start) : ''
     // A hook of the project can have written the line, so it is given as what was said, not as Tower's own words.
     const why = made.err
       ? `Git or a hook of the project said: ${made.err}`
       : 'Its branch was not at the commit Tower chose.'
+    if (left && !ready) throw new Stop(`${left} ${why}`)
     const whyNot = `Tower could not make the worktree in Codex's sandbox, so Astra makes its own, and nothing is pushed for this job. ${why}`
     const warning = [whyNot, left].filter(Boolean).join('\n')
     return { branch: '', remote: '', base: '', from: '', isFromRemote: false, warning }

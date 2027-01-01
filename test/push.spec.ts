@@ -89,14 +89,15 @@ test('Tower gets the newest code and makes the branch, and Astra is told that it
   // Someone else pushed in the meantime, and this computer has not fetched it.
   const other = join(pc.root, 'other')
   git(pc.root, 'clone', '-q', remote, other)
-  writeFileSync(join(makeFolder(other, '.agents'), 'rules'), 'newer')
-  git(other, 'add', '.agents')
+  const folders = ['.agents', '.claude']
+  for (const name of folders) writeFileSync(join(makeFolder(other, name), 'rules'), 'newer')
+  git(other, 'add', ...folders)
   git(other, 'commit', '-q', '-m', 'track the rules')
   git(other, 'commit', '-q', '--allow-empty', '-m', 'newer')
   git(other, 'push', '-q', 'origin', 'main')
   const { out, err } = await start()
   assert.equal(err, '')
-  assert.equal(readFileSync(join(tree, '.agents/rules'), 'utf8'), 'newer')
+  for (const name of folders) assert.equal(readFileSync(join(tree, name, 'rules'), 'utf8'), 'newer')
   assert.match(out, /\nAstra: gpt-6\.3-astra, high effort\. Claude: opus, high effort, reviews\.$/)
   assert.deepEqual(
     [git(tree, 'rev-parse', 'HEAD'), git(tree, 'branch', '--show-current')],
@@ -128,7 +129,7 @@ test('Tower gets the newest code and makes the branch, and Astra is told that it
   assert.equal((await push()).err, '')
   assert.equal(at(remote, 'my-job'), made)
   const check = inSandbox(pc).find(call => call.args.includes('--dry-run'))!
-  assert.ok(!check.args.join('\n').includes(`${JSON.stringify(join(tree, '.agents'))}="write"`))
+  for (const name of folders) assert.ok(!check.args.join('\n').includes(`${JSON.stringify(join(tree, name))}="write"`))
 
   // A name that is taken, here or on the remote, is never used again. Not main either.
   git(pc.project, 'branch', 'taken')
@@ -450,6 +451,15 @@ test('a project that says the rest of it is on a server does not get git to fetc
   writeFileSync(join(pc.project, '.git/refs/heads/my-job'), `${'1'.repeat(40)}\n`)
   assert.match((await review()).out, /^nothing is committed on its branch/)
   assert.deepEqual(runs(pc, 'fetch'), [])
+})
+
+test('a failing post-checkout hook still leaves a usable branch for the job', async () => {
+  const { pc, start, tree } = withRemote()
+  plant(pc, join(pc.project, '.git/hooks'), 'post-checkout', 'exit 1')
+  assert.equal((await start()).err, '')
+  assert.deepEqual(runs(pc, 'post-checkout'), ['yes'])
+  assert.equal(git(tree, 'branch', '--show-current'), 'my-job')
+  assert.match(brief(pc), /on your own branch my-job/)
 })
 
 test('a hook that moves the new branch while Tower makes the worktree gets the job no push', async () => {
