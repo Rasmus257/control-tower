@@ -165,6 +165,11 @@ test('a limit of a few hours does not make a plan look bigger than its week', ()
   assert.equal(claudeShare([both, codex], now), 0.5)
   // With nearly nothing left of those hours, the other one goes first.
   assert.ok(claudeShare([claudePlan([{ ...short, percent: 99 }, long])!, codex], now)! < 0.1)
+  // Those hours are over by now, so only the week still counts.
+  assert.equal(
+    claudeShare([claudePlan([{ ...short, percent: 100, resets_at: inDays(-0.01) }, long])!, codex], now),
+    0.5,
+  )
 })
 
 test('the jobs follow the share from the first one on, and who built too much waits', () => {
@@ -179,7 +184,7 @@ test('the jobs follow the share from the first one on, and who built too much wa
   assert.equal(all.filter(one => one === 'claude').length, 20)
 })
 
-test('jobs from the last week count, wherever they are on the board', () => {
+test('open jobs and those finished today count, older ones are in what is left of the plans already', () => {
   const board = `## Needs you
 - A | web | claude | web-a
 ## Working
@@ -193,7 +198,7 @@ test('jobs from the last week count, wherever they are on the board', () => {
 - E | shop | astra | shop-e | 2027-01-01 | cancelled
 - Old | shop | claude | shop-old | 2026-12-20
 `
-  assert.deepEqual(builtLately(board, now), ['claude', 'astra', 'claude', 'astra'])
+  assert.deepEqual(builtLately(board, now), ['claude', 'astra', 'astra'])
   assert.deepEqual(builtLately('', now), [])
 })
 

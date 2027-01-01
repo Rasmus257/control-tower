@@ -92,7 +92,7 @@ More than that: the most important ones, then one line like "9 older PRs are als
 
 ## Giving out a job
 
-One job, one worker. Split unrelated things. A list of more than about four points is several jobs, so both plans can share it: put points that belong together in one job. Groups that would change the same files run one after the other, the next one on top of what the last one made.
+One job, one worker. Split unrelated things. A list of more than about four points is several jobs, so both plans can share it: points that belong together, or would change the same files, stay in one job.
 
 **Size**, by how hard it is. It picks the models for both AIs:
 - `easy`: a text, a colour, a rename, a fix you can already point at. The other AI does not review it, except what Astra built in a project with a remote: Claude reads that before it is pushed.

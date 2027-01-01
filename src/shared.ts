@@ -19,7 +19,9 @@ export const PR_WORDS = {
 /** How much of a plan can go each day until it fills up again, null when that is not known. */
 const perDay = ({ left, resets, week = { left, resets } }: Plan, now: number) => {
   const days = (Date.parse(week.resets) - now) / DAY
-  return days > 0 ? Math.min(left, week.left / Math.max(days, 1)) : null
+  // A shorter limit that filled up again since the last look stops nothing.
+  const most = Date.parse(resets) > now ? left : 100
+  return days > 0 ? Math.min(most, week.left / Math.max(days, 1)) : null
 }
 
 /** The part of the jobs that Claude builds, from 0 to 1. Null when one of the plans is not known. */

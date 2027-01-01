@@ -1,7 +1,7 @@
 // Reading board.md. Both you and Tower write in it by hand, so it forgives a lot.
 import type { Board, Row } from '../types/index.d.ts'
 import type { Scope } from './project.ts'
-import { WEEK } from './shared.ts'
+import { DAY, WEEK } from './shared.ts'
 
 type Part = keyof Board
 const TITLES: Record<Part, string> = { needs: 'Needs you', working: 'Working', dates: 'Dates', done: 'Done' }
@@ -95,10 +95,10 @@ const rowsIn = (lines: string[]) => {
   return rows
 }
 
-/** Who built the jobs of the last week, as far as they are on the board. */
+/** Who built the open jobs and those finished today. What is left of the plans already tells about older ones. */
 export const builtLately = (text: string, now: number) =>
   rowsIn(text.split(/\r?\n/))
-    .filter(({ part, row }) => part !== 'dates' && row.builder && !(now - Date.parse(row.date) > WEEK))
+    .filter(({ part, row }) => part !== 'dates' && row.builder && !(now - Date.parse(row.date) > DAY))
     .map(({ row }) => row.builder.toLowerCase())
 
 /** Only the newest finished jobs of a project stay. */
