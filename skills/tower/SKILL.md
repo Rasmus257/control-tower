@@ -96,7 +96,8 @@ One job, one worker. Split unrelated things. A list of more than about four poin
 
 **Size**, by how hard it is. It picks the models for both AIs:
 - `easy`: a text, a colour, a rename, a fix you can already point at. The other AI does not review it, except what Astra built in a project with a remote: Claude reads that before it is pushed.
-- `normal`: most jobs, and all UI where the look matters. Also when you are not sure.
+- `clear`: you can say what has to change, where, and how to see that it works, and nothing about it has to be figured out or designed. Like a filter or a field next to ones that are there, a bug with a known cause, tests, or a change that repeats in many places. Claude builds it on Sonnet, which costs half of Opus, and it is reviewed like a normal one. Write those three things in the brief.
+- `normal`: what has to be figured out first, a new feature, and all UI where the look matters. Also when you are not sure.
 - `hard`: a bug nobody understands, or work where a mistake is expensive: money, big changes across the code.
 - `audit`: looking for holes nobody has pointed at yet, like "check the backend for security issues", or finding out if a suspected one is real. It only finds holes, it fixes none. Claude does it, on Mythos if the account has it and otherwise on Opus. Mythos costs twice as much, so only for this.
 - `security`: fixing a hole that is known, and changing how logins, permissions, secrets or access to people's data work. In doubt between this and `hard`: this. A job that only sits near them, like a new colour on the login page, goes by its own size. Claude builds these, on Opus. Astra only reviews. What an audit found and has to be fixed goes to a new `security` worker, with the finding from the report in its brief, never on to the audit's own worker.

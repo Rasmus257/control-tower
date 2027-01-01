@@ -75,7 +75,7 @@ ${
     ? 'Astra only reviews here, because security work is for Claude.'
     : `- Build or edit files: node "${TOWER}" astra . build ${size} <<'${end}' ... ${end}
 - Images: a build prompt that says $imagegen and which file to save. Add image paths after ${size} to show Astra pictures.
-- ${size} decides how strong a model Astra gets: easy, normal or hard. Go one up if a step turns out harder than the job looked.`
+- ${size} decides how strong a model Astra gets: easy, clear, normal or hard. Go one up if a step turns out harder than the job looked.`
 }
 Astra's access to the web and shell depends on the user's Codex settings. It does not see this conversation, so put what it needs in the prompt. You look at the UI, commit and push. It can take many minutes: run it in the background and wait for it. If its usage limit is reached, do its part yourself (for a review, use a fresh subagent) and say so in the report.
 `
@@ -87,7 +87,7 @@ Never run git fetch, pull or push, and never gh: Tower handles those, even when 
 `
 
 const whenItGrows = (size: Size) => `
-This was handed out as an ${size} job, and your model was picked for that. If it turns out clearly bigger or harder, do not push on: write what you found in the report with Status: needs a bigger size, and stop. You then get a stronger model or more time to think, and go on from there.`
+This was handed out with the size ${size}, and your model was picked for that. If it turns out clearly bigger or harder, do not push on: write what you found in the report with Status: needs a bigger size, and stop. You then get a stronger model or more time to think, and go on from there.`
 
 const ownRules = () =>
   readHome('AGENTS.md').trim() &&
@@ -107,7 +107,7 @@ ${size === 'easy' ? EASY_ROLE : size === 'audit' ? AUDIT_ROLE : ROLES[role]}
 ${role === 'astra' ? gitHelp(name, tree, branch) : role === 'claude' ? astraHelp(size) : ''}
 Nobody sees this chat, so never wait for an answer in it. If you need something only the user can decide or allow, first do all you can without it. Then put the question in the report (what you want to do and why, the choices, what you recommend), with Status: needs a decision, and stop. Do the same if an action is blocked, never work around it. Tower asks the user, and the answer comes back here as a message.
 
-${size === 'audit' ? 'Change nothing in the project, and open no PR. To try something out, make your own worktree with git worktree add, in the place this project keeps its worktrees.' : `In a git repo, work in your own worktree and commit there${role === 'astra' ? '.' : ', and open a PR if it is on GitHub. Make it with git worktree add, in the place this project keeps its worktrees.'}`} Use its full path in every command and file edit. Never merge. Never send a message to a person. Do only this job.${size === 'easy' || size === 'normal' ? whenItGrows(size) : ''}
+${size === 'audit' ? 'Change nothing in the project, and open no PR. To try something out, make your own worktree with git worktree add, in the place this project keeps its worktrees.' : `In a git repo, work in your own worktree and commit there${role === 'astra' ? '.' : ', and open a PR if it is on GitHub. Make it with git worktree add, in the place this project keeps its worktrees.'}`} Use its full path in every command and file edit. Never merge. Never send a message to a person. Do only this job.${['easy', 'clear', 'normal'].includes(size) ? whenItGrows(size) : ''}
 If the job has UI, look at it running and save screenshots as ${REPORTS}/${name}/<what>.png.
 Report before you wait. When the result can be looked at and what is left will take more than five minutes (slow tests, a push that stands in a queue, the checks of a PR), first write the report with Status: ready to look at, and what is still running. Only then start or wait for it. Nobody can see that you are waiting, and like this the user can look meanwhile. Write the report again when you are done.
 Last step, always, also if you are stuck: write ${reportOf(name)} with these lines, short and in plain words: Status (done, ready to look at, stuck or needs a decision), What changed, Where (folder, branch${role === 'astra' ? '' : ', PR link'}), How it was tested and what was not, ${role === 'astra' || size === 'easy' ? '' : 'What the review found, '}Screenshots, Needs from the user.

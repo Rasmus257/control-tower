@@ -10,7 +10,7 @@ import { pickedRights, readPermissions, rightsWarning, saveRights, userConfig } 
 import { capital } from './shared.ts'
 
 /** Without fable, which is one model by name. */
-const SIZES: Size[] = ['easy', 'normal', 'hard', 'audit', 'security']
+const SIZES: Size[] = ['easy', 'clear', 'normal', 'hard', 'audit', 'security']
 
 /** A model this account has. A Claude one with a short name, like opus, also has a full one. */
 type Model = { value: string; label: string; fullName?: string }

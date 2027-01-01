@@ -44,6 +44,13 @@ test('a size picks the models, and models.json can name others', async () => {
   const pc = computer()
   await pc.tower(['start', pc.project, 'one', 'claude', 'easy'], 'x')
   assert.deepEqual([flag(pc.launches()[0]!, '--model'), flag(pc.launches()[0]!, '--effort')], ['sonnet', 'medium'])
+  const clear = await pc.tower(['start', pc.project, 'clear-one', 'claude', 'clear'], 'x')
+  assert.match(clear.out, /Claude: sonnet, high effort\. Astra: gpt-6\.3-astra, high effort, reviews\./)
+  // It is reviewed, and can say that it needs a stronger model.
+  const prompt = promptOf(pc.launches()[1]!)
+  assert.match(prompt, /have Astra review your diff/)
+  assert.match(prompt, /review clear <</)
+  assert.match(prompt, /Status: needs a bigger size/)
   pc.report('../models.json', '{ "easy": { "claude": ["haiku", "low"] } }')
   const { out } = await pc.tower(['start', pc.project, 'two', 'claude', 'easy'], 'x')
   assert.match(out, /Claude: haiku, low effort\.$/)

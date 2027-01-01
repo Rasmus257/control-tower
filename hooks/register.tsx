@@ -15,7 +15,7 @@ const EVERY = 30_000
 // Reading the plans takes the computer some seconds, and they move slowly.
 const PLANS_EVERY = 10 * 60_000
 const PLANS_RETRY = 60_000
-/** From here a fresh chat is cheaper after about ten steps. */
+/** From here a fresh chat is cheaper after about twenty steps. */
 const LONG_CHAT = 200_000
 
 const seen = atom({ plugin: 'control-tower', key: 'seen' } as const, { at: 0, data: null, error: '' } as Seen, {

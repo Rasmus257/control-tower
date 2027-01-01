@@ -11,6 +11,8 @@ export type Builder = keyof Models
 
 const SIZES = {
   easy: { claude: ['sonnet', 'medium'], astra: ['gpt-6.2-sol', 'medium'] },
+  // Half the price of Opus. Astra stays the strong one, because it reviews this.
+  clear: { claude: ['sonnet', 'high'], astra: ['gpt-6.3-astra', 'high'] },
   normal: { claude: ['opus', 'high'], astra: ['gpt-6.3-astra', 'high'] },
   hard: { claude: ['opus', 'xhigh'], astra: ['gpt-6.3-astra', 'xhigh'] },
   // Mythos finds what others miss, and costs twice as much. A hole that is known does not need it.
