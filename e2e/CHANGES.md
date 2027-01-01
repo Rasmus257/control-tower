@@ -1,3 +1,4 @@
 # Changes
 
 - half
+- double
