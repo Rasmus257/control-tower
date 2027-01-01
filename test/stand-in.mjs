@@ -1,7 +1,7 @@
 // Plays claude, codex or gh in the tests, so nothing real is started and nothing costs anything.
 // Its folder holds answers.json, what it should say, and calls.jsonl, how it was called.
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -30,7 +30,19 @@ if (args[0] === 'sandbox') {
     process.exit(1)
   }
   const [file, ...rest] = args.slice(args.indexOf('--') + 1)
-  process.exit(spawnSync(file, rest, { stdio: 'inherit', env: { ...process.env, IN_SANDBOX: 'yes' } }).status ?? 1)
+  // The Mac lets git empty a writable root, but not remove the root itself.
+  const flags = args.slice(0, args.indexOf('--')).join('\n')
+  const opened = path => existsSync(path) && flags.includes(JSON.stringify(path))
+  if (rest.includes('worktree') && rest.includes('remove') && opened(rest.at(-1))) {
+    console.error('failed to delete worktree: Operation not permitted')
+    process.exit(1)
+  }
+  const roots = rest.includes('rm')
+    ? ['.agents', '.codex', '.aws'].map(name => join(rest[rest.indexOf('-C') + 1], name)).filter(opened)
+    : []
+  const result = spawnSync(file, rest, { stdio: 'inherit', env: { ...process.env, IN_SANDBOX: 'yes' } })
+  for (const root of roots) if (!existsSync(root)) mkdirSync(root)
+  process.exit(result.status ?? 1)
 }
 
 if (args.includes('--listen')) {

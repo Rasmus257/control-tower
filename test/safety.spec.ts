@@ -128,27 +128,45 @@ test('only the user can supply Codex settings, even in a trusted project', async
   }
 })
 
-test('only adding and removing the worktree opens its tracked Codex folders', async () => {
+test('a failed start removes the checkout, registration and branch even with protected folders', async () => {
   const pc = computer()
   repo(pc.project)
   const names = ['.agents', '.codex', '.aws']
-  for (const name of names) writeFileSync(join(makeFolder(pc.project, name), 'file'), name)
-  git(pc.project, 'add', ...names)
+  for (const name of [...names, 'src']) writeFileSync(join(makeFolder(pc.project, name), 'file'), name)
+  git(pc.project, 'add', ...names, 'src')
   git(pc.project, 'commit', '-q', '-m', 'track project settings')
   const tree = `${pc.project}-worktrees/my-job`
+  const before = git(pc.project, 'worktree', 'list', '--porcelain')
   // If the session fails to open, git also needs to remove the files it checked out.
   pc.answer({ service: { trusted: [pc.project], fails: { 'thread/start': 'cannot start' } } })
   assert.match((await start(pc)).err, /cannot start/)
   assert.equal(existsSync(tree), false)
-  for (const step of ['add', 'remove', 'branch']) {
-    const { args } = pc.calls().find(call => call.args[0] === 'sandbox' && call.args.includes(step))!
+  assert.equal(git(pc.project, 'worktree', 'list', '--porcelain'), before)
+  assert.equal(git(pc.project, 'branch', '--list', 'my-job'), '')
+  for (const { args } of pc.calls().filter(call => call.args[0] === 'sandbox')) {
     const flags = args.slice(0, args.indexOf('--')).join('\n')
     for (const name of names) {
-      assert.equal(flags.includes(`${JSON.stringify(join(tree, name))}="write"`), step !== 'branch', name)
+      const opened = flags.includes(`${JSON.stringify(join(tree, name))}="write"`)
+      assert.equal(opened, args.includes('add') || args.includes('rm'), name)
       assert.ok(!flags.includes(`${JSON.stringify(join(pc.project, name))}="write"`))
       assert.ok(!flags.includes(`"${name}"="write"`))
     }
   }
+})
+
+test('a failed start keeps and names a worktree even when Git ignores the file a hook left there', async () => {
+  const pc = computer()
+  repo(pc.project)
+  const tree = `${pc.project}-worktrees/my-job`
+  writeFileSync(join(makeFolder(pc.project, '.git/info'), 'exclude'), 'work.txt\n')
+  const hook = join(makeFolder(pc.project, '.git/hooks'), 'post-checkout')
+  writeFileSync(hook, '#!/bin/sh\necho keep > work.txt\n', { mode: 0o755 })
+  pc.answer({ service: { trusted: [pc.project], fails: { 'thread/start': 'cannot start' } } })
+  const { err } = await start(pc)
+  assert.match(err, /cannot start/)
+  assert.ok(err.includes(slash(tree)), err)
+  assert.equal(readFileSync(join(tree, 'work.txt'), 'utf8').trim(), 'keep')
+  assert.equal(git(tree, 'branch', '--show-current'), 'my-job')
 })
 
 test('Astra cannot write tracked .agents on start or resume, or get at your keys, sign-ins or chats', async () => {

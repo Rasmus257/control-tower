@@ -434,7 +434,8 @@ export const startGpt = async (
         build = settings({ name, tree, cwd: dir }, config)
         started = await open(codex, build, { model: choice[0] })
       } catch (error) {
-        if (branch) await dropTree(top, place, branch.name)
+        const left = branch && (await dropTree(top, place, branch.name, branch.from))
+        if (left) throw new Stop(`${(error as Error).message}. ${left}`)
         throw error
       }
       const thread = started.thread.id

@@ -587,9 +587,15 @@ test('a scoped network rule never turns into unrestricted shell internet', async
 
 test('an unreadable profile explains why it stopped and leaves no worktree behind', async () => {
   const { pc, service } = withCodex()
+  writeFileSync(join(pc.project, 'file'), 'tracked')
+  git(pc.project, 'add', 'file')
+  git(pc.project, 'commit', '-q', '-m', 'first file')
+  const before = git(pc.project, 'worktree', 'list', '--porcelain')
   service({ config: { default_permissions: 'missing' } })
   assert.match((await start(pc)).err, /could not read your Codex permission profile/)
   assert.equal(asked(pc, 'thread/start').length, 0)
+  assert.equal(existsSync(`${pc.project}-worktrees/my-job`), false)
+  assert.equal(git(pc.project, 'worktree', 'list', '--porcelain'), before)
   assert.equal(git(pc.project, 'branch', '--list', 'my-job'), '')
 })
 

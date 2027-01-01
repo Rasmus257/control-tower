@@ -468,6 +468,8 @@ test('a hook that moves the new branch while Tower makes the worktree gets the j
   )
   const record = JSON.parse(readFileSync(join(pc.root, '.cache/control-tower/astra/my-job.json'), 'utf8'))
   assert.equal(record.branch, undefined)
+  assert.ok(out.includes(`${slash(pc.project)}-worktrees/my-job`))
+  assert.equal(at(pc.project, 'my-job'), left)
 })
 
 test('a start that Tower did not get from the remote is not pushed by itself: what came before it would go out unread', async () => {

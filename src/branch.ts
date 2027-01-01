@@ -14,8 +14,10 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmdirSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -23,7 +25,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { Branch, Gpt } from './gpt.ts'
-import { CACHE, folderOf } from './home.ts'
+import { CACHE, folderOf, slash } from './home.ts'
 import { firstLine, Stop } from './programs.ts'
 import { git, gitPath, githubName, longGit, slowGit, tipOf } from './project.ts'
 import { openPr } from './prs.ts'
@@ -183,23 +185,75 @@ export const changesBetween = (project: string, { from, remote, isFromRemote }: 
     }
   })
 
-const inProject = async (project: string, tree: string, ...args: string[]) => {
-  const opened = [dirname(await gitPath(project, 'config'))]
-  // Codex protects these names under every workspace root. Only git adding or removing this tree needs them.
-  if (args[0] === 'worktree' && lstatSync(tree, { throwIfNoEntry: false })?.isDirectory()) {
-    for (const name of ['.git', '.agents', '.codex', '.aws']) {
-      const path = join(tree, name)
-      // On removal a tracked link could point outside the worktree.
-      if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) opened.push(path)
-    }
-  }
-  return gitInSandbox(project, [tree], opened, ['-C', project, ...args])
+const protectedFolders = (tree: string) => ['.agents', '.codex', '.aws'].map(name => join(tree, name))
+const entry = (path: string) => lstatSync(path, { throwIfNoEntry: false })
+
+// Git can empty a sandbox root on the Mac but cannot remove the root itself.
+const emptyCheckout = async (project: string, tree: string) => {
+  const pointer = join(tree, '.git')
+  if (!entry(pointer)?.isFile()) return false
+  // Codex protects the index behind .git too. Only open it when the two pointers agree and neither is a link.
+  const text = readFileSync(pointer, 'utf8')
+  const target = /^gitdir: (.+)$/.exec(text.trim())?.[1]
+  if (!target) return false
+  const admin = resolve(tree, target)
+  if (dirname(admin) !== join(project, '.git/worktrees') || realpathSync.native(admin) !== admin) return false
+  const back = join(admin, 'gitdir')
+  if (!entry(back)?.isFile() || resolve(admin, readFileSync(back, 'utf8').trim()) !== pointer) return false
+
+  const at = ['-C', tree, '--git-dir', admin, '--work-tree', tree, '-c', 'core.fsmonitor=false']
+  const status = await gitInSandbox(project, [], [], [
+    ...at,
+    '--no-optional-locks',
+    'status',
+    '--porcelain',
+    '--ignored',
+    '--untracked-files=all',
+    '--ignore-submodules=none',
+  ])
+  if (!status.ok || status.out || realpathSync.native(tree) !== resolve(tree)) return false
+  const dirs = protectedFolders(tree).filter(path => entry(path)?.isDirectory())
+  const rm = ['rm', '-r', '-q', '--ignore-unmatch', '--', '.']
+  const removed = await gitInSandbox(project, [tree], [admin, ...dirs], [...at, ...rm])
+  if (!removed.ok || realpathSync.native(tree) !== resolve(tree)) return false
+  for (const dir of dirs) if (entry(dir)?.isDirectory()) rmdirSync(dir)
+  if (readdirSync(tree).join() !== '.git' || !entry(pointer)?.isFile() || readFileSync(pointer, 'utf8') !== text)
+    return false
+  unlinkSync(pointer)
+  return true
 }
 
-/** Takes away a worktree and a branch that Tower just made, when the job did not start after all. Without force, so never one with work in it. */
-export const dropTree = async (project: string, tree: string, branch: string) => {
-  await inProject(project, tree, 'worktree', 'remove', tree).catch(() => {})
-  await inProject(project, tree, 'branch', '-D', branch).catch(() => {})
+/** Only undo the checkout Tower made, while it is still clean, unlocked and at its starting commit. */
+export const dropTree = async (project: string, tree: string, branch: string, from?: string) => {
+  const left = `Tower could not safely clean up the worktree at ${tree} and branch ${branch} in ${project}.`
+  const common = join(project, '.git')
+  const ref = `refs/heads/${branch}`
+  const run = (...args: string[]) => gitInSandbox(project, [], [common], ['-C', project, ...args])
+  try {
+    if (!entry(common)?.isDirectory()) return left
+    const list = await run('worktree', 'list', '--porcelain', '-z')
+    if (!list.ok) return left
+    const rows = list.out.split('\0\0').map(row => row.split('\0'))
+    const own = rows.find(row => row[0] === `worktree ${slash(tree)}`)
+    const start = from ?? rows[0]?.[1]?.match(/^HEAD ([0-9a-f]{40,64})$/)?.[1]
+    if (!start || rows.some(row => row !== own && row.includes(`branch ${ref}`))) return left
+    if (own && (!own.includes(`HEAD ${start}`) || !own.includes(`branch ${ref}`))) return left
+    if (own?.some(field => field.startsWith('locked'))) return left
+    const folder = entry(tree)
+    if (folder) {
+      if (!folder.isDirectory() || realpathSync.native(tree) !== resolve(tree)) return left
+      if (readdirSync(tree).length && (!own || !(await emptyCheckout(project, tree)))) return left
+      rmdirSync(tree)
+    }
+    // With the folder gone, Git can remove just this registration, without pruning anyone else's.
+    if (own && !(await run('worktree', 'remove', tree)).ok)
+      return `Check Git's worktree list for ${tree}. Tower left branch ${branch} in ${project}.`
+    if (!(await run('update-ref', '--no-deref', '-d', ref, start)).ok)
+      return `Tower left branch ${branch} in ${project}.`
+    return ''
+  } catch {
+    return left
+  }
 }
 
 export type NewTree = {
@@ -240,32 +294,30 @@ export const newTree = async (project: string, tree: string, job: string): Promi
     (await has(`refs/remotes/origin/${branch}`))
   let branch = job
   for (let n = 2; await isTaken(branch); n++) branch = `${job}-${n}`
-  // The checkout runs the project's hooks and filters, so it happens in the sandbox. Git fills the folder, Tower makes it.
-  mkdirSync(tree, { recursive: true })
-  // Which commit it starts at is decided here. Making the worktree runs the project's hooks, and one could move the new branch.
+  // Choose the commit before checkout. A project hook could move the branch.
   const at = await git(project, 'rev-parse', '--verify', '--quiet', `${newest?.commit || mains[0] || 'HEAD'}^{commit}`)
   const start = at.out
-  const made = await inProject(
+  const common = dirname(await gitPath(project, 'config'))
+  // Only open paths under a new folder. A pre-existing one could hold links to other places.
+  mkdirSync(dirname(tree), { recursive: true })
+  mkdirSync(tree)
+  const made = await gitInSandbox(
     project,
-    tree,
-    'worktree',
-    'add',
-    '--quiet',
-    '--no-track',
-    '-b',
-    branch,
-    tree,
-    start,
+    [tree],
+    [common, join(tree, '.git'), ...protectedFolders(tree)],
+    ['-C', project, 'worktree', 'add', '--quiet', '--no-track', '-b', branch, tree, start],
   ).catch((error: Error) => ({ err: error.message }))
   // A hook of the project that fails makes git say no with the worktree made, so what is there counts.
-  if (!start || (await tipOf(project, branch)) !== start || !existsSync(join(tree, '.git'))) {
-    await dropTree(project, tree, branch)
-    if (existsSync(tree) && readdirSync(tree).length === 0) rmdirSync(tree)
+  const tip = await tipOf(project, branch)
+  if (!start || tip !== start || !existsSync(join(tree, '.git'))) {
+    if (!tip && entry(tree)?.isDirectory() && readdirSync(tree).length === 0) rmdirSync(tree)
+    const left = tip || entry(tree) ? await dropTree(project, tree, branch, start) : ''
     // A hook of the project can have written the line, so it is given as what was said, not as Tower's own words.
     const why = made.err
       ? `Git or a hook of the project said: ${made.err}`
       : 'Its branch was not at the commit Tower chose.'
-    const warning = `Tower could not make the worktree in Codex's sandbox, so Astra makes its own, and nothing is pushed for this job. ${why}`
+    const whyNot = `Tower could not make the worktree in Codex's sandbox, so Astra makes its own, and nothing is pushed for this job. ${why}`
+    const warning = [whyNot, left].filter(Boolean).join('\n')
     return { branch: '', remote: '', base: '', from: '', isFromRemote: false, warning }
   }
   return {
