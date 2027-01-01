@@ -2,6 +2,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Elements, EngineInterface, Register } from 'claude-code'
 
+import { claudeShare } from '../src/shared'
 import type { Overview, Plan, Seen, Settings, SettingsSeen, Tokens } from '../types'
 import { cardsPane } from './cards'
 import { big, briefly, planRows, sections, type Shown } from './content'
@@ -14,6 +15,8 @@ const EVERY = 30_000
 // Reading the plans takes the computer some seconds, and they move slowly.
 const PLANS_EVERY = 10 * 60_000
 const PLANS_RETRY = 60_000
+/** From here a fresh chat is cheaper after about ten steps. */
+const LONG_CHAT = 200_000
 
 const seen = atom({ plugin: 'control-tower', key: 'seen' } as const, { at: 0, data: null, error: '' } as Seen, {
   shape: 'seen-2',
@@ -48,6 +51,7 @@ const nextLook = { Claude: 0, Codex: 0 }
 let isReading = false
 let isCounting = false
 let lastNews = ''
+let isLongSaid = false
 let saving = Promise.resolve()
 
 const tower = async ($: EngineInterface, args: string[], timeoutMs?: number) => {
@@ -155,6 +159,12 @@ const show = async ($: EngineInterface) => {
   void refresh($)
 }
 
+const chatLength = async ($: EngineInterface) => {
+  const tokens = (await $.session.usage().catch(() => null))?.context.tokens ?? 0
+  const isNew = tokens > LONG_CHAT && !isLongSaid
+  isLongSaid = tokens > LONG_CHAT
+  return isNew ? `From Tower's panel and not from the user: this chat is long now, ${big(tokens)} tokens.` : ''
+}
 const news = async ($: EngineInterface) => {
   // With the panel closed nobody has looked for a while.
   if (Date.now() - (await read($, seen)).at > EVERY * 2) await refresh($)
@@ -200,10 +210,12 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     if (e.command || !(await read($, isTower))) return next(e)
-    const more = await (
-      e.origin.kind === 'task-notification' ? commandAnswer(e.text, file => $.fs.read(file)) : news($)
-    ).catch(() => '')
-    return next(more ? { ...e, context: [...(e.context ?? []), more] } : e)
+    const isNotice = e.origin.kind === 'task-notification'
+    const more = await Promise.all([
+      (isNotice ? commandAnswer(e.text, file => $.fs.read(file)) : news($)).catch(() => ''),
+      isNotice ? '' : chatLength($),
+    ])
+    return next(more.some(Boolean) ? { ...e, context: [...(e.context ?? []), ...more.filter(Boolean)] } : e)
   })
 
   on('ui.close', { id: PANE }, async ($, e, next) => {
@@ -223,6 +235,8 @@ export const register: Register = on => {
         isTerminal: e.surface === 'terminal',
         ...(await read($, settings)),
         ...fold,
+        plans: await read($, plans),
+        share: claudeShare(await read($, plans), Date.now()),
         showsEmpty: isEmptyShown,
         toggleEmpty: () => setShowsEmpty($, !isEmptyShown),
         save: (...change) => saveSetting($, change),

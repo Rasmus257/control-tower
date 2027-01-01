@@ -37,6 +37,7 @@ test('a brief arrives letter for letter, whatever is in it', async () => {
     [flag(call!, '--name'), flag(call!, '--model'), flag(call!, '--effort'), flag(call!, '--disallowedTools')],
     ['my-job', 'opus', 'high', 'AskUserQuestion,EnterWorktree,ScheduleWakeup,CronCreate,Workflow'],
   )
+  assert.deepEqual(JSON.parse(flag(call!, '--settings')!), { disableClaudeAiConnectors: true })
 })
 
 test('a size picks the models, and models.json can name others', async () => {

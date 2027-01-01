@@ -2,7 +2,7 @@
 import type { Elements, RenderChildren } from 'claude-code'
 
 import { capital } from '../src/shared'
-import type { ModelRow, SettingsSeen } from '../types'
+import type { ModelRow, Plan, SettingsSeen } from '../types'
 import { cardIn } from './cards'
 import { logo } from './icons'
 
@@ -11,6 +11,9 @@ export type SettingsShown = SettingsSeen & {
   /** The parts whose (i) is pressed. */
   expanded: string[]
   toggle: (part: string) => void
+  plans: readonly Plan[]
+  /** The part of the jobs that Claude builds, from 0 to 1. */
+  share: number | null
   showsEmpty: boolean
   toggleEmpty: () => void
   save: (...change: string[]) => void
@@ -20,6 +23,10 @@ export type SettingsShown = SettingsSeen & {
 /** What the (i) beside each part says. Pressed and not hovered, because VS Code has no hover in a panel. */
 const ABOUT = {
   Panel: ['Needs you, Working and Idle stay when they are empty, and say so. Turn it off to hide them.'],
+  'Your plans': [
+    'Tower sees by itself which plans you have. It shares the jobs by how big each plan is, what is left of it and when it fills up again.',
+    'What you say for a job wins, and so do your own rules.',
+  ],
   'Claude models': [
     'Tower gives every job a size, and the size picks the model. You can pick what your account has.',
     'Easy: a text, a colour, a rename.',
@@ -39,7 +46,7 @@ const ABOUT = {
 
 export const settingsPane = (
   { Box, Text, Button, Select, Markdown, Svg }: Elements['vscode'],
-  { isTerminal, expanded, toggle, data, problem, showsEmpty, toggleEmpty, save, back }: SettingsShown,
+  { isTerminal, expanded, toggle, data, problem, plans, share, showsEmpty, toggleEmpty, save, back }: SettingsShown,
 ) => {
   const card = cardIn(Box)
   const part = (name: keyof typeof ABOUT, rows: RenderChildren, icon = '') =>
@@ -100,6 +107,14 @@ export const settingsPane = (
         'Panel',
         row('Show empty sections', '', <Button key="empty" label={showsEmpty ? 'On' : 'Off'} onPress={toggleEmpty} />),
       )}
+      {plans.length > 0 &&
+        part(
+          'Your plans',
+          <Box flexDirection="column" rowGap={isTerminal ? 0 : 0.5}>
+            {plans.map(({ name, label }) => row(name, '', <Text>{label ?? 'Not known'}</Text>))}
+            {share !== null && <Text dimColor>{`About ${Math.round(share * 10)} of 10 new jobs go to Claude`}</Text>}
+          </Box>,
+        )}
       {data && part('Claude models', models('claude', data.claude), logo('Claude', 'still'))}
       {data && data.astra.length > 0 && part('Astra models', models('astra', data.astra), logo('OpenAI', 'still'))}
       {data &&

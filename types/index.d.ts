@@ -45,12 +45,24 @@ export type Overview = {
   /** Your PRs merged in the last seven days. */
   merged: number
   board: Board
+  /** Who builds the next jobs, in order. Left out when it is not known what is left of both plans. */
+  next?: ('claude' | 'astra')[]
 }
 /** The last good overview, when it was read, and why the newest try failed, if it did. */
 export type Seen = { at: number; data: Overview | null; error: string }
 
 /** What `plans` prints, one for each plan that answered: percent left, when it fills up again, and limits for single models. */
-export type Plan = { name: 'Claude' | 'Codex'; left: number; resets: string; others: { name: string; left: number }[] }
+export type Plan = {
+  name: 'Claude' | 'Codex'
+  left: number
+  resets: string
+  others: { name: string; left: number }[]
+  /** The limit that lasts longest, when a shorter one stops the work first. */
+  week?: { left: number; resets: string }
+  /** Which plan it is and its size, when Tower knows that one. */
+  label?: string
+  size?: number
+}
 
 /** What `tokens <folder>` prints: new tokens today in this scope, and model and tokens of each chat it has seen running in the last week. */
 export type Sessions = Record<string, { model: string; tokens: number }>

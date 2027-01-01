@@ -16,6 +16,24 @@ export const PR_WORDS = {
   untested: 'no tests',
 } as const satisfies Record<PrState, string>
 
+/** How much of a plan can go each day until it fills up again, null when that is not known. */
+const perDay = ({ left, resets, week = { left, resets } }: Plan, now: number) => {
+  const days = (Date.parse(week.resets) - now) / DAY
+  return days > 0 ? Math.min(left, week.left / Math.max(days, 1)) : null
+}
+
+/** The part of the jobs that Claude builds, from 0 to 1. Null when one of the plans is not known. */
+export const claudeShare = (plans: readonly Plan[], now: number) => {
+  const claude = plans.find(({ name }) => name === 'Claude')
+  const codex = plans.find(({ name }) => name === 'Codex')
+  const days = [claude, codex].map(plan => plan && perDay(plan, now))
+  if (days[0] == null || days[1] == null) return null
+  // A size of only one of them says nothing, so then it goes by the percentages.
+  const sizes = claude?.size && codex?.size ? [claude.size, codex.size] : [1, 1]
+  const [forClaude, forCodex] = [days[0] * sizes[0]!, days[1] * sizes[1]!]
+  return forClaude + forCodex > 0 ? forClaude / (forClaude + forCodex) : null
+}
+
 /** "Claude 64% left, 16% for each day until it resets". The second half only when it is known when that is. */
 export const planWords = ({ name, left, resets }: Plan, now: number) => {
   const days = (Date.parse(resets) - now) / DAY

@@ -95,6 +95,12 @@ const rowsIn = (lines: string[]) => {
   return rows
 }
 
+/** Who built the jobs of the last week, as far as they are on the board. */
+export const builtLately = (text: string, now: number) =>
+  rowsIn(text.split(/\r?\n/))
+    .filter(({ part, row }) => part !== 'dates' && row.builder && !(now - Date.parse(row.date) > WEEK))
+    .map(({ row }) => row.builder.toLowerCase())
+
 /** Only the newest finished jobs of a project stay. */
 const dropOldest = (lines: string[], project: string) => {
   const done = rowsIn(lines).filter(

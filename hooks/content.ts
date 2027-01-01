@@ -174,7 +174,7 @@ const waitWords = (job: Job) => {
 }
 
 /** What goes along with a message to Tower, so it does not have to look up what the panel knows already. */
-export const briefly = ({ jobs, prs, board }: Overview, plans: readonly Plan[], now: number) => {
+export const briefly = ({ jobs, prs, board, next }: Overview, plans: readonly Plan[], now: number) => {
   const workers = jobs.filter(job => job.kind === 'worker')
   const onBoard = new Set([...board.needs, ...board.working].map(row => row.job))
   const about = (job: Job) => [
@@ -203,6 +203,7 @@ export const briefly = ({ jobs, prs, board }: Overview, plans: readonly Plan[], 
       .filter(job => job.kind === 'chat' && isWaiting(job))
       .map(job => `Waits for the user in the user's own chat: ${job.project} | ${job.name}`),
     ...plans.filter(plan => Date.parse(plan.resets) > now).map(plan => planWords(plan, now)),
+    ...(next ? [`Next to build: ${next.join(', ')}`] : []),
   ].join('\n')
 }
 

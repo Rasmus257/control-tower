@@ -336,7 +336,28 @@ test('Tower reads what is left of each plan with the overview, when the panel sa
     /\nPlans: Claude 60% left, 20% for each day until it resets, Fable 82%\. Codex 90% left, 90% for each day until it resets\n/,
   )
   keep('claude', 2 * 36e5, { name: 'Claude', left: 60, resets: inDays(3), others: [] })
-  assert.match((await pc.tower(['status', pc.project])).out, /\nPlans: Codex/)
+  const old = await pc.tower(['status', pc.project])
+  assert.match(old.out, /\nPlans: Codex/)
+  assert.ok(!old.out.includes('Next to build'))
+})
+
+test('Tower is told who builds next, from both plans and all projects on the board', async () => {
+  const pc = computer()
+  const dir = join(pc.root, '.cache/control-tower')
+  mkdirSync(dir, { recursive: true })
+  const resets = new Date(Date.now() + 6 * 864e5).toISOString()
+  const keep = (name: string, size: number) =>
+    writeFileSync(
+      join(dir, `plan-${name.toLowerCase()}.json`),
+      JSON.stringify({ at: Date.now(), plan: { name, left: 90, resets, others: [], size } }),
+    )
+  keep('Claude', 200)
+  keep('Codex', 100)
+  const next = async () => JSON.parse((await pc.tower(['status', pc.project, '--json'])).out).next
+  assert.deepEqual(await next(), ['claude', 'astra', 'claude', 'claude'])
+  pc.board('## Working\n- A | shop | claude | shop-a\n- B | web | claude | web-b\n- C | web | claude | web-c\n')
+  assert.deepEqual(await next(), ['astra', 'astra', 'claude', 'claude'])
+  assert.match((await pc.tower(['status', pc.project])).out, /\nNext to build: astra, astra, claude, claude\n/)
 })
 
 test('only names on GitHub are used on GitHub', () => {

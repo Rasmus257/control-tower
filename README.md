@@ -45,7 +45,7 @@ One builds, the other one reviews, on the Claude and ChatGPT plans you already p
 
 ### It adapts to your usage
 
-Lots of Claude left and little GPT? Then Claude builds more, and the other way around.
+Tower sees which plans you have and what is left of them, and shares the jobs so both last until they fill up again.
 
 ### Made for Claude Code
 
@@ -205,7 +205,7 @@ In `~/.claude/settings.json`, under `"env"`:
 
 <br>
 
-Tower reads Claude Code's list of sessions, your open PRs through `gh`, what is left of your plans, and the token counts in the logs Claude Code and Codex keep on your computer. The overview goes into your Tower chat and nowhere else. Workers are Claude Code and Codex, and treat your code like your own chats do.
+Tower reads Claude Code's list of sessions, your open PRs through `gh`, which plans you have and what is left of them, and the token counts in the logs Claude Code and Codex keep on your computer. The overview goes into your Tower chat and nowhere else. Workers are Claude Code and Codex, and treat your code like your own chats do.
 
 Reviews are read-only, both ways. A GPT job only starts in a project you have told Codex you trust, and never in your whole home folder or where programs keep their settings.
 
@@ -294,10 +294,10 @@ Tower is free and open source. The workers use the Claude and ChatGPT plans you 
 
 What Tower itself adds is small, because a program does the waiting, the board and the hand-over to the reviewer, and the chat only wakes up when there is something to say. In our own test with Opus, counted at API prices:
 
-- **About $0.20 for a job**, from handing it out until you sign it off.
+- **About $0.20 for a job** in a fresh Tower chat, from handing it out until you sign it off. Each step reads the whole chat again, so in a long one it is more. Tower tells you when a fresh chat is better.
 - **About $0.03 for "status"**.
 
-Each worker is a new chat, so it loads your plugins, connectors and `CLAUDE.md` once more. For a string of tiny fixes, one normal chat is cheaper. Tower pays off when a job is worth a chat of its own.
+Each worker is a new chat, so it loads your plugins and `CLAUDE.md` once more. Your claude.ai connectors, like Slack and Gmail, stay out of it. For a string of tiny fixes, one normal chat is cheaper. Tower pays off when a job is worth a chat of its own.
 
 </details>
 
