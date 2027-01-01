@@ -1,3 +1,3 @@
 # Changes
 
-- half
+- half, renamed to halve
