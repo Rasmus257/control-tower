@@ -28,14 +28,14 @@ test('a brief arrives letter for letter, whatever is in it', async () => {
   const brief = '--help me: "quotes" \'single\' $HOME `ls` 100% C:\\temp\\\n\n- list ^& | < > åäö 🚀 !'
   const { code, out } = await pc.tower(['start', pc.project, 'my-job', 'claude'], brief)
   assert.equal(code, 0)
-  assert.match(out, /started abc123\nClaude: opus, high effort\. Astra: gpt-6\.3-astra, high effort, reviews\./)
+  assert.match(out, /started abc123\nClaude: opus, medium effort\. Astra: gpt-6\.3-astra, medium effort, reviews\./)
   const [call] = pc.launches()
   assert.ok(promptOf(call!).endsWith(`THE JOB:\n${brief}`))
   assert.equal(call!.args.at(-2), '--')
   assert.equal(call!.cwd.toLowerCase(), pc.project.toLowerCase())
   assert.deepEqual(
     [flag(call!, '--name'), flag(call!, '--model'), flag(call!, '--effort'), flag(call!, '--disallowedTools')],
-    ['my-job', 'opus', 'high', 'AskUserQuestion,EnterWorktree,ScheduleWakeup,CronCreate,Workflow'],
+    ['my-job', 'opus', 'medium', 'AskUserQuestion,EnterWorktree,ScheduleWakeup,CronCreate,Workflow'],
   )
   assert.deepEqual(JSON.parse(flag(call!, '--settings')!), { disableClaudeAiConnectors: true })
 })
@@ -44,6 +44,13 @@ test('a size picks the models, and models.json can name others', async () => {
   const pc = computer()
   await pc.tower(['start', pc.project, 'one', 'claude', 'easy'], 'x')
   assert.deepEqual([flag(pc.launches()[0]!, '--model'), flag(pc.launches()[0]!, '--effort')], ['sonnet', 'medium'])
+  const clear = await pc.tower(['start', pc.project, 'clear-one', 'claude', 'clear'], 'x')
+  assert.match(clear.out, /Claude: sonnet, high effort\. Astra: gpt-6\.3-astra, medium effort, reviews\./)
+  // It is reviewed, and can say that it needs a stronger model.
+  const prompt = promptOf(pc.launches()[1]!)
+  assert.match(prompt, /have Astra review your diff/)
+  assert.match(prompt, /review clear <</)
+  assert.match(prompt, /Status: needs a bigger size/)
   pc.report('../models.json', '{ "easy": { "claude": ["haiku", "low"] } }')
   const { out } = await pc.tower(['start', pc.project, 'two', 'claude', 'easy'], 'x')
   assert.match(out, /Claude: haiku, low effort\.$/)
@@ -62,9 +69,9 @@ test('a Claude model can be named for one job, and a GPT one is not taken for it
   }
   assert.match(
     (await pc.tower(['start', pc.project, 'one', 'claude', 'normal:Haiku'], 'x')).out,
-    /\nClaude: haiku, high effort\. Astra: gpt-6\.3-astra, high effort, reviews\.$/,
+    /\nClaude: haiku, medium effort\. Astra: gpt-6\.3-astra, medium effort, reviews\.$/,
   )
-  assert.deepEqual(models(), ['haiku', 'high', false])
+  assert.deepEqual(models(), ['haiku', 'medium', false])
   await pc.tower(['start', pc.project, 'two', 'claude', 'security:claude-opus-5-6'], 'x')
   assert.deepEqual(models(), ['claude-opus-5-6', 'xhigh', false])
   for (const model of ['luna', 'gpt-6-luna', '--help'])
@@ -288,7 +295,7 @@ test('with a size it goes on with stronger models, under the same name', async (
   )
   assert.equal(
     (await pc.tower(['resume', 'my-job', 'hard'], 'x')).out,
-    'started abc123\nClaude: opus, xhigh effort. Before: claude-opus-5-6.',
+    'started abc123\nClaude: opus, high effort. Before: claude-opus-5-6.',
   )
   const [call] = pc.launches()
   assert.deepEqual(
@@ -298,7 +305,7 @@ test('with a size it goes on with stronger models, under the same name', async (
       flag(call!, '--name'),
       pc.calls().some(call => call.args[0] === 'stop'),
     ],
-    ['opus', 'xhigh', 'my-job', false],
+    ['opus', 'high', 'my-job', false],
   )
   assert.match(promptOf(call!), /^x\n\nFrom Tower: this is a hard job now, so call Astra with hard too\.\n/)
   await pc.tower(['resume', 'my-job', 'security'], 'x')

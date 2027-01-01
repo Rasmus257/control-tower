@@ -35,13 +35,16 @@ test("Astra's job is a session of its own in Codex, and no Claude is started for
   const { code, out, err } = await start(pc)
   const tree = `${slash(pc.project)}-worktrees/my-job`
   assert.deepEqual([code, err], [0, ''])
-  assert.match(out, /^started 01a2c200-\S+\nAstra: gpt-6\.3-astra, high effort\. Claude: opus, high effort, reviews\.$/)
+  assert.match(
+    out,
+    /^started 01a2c200-\S+\nAstra: gpt-6\.3-astra, medium effort\. Claude: opus, medium effort, reviews\.$/,
+  )
   const [thread] = asked(pc, 'thread/start')
   const [turn] = asked(pc, 'turn/start')
   const text = turn!.input[0].text
   assert.deepEqual(
     [slash(thread!.cwd), thread!.model, turn!.effort, thread!.approvalPolicy, thread!.approvalsReviewer],
-    [slash(pc.project), 'gpt-6.3-astra', 'high', 'on-request', 'auto_review'],
+    [slash(pc.project), 'gpt-6.3-astra', 'medium', 'on-request', 'auto_review'],
   )
   assert.ok(text.endsWith('THE JOB:\nFix "it" åäö 🚀'))
   assert.ok(text.includes(`Your worktree is ready at "${tree}", on your own branch my-job`))
@@ -683,7 +686,7 @@ test('any model Codex has can be named, short or in full, and keeps the effort o
   )
   service({ turn: { status: 'completed' } })
   assert.equal((await pc.tower(['resume', 'my-job', 'hard:gpt-5.6-luna'], 'x')).code, 0)
-  assert.deepEqual(last(), ['gpt-5.6-luna', 'xhigh'])
+  assert.deepEqual(last(), ['gpt-5.6-luna', 'high'])
   const before = asked(pc, 'thread/start').length
   for (const model of ['haiku', 'una', 'gpt-7'])
     assert.match(
@@ -813,7 +816,7 @@ test('it gets a message while it works, and more to do when it is done', async (
   // The same model that thinks longer is not another model, and only the program knows which one it was.
   assert.equal(
     (await resume('hard')).out,
-    'my-job goes on\nAstra: gpt-6.3-astra, xhigh effort. Before: gpt-6.3-astra, high effort.',
+    'my-job goes on\nAstra: gpt-6.3-astra, high effort. Before: gpt-6.3-astra, medium effort.',
   )
   assert.deepEqual([pc.has('my-job/report.md'), pc.has('my-job/report.old.md')], [false, true])
   const again = asked(pc, 'thread/resume').at(-1)!
@@ -823,7 +826,7 @@ test('it gets a message while it works, and more to do when it is done', async (
     [again.approvalsReviewer, again.config],
     [asked(pc, 'thread/start')[0]!.approvalsReviewer, asked(pc, 'thread/start')[0]!.config],
   )
-  assert.equal(turn.effort, 'xhigh')
+  assert.equal(turn.effort, 'high')
   assert.match(
     turn.input[0].text,
     /^Use blue\n\nFrom Tower: when you are done, write a new report, as .*\/reports\/my-job\/report\.md\./,

@@ -11,7 +11,7 @@ import { status } from './status.ts'
 import { tokens } from './tokens.ts'
 import { askTrust, logs, moveRow, openChat, follow, push, resume, review, start, stop } from './workers.ts'
 
-const HELP = `Prompts come in on stdin. A size (easy, normal, hard, audit, security, fable) picks the models, normal when left out.
+const HELP = `Prompts come in on stdin. A size (easy, clear, normal, hard, audit, security, fable) picks the models, normal when left out.
 With a colon behind it you pick the builder's model yourself: easy:luna, easy:haiku, normal:gpt-6.2-astra.
   start <project-dir> <job-name> claude|astra [size[:model]] [what]   start a background worker, and put what it does on the board
   resume <job-name> [size[:model]]                     give a worker that has stopped an answer, or more to do, and Astra also while it works

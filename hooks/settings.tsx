@@ -30,7 +30,8 @@ const ABOUT = {
   'Claude models': [
     'Tower gives every job a size, and the size picks the model. You can pick what your account has.',
     'Easy: a text, a colour, a rename.',
-    'Normal: most jobs.',
+    'Clear: it is known what has to change, and where.',
+    'Normal: everything else, and how things look.',
     'Hard: a mistake would be expensive.',
   ],
   'Astra models': ['Builds when a job goes to GPT, and reviews what Claude builds.'],

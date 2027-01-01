@@ -93,7 +93,8 @@ You do not have to pick a model. Tower looks at how hard the job is and picks fo
 | The job | Claude | GPT |
 |---|---|---|
 | A text, a colour, a small fix | Sonnet | Sol |
-| Most jobs | Opus | Astra |
+| A clear job, like a filter next to the others | Sonnet, thinking harder | Astra |
+| New features, and how things look | Opus | Astra |
 | Strange bugs, expensive mistakes | Opus, thinking harder | Astra, thinking harder |
 | Looking for security holes | Mythos, or Opus if you do not have it | Astra, only to check |
 | Fixing one, logins, permissions | Opus, thinking harder | Astra, only to review |
@@ -168,8 +169,9 @@ By default Tower asks you before it merges or sends anything. To change that, or
 | Size | Claude | GPT |
 |---|---|---|
 | `easy` | `sonnet`, medium | `gpt-6.2-sol`, medium |
-| `normal` | `opus`, high | `gpt-6.3-astra`, high |
-| `hard` | `opus`, xhigh | `gpt-6.3-astra`, xhigh |
+| `clear` | `sonnet`, high | `gpt-6.3-astra`, medium |
+| `normal` | `opus`, medium | `gpt-6.3-astra`, medium |
+| `hard` | `opus`, high | `gpt-6.3-astra`, high |
 | `audit` | `claude-mythos-5-2,opus`, xhigh | the one of `security` |
 | `security` | `opus`, xhigh | `gpt-6.3-astra`, xhigh |
 | `fable` | `fable`, high | `gpt-6.3-astra`, xhigh |

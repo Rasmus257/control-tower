@@ -158,7 +158,7 @@ test('when Claude or Codex does not answer, what is set still shows', async () =
   pc.answer({ '-p': { err: 'not signed in', code: 1 } })
   const { said } = await settings()
   assert.deepEqual(labels(said, 'normal', 'claude'), ['Opus'])
-  assert.equal(said.astra.length, 4)
+  assert.equal(said.astra.length, 5)
 })
 
 test('going back to Mythos for an audit gives back the Opus that steps in for it', async () => {
@@ -238,6 +238,6 @@ test(
     const { pc } = setUp()
     const { code, out } = await pc.tower(['settings'], '', { TOWER_CODEX: '', PATH: join(pc.root, 'bin') })
     const { claude, astra } = JSON.parse(out)
-    assert.deepEqual([code, claude.length, astra], [0, 5, []])
+    assert.deepEqual([code, claude.length, astra], [0, 6, []])
   },
 )

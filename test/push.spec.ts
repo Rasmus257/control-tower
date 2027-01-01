@@ -98,7 +98,7 @@ test('Tower gets the newest code and makes the branch, and Astra is told that it
   const { out, err } = await start()
   assert.equal(err, '')
   for (const name of folders) assert.equal(readFileSync(join(tree, name, 'rules'), 'utf8'), 'newer')
-  assert.match(out, /\nAstra: gpt-6\.3-astra, high effort\. Claude: opus, high effort, reviews\.$/)
+  assert.match(out, /\nAstra: gpt-6\.3-astra, medium effort\. Claude: opus, medium effort, reviews\.$/)
   assert.deepEqual(
     [git(tree, 'rev-parse', 'HEAD'), git(tree, 'branch', '--show-current')],
     [git(other, 'rev-parse', 'HEAD'), 'my-job'],
