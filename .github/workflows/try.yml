@@ -1,0 +1,10 @@
+name: Try
+on: pull_request
+permissions: { contents: read }
+jobs:
+  sum:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - uses: actions/checkout@v4
+      - run: node try/sum.test.mjs
