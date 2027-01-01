@@ -123,3 +123,71 @@ export const openPr = async (repo: string, branch: string, base: string, title: 
   const into = base || (await ask<{ default_branch: string }>(`repos/${repo}`)).default_branch
   return (await ask<{ html_url: string }>(`repos/${repo}/pulls`, { title, body, head: branch, base: into })).html_url
 }
+
+type Check = {
+  name?: string
+  context?: string
+  workflowName?: string
+  status?: string
+  conclusion?: string
+  state?: string
+  startedAt?: string
+  detailsUrl?: string
+}
+/** One PR as it is now: `bad` is what stands in its way, and is only known when all its checks have ended. */
+export type Look = { state: string; head: string; bad?: '' | 'fail' | 'clash'; failed: Check[] }
+const nameOf = ({ name, context }: Check) => name ?? context ?? ''
+
+// Not one that was cancelled: a newer commit does that, and there is nothing to fix.
+const FAILED = ['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ERROR']
+const isRunning = ({ status, state }: Check) =>
+  status ? status !== 'COMPLETED' : state === 'PENDING' || state === 'EXPECTED'
+
+export const lookAtPr = async (url: string): Promise<Look> => {
+  const gh = findGh()
+  if (!gh) throw new Stop("GitHub's program gh is not installed")
+  const { ok, out, err } = await run(gh, ['pr', 'view', url, '--json', 'state,mergeable,headRefOid,statusCheckRollup'])
+  type Answer = { state: string; mergeable: string; headRefOid: string; statusCheckRollup: Check[] | null }
+  const pr = ok ? parse<Answer>(out) : null
+  if (!pr) throw new Stop(err || 'GitHub gave an answer that makes no sense')
+  // A check that ran again is in the list twice, and only its last run counts.
+  const last = new Map<string, Check>()
+  for (const check of (pr.statusCheckRollup ?? []).toSorted((a, b) =>
+    (a.startedAt ?? '').localeCompare(b.startedAt ?? ''),
+  ))
+    last.set(`${check.workflowName} ${nameOf(check)}`, check)
+  const checks = [...last.values()]
+  const failed = checks.filter(({ conclusion, state }) => FAILED.includes(conclusion || state || ''))
+  const isKnown = pr.mergeable !== 'UNKNOWN' && !checks.some(isRunning)
+  // GitHub starts no checks for a PR that clashes, so that one does not wait for them.
+  const bad = pr.mergeable === 'CONFLICTING' ? 'clash' : !isKnown ? undefined : failed.length > 0 ? 'fail' : ''
+  return { state: pr.state, head: pr.headRefOid, bad, failed }
+}
+
+/** So much of the logs goes along, for all failed checks together. */
+const MAX_LOG = 6000
+const MAX_CHECKS = 3
+/** What the failed checks said last, so the worker does not have to look for it. Only GitHub's own have a log that can be read. */
+export const logsOf = async (failed: Check[]) => {
+  const some = failed.slice(0, MAX_CHECKS)
+  const logs = await Promise.all(
+    some.map(async check => {
+      const [, repo, job] =
+        check.detailsUrl?.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/\d+\/job\/(\d+)/) ?? []
+      const gh = findGh()
+      const got = repo && gh && (await run(gh, ['run', 'view', '--job', job!, '--log-failed', '--repo', repo]))
+      if (!got || !got.ok) return `${nameOf(check)}: no log here, see ${check.detailsUrl ?? 'GitHub'}`
+      const lines = got.out
+        .split(/\r?\n/)
+        .map(line => line.replace(/^[^\t]*\t[^\t]*\t\uFEFF?\S+Z ?|\x1b\[[\d;]*m/g, ''))
+      // After the last error GitHub only cleans up.
+      const end = lines.findLastIndex(line => line.startsWith('##[error]')) + 1 || lines.length
+      return `${nameOf(check)}:\n${lines
+        .slice(0, end)
+        .join('\n')
+        .slice(-Math.floor(MAX_LOG / some.length))}`
+    }),
+  )
+  const more = failed.slice(MAX_CHECKS).map(nameOf)
+  return [...logs, more.length > 0 && `Also failed: ${more.join(', ')}`].filter(Boolean).join('\n\n')
+}

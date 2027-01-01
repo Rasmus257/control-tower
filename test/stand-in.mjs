@@ -9,9 +9,22 @@ import { configOf, MODELS, profileError, serve } from './codex-service.mjs'
 
 const dir = process.env.STAND_IN
 const args = process.argv.slice(2)
-const me = args[0] === 'api' ? 'gh' : ['exec', 'app-server', 'sandbox'].includes(args[0]) ? 'codex' : 'claude'
-const readAnswers = () =>
-  existsSync(join(dir, 'answers.json')) ? JSON.parse(readFileSync(join(dir, 'answers.json'), 'utf8')) : {}
+const me = ['api', 'pr', 'run'].includes(args[0])
+  ? 'gh'
+  : ['exec', 'app-server', 'sandbox'].includes(args[0])
+    ? 'codex'
+    : 'claude'
+const readAnswers = (tries = 50) => {
+  if (!existsSync(join(dir, 'answers.json'))) return {}
+  try {
+    return JSON.parse(readFileSync(join(dir, 'answers.json'), 'utf8'))
+  } catch (error) {
+    // A test can be writing it right now.
+    if (tries === 0) throw error
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
+    return readAnswers(tries - 1)
+  }
+}
 const answers = readAnswers()
 const input = args[0] === 'exec' || args[0] === '-p' || args.includes('--input') ? readFileSync(0, 'utf8') : ''
 const keep = call => appendFileSync(join(dir, 'calls.jsonl'), `${JSON.stringify(call)}\n`)
@@ -108,7 +121,15 @@ if (args[0] === 'app-server') {
 // GitHub's own API has an answer for each of its three questions: the open PR of a branch, opening one, and the repo.
 const rest = args.includes('--input') ? 'gh open' : args[1]?.includes('/pulls?') ? 'gh find' : 'gh repo'
 const what =
-  me === 'claude' ? (args.includes('--bg') ? 'launch' : args[0]) : me === 'gh' && args[1] !== 'graphql' ? rest : me
+  me === 'claude'
+    ? args.includes('--bg')
+      ? 'launch'
+      : args[0]
+    : me === 'gh' && args[0] !== 'api'
+      ? `gh ${args[0]}`
+      : me === 'gh' && args[1] !== 'graphql'
+        ? rest
+        : me
 const { out = '', err = '', code = 0, trusts } = answers[what] ?? {}
 if (trusts !== undefined && process.cwd() !== trusts) {
   console.error('Workspace not trusted')

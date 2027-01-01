@@ -83,6 +83,7 @@ The same chat and the same panel. In fullscreen it sits beside the chat, otherwi
 3. **Tower starts a worker for each job.** It writes the brief, picks the model, and runs a normal Claude Code or Codex session in the background.
 4. **The worker builds** in its own git worktree, tests it and opens a PR. The other AI reviews it. For a GPT worker, Tower pushes the branch and opens the PR.
 5. **Tower checks the result** and comes back with what is done and the one thing it needs from you.
+6. **Tower watches the PR.** If tests fail or it clashes with newer code, the worker that built it gets it back and fixes it, twice at most. Watching uses nothing of your plans.
 
 Or just `/tower fix the login crash` to start the job right away.
 

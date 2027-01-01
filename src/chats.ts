@@ -85,7 +85,7 @@ export const noteFollowed = (name: string) => {
   // Another one can wait for the same worker since then.
   return () => followerOf(name) === process.pid && rmSync(`${followers}/${name}`, { force: true })
 }
-const isFollowed = (name: string) => {
+export const isFollowed = (name: string) => {
   const pid = followerOf(name)
   return pid > 0 && isAlive(pid)
 }

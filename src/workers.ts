@@ -109,7 +109,7 @@ Nobody sees this chat, so never wait for an answer in it. If you need something 
 
 ${size === 'audit' ? 'Change nothing in the project, and open no PR. To try something out, make your own worktree with git worktree add, in the place this project keeps its worktrees.' : `In a git repo, work in your own worktree and commit there${role === 'astra' ? '.' : ', and open a PR if it is on GitHub. Make it with git worktree add, in the place this project keeps its worktrees.'}`} Use its full path in every command and file edit. Never merge. Never send a message to a person. Do only this job.${['easy', 'clear', 'normal'].includes(size) ? whenItGrows(size) : ''}
 If the job has UI, look at it running and save screenshots as ${REPORTS}/${name}/<what>.png.
-Report before you wait. When the result can be looked at and what is left will take more than five minutes (slow tests, a push that stands in a queue, the checks of a PR), first write the report with Status: ready to look at, and what is still running. Only then start or wait for it. Nobody can see that you are waiting, and like this the user can look meanwhile. Write the report again when you are done.
+Report before you wait. When the result can be looked at and what is left will take more than five minutes (slow tests, a push that stands in a queue), first write the report with Status: ready to look at, and what is still running. Only then start or wait for it. Nobody can see that you are waiting, and like this the user can look meanwhile. Write the report again when you are done.${role === 'astra' ? '' : ' Do not wait for the checks of your PR: Tower watches them, and tells you here when one fails or the PR clashes with newer code.'}
 Last step, always, also if you are stuck: write ${reportOf(name)} with these lines, short and in plain words: Status (done, ready to look at, stuck or needs a decision), What changed, Where (folder, branch${role === 'astra' ? '' : ', PR link'}), How it was tested and what was not, ${role === 'astra' || size === 'easy' ? '' : 'What the review found, '}Screenshots, Needs from the user.
 
 THE JOB:
@@ -186,7 +186,7 @@ const tidy = () => {
   for (const name of tooOld(filesIn(REPORTS), readHome('board.md'), Date.now())) rmSync(join(REPORTS, name))
 }
 
-const checkName = (name: string) => {
+export const checkName = (name: string) => {
   if (!isJobName(name))
     throw new Stop('a job name has lowercase letters, digits and single dashes only, and is not a date')
 }
@@ -491,6 +491,9 @@ const waitFor = async (name: string, every = 15_000) => {
 
 const statusIn = (text: string) => text.match(/^\W*status\W+(.+)$/im)?.[1]?.toLowerCase() ?? ''
 
+/** Its last report says that it cannot go on without the user. */
+export const needsUser = (name: string) => /^(needs|stuck)/.test(statusIn(readReport(name)))
+
 type Reviewed = { words: string; goesOn?: boolean; warning?: string; pr?: string }
 /**
  * Claude's review of what Astra built, in words. What it finds goes back to Astra once, which then works again. A commit it finds
@@ -559,11 +562,7 @@ const seeThrough = async (name: string, every?: number, announce?: (warning: str
   let worker = await waitFor(name, every)
   const reviews: Reviewed[] = []
   const hasRemote = () => !!worker?.gpt?.branch?.remote
-  const isFinished = () =>
-    !!worker?.gpt &&
-    worker.state === 'done' &&
-    readReport(name) !== '' &&
-    !/^(needs|stuck)/.test(statusIn(readReport(name)))
+  const isFinished = () => !!worker?.gpt && worker.state === 'done' && readReport(name) !== '' && !needsUser(name)
   // Nothing new since the last push, like after an answer to a question, needs no second look.
   const isPushed = async ({ project = '', branch }: Gpt) =>
     !!branch?.pushed && (await tipOf(project, branch.name)) === branch.pushed
