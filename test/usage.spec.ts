@@ -14,7 +14,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 
-import { claudePlan, codexPlan } from '../src/plans.ts'
+import { builtLately } from '../src/board.ts'
+import { claudePlan, codexPlan, whoBuilds } from '../src/plans.ts'
+import { claudeShare } from '../src/shared.ts'
 import { modelName, readMore, type Today } from '../src/tokens.ts'
 import { computer } from './helpers.ts'
 
@@ -96,12 +98,108 @@ test('no answer is asked again at once, a good one is kept for a while and used 
   pc.answer({ '-p': { code: 1 } })
   assert.equal(await claudeLeft(), 'failed')
   pc.answer({ '-p': used(59) })
-  assert.deepEqual([await claudeLeft(), await claudeLeft(), asked(pc, 'claude')], [41, 41, 2])
+  const looks = pc.calls().filter(call => call.args[1] === '/usage').length
+  assert.deepEqual([await claudeLeft(), await claudeLeft()], [41, 41])
+  assert.equal(pc.calls().filter(call => call.args[1] === '/usage').length, looks + 1)
   pc.answer({ '-p': { code: 1 } })
   age(20)
   assert.equal(await claudeLeft(), 41)
   age(61)
   assert.equal(await claudeLeft(), 'failed')
+})
+
+const now = Date.parse('2027-01-01T20:00:00Z')
+const inDays = (days: number) => new Date(now + days * 864e5).toISOString()
+const plan = (name: 'Claude' | 'Codex', left: number, days: number, more = {}) => ({
+  name,
+  left,
+  resets: inDays(days),
+  others: [],
+  ...more,
+})
+const twentyX = { label: 'Max 20x', size: 200 }
+const hundred = { label: 'Pro, $100', size: 100 }
+
+test('which plans there are is read along, and one that Tower does not know has no size', async () => {
+  const pc = computer()
+  const limits = { primary: { usedPercent: 2, resetsAt: 1799109867 }, planType: 'prolite' }
+  const ask = async (tier: string) => {
+    pc.answer({ '-p': used(4), auth: { out: JSON.stringify({ email: 'me@x.se', planTier: tier }) }, limits })
+    rmSync(join(pc.root, '.cache/control-tower'), { recursive: true, force: true })
+    const { out } = await pc.tower(['plans'])
+    assert.ok(!out.includes('me@x.se'))
+    return JSON.parse(out).map(({ label, size }: { label?: string; size?: number }) => [label, size])
+  }
+  assert.deepEqual(await ask('max_20x'), [
+    ['Max 20x', 200],
+    ['Pro, $100', 100],
+  ])
+  assert.deepEqual((await ask('toString'))[0], [undefined, undefined])
+  assert.equal(codexPlan({ ...limits, planType: 'something new' })!.label, undefined)
+})
+
+test('a plan twice as big gets twice the jobs, and without both sizes only the percentages count', () => {
+  const share = (...plans: Parameters<typeof claudeShare>[0]) => {
+    const found = claudeShare(plans, now)
+    return found === null ? null : Math.round(found * 100)
+  }
+  const [claude, codex] = [plan('Claude', 90, 6, twentyX), plan('Codex', 90, 6, hundred)]
+  assert.equal(share(claude, codex), 67)
+  assert.equal(share(claude, plan('Codex', 90, 6)), 50)
+  // It fills up again tomorrow, so what is left of it can go now.
+  assert.equal(share(claude, plan('Codex', 90, 1, hundred)), 25)
+  assert.equal(share(plan('Claude', 0, 6, twentyX), codex), 0)
+  assert.equal(share(claude, plan('Codex', 0, 6, hundred)), 100)
+  // Nothing left anywhere, one plan only, or a plan from before it filled up again.
+  assert.equal(share(plan('Claude', 0, 6), plan('Codex', 0, 6)), null)
+  assert.equal(share(claude), null)
+  assert.equal(share(claude, plan('Codex', 90, -1, hundred)), null)
+})
+
+test('a limit of a few hours does not make a plan look bigger than its week', () => {
+  const short = { percent: 50, resets_at: inDays(0.1), scope: null }
+  const long = { percent: 40, resets_at: inDays(6), scope: null }
+  const both = claudePlan([short, long])!
+  assert.deepEqual([both.left, both.week], [50, { left: 60, resets: long.resets_at }])
+  const codex = plan('Codex', 60, 6)
+  assert.equal(claudeShare([both, codex], now), 0.5)
+  // With nearly nothing left of those hours, the other one goes first.
+  assert.ok(claudeShare([claudePlan([{ ...short, percent: 99 }, long])!, codex], now)! < 0.1)
+  // Those hours are over by now, so only the week still counts.
+  assert.equal(
+    claudeShare([claudePlan([{ ...short, percent: 100, resets_at: inDays(-0.01) }, long])!, codex], now),
+    0.5,
+  )
+})
+
+test('the jobs follow the share from the first one on, and who built too much waits', () => {
+  const built = (claude: number, astra: number) => [...Array(claude).fill('claude'), ...Array(astra).fill('astra')]
+  assert.deepEqual(whoBuilds(2 / 3, []), ['claude', 'astra', 'claude', 'claude'])
+  assert.deepEqual(whoBuilds(2 / 3, built(10, 2)), ['astra', 'astra', 'astra', 'claude'])
+  assert.deepEqual(whoBuilds(1, built(0, 9)), Array(4).fill('claude'))
+  assert.deepEqual(whoBuilds(0, built(9, 0)), Array(4).fill('astra'))
+  // Over a whole week of jobs the share comes out.
+  const all: string[] = []
+  while (all.length < 30) all.push(whoBuilds(2 / 3, all)[0]!)
+  assert.equal(all.filter(one => one === 'claude').length, 20)
+})
+
+test('open jobs and those finished today count, older ones are in what is left of the plans already', () => {
+  const board = `## Needs you
+- A | web | claude | web-a
+## Working
+- B | web | Astra | web-b
+  a note | with | claude
+- No builder | web
+## Dates
+- C | web | claude | web-c | 2027-01-02
+## Done
+- D | shop | claude | shop-d | 2026-12-30
+- E | shop | astra | shop-e | 2027-01-01 | cancelled
+- Old | shop | claude | shop-old | 2026-12-20
+`
+  assert.deepEqual(builtLately(board, now), ['claude', 'astra', 'astra'])
+  assert.deepEqual(builtLately('', now), [])
 })
 
 const midnight = Date.parse('2026-12-29T00:00:00Z')

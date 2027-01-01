@@ -37,7 +37,13 @@ import { PR_WORDS } from './shared.ts'
 const TOWER = slash(fileURLToPath(new URL('../tower.mjs', import.meta.url)))
 // The first two stop a worker on a question that can only be answered inside it: they ask through the report instead. One that sets
 // itself an alarm looks finished while it waits, and a workflow starts a crowd of agents for one job.
-const NOT_FOR_WORKERS = ['--disallowedTools', 'AskUserQuestion,EnterWorktree,ScheduleWakeup,CronCreate,Workflow']
+const NOT_FOR_WORKERS = [
+  '--disallowedTools',
+  'AskUserQuestion,EnterWorktree,ScheduleWakeup,CronCreate,Workflow',
+  // Slack, Gmail and the like: a worker messages nobody, and would read their lists again at every step.
+  '--settings',
+  '{"disableClaudeAiConnectors":true}',
+]
 // Windows takes 32,767 letters for a whole command, and a quote can count double.
 const MAX_PROMPT = 12_000
 /** A longer diff would fill most of the room a review has. */

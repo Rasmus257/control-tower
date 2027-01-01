@@ -388,6 +388,28 @@ for (const pane of [PANE, terminal]) {
   })
 }
 
+for (const pane of [PANE, terminal]) {
+  test(`${pane.surface}: the settings show both plans and how the jobs are shared`, async ($, on) => {
+    const resets = new Date(Date.now() + 6 * 864e5).toISOString()
+    const claude = { name: 'Claude', left: 90, resets, others: [], label: 'Max 20x', size: 200 }
+    let codex: object = { name: 'Codex', left: 90, resets, others: [], label: 'Pro, $100', size: 100 }
+    around(on, (command, about) =>
+      command === 'plans'
+        ? JSON.stringify([about === 'claude' ? claude : codex])
+        : JSON.stringify(command === 'settings' ? settings : quiet),
+    )
+    await $.session.start(start)
+    await $.command.run(typed('tower-panel'))
+    await settle()
+    const ui = await $.ui.mount(pane)
+    await ui.press({ key: 'settings' })
+    await settle()
+    const texts = (await ui.findAll({ type: 'Text' })).map(({ text }) => text)
+    for (const text of ['Max 20x', 'Pro, $100', 'About 7 of 10 new jobs go to Claude']) expect(texts).toContain(text)
+    await ui.unmount()
+  })
+}
+
 test('the settings say why they cannot be read, and leave out Astra without Codex', async ($, on) => {
   let said = ''
   around(on, command => (command === 'status' ? JSON.stringify(quiet) : command === 'settings' ? said : ''))
@@ -437,6 +459,28 @@ test('a message to Tower brings how things stand along, and only when that chang
   await $.command.run(typed('control-tower:tower'))
   await settle()
   expect((await context('and now?'))?.[0]).toContain('Working: Try the nuke')
+})
+
+test('Tower hears once that its chat got long, and again when it got long after a summary', async ($, on) => {
+  let tokens = 150_000
+  around(on, command => (command === 'status' ? JSON.stringify(overview) : ''))
+  on('command.run', () => ({}))
+  on('session.usage', () => ({
+    value: { startedAt: 0, context: { tokens, window: 1_000_000 }, rateLimits: [], cost: { usd: 0 } } as never,
+  }))
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
+  const isSaid = async () =>
+    ((await $.prompt.submit(says('hi'))).context ?? []).some(text => /this chat is long now, 250k tokens/.test(text))
+  await $.session.start(start)
+  await $.command.run(typed('control-tower:tower'))
+  await settle()
+  expect(await isSaid()).toBe(false)
+  tokens = 250_000
+  expect([await isSaid(), await isSaid()]).toEqual([true, false])
+  tokens = 140_000
+  expect(await isSaid()).toBe(false)
+  tokens = 250_000
+  expect(await isSaid()).toBe(true)
 })
 
 test('a finished worker brings its report along, and any other notice stays as it is', async ($, on) => {

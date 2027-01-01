@@ -4,7 +4,7 @@ import { readBoard } from './board.ts'
 import { openJobs } from './chats.ts'
 import { HOME, makeHome, readHome } from './home.ts'
 import { firstLine, newMark } from './programs.ts'
-import { lastPlans } from './plans.ts'
+import { lastPlans, nextBuilders } from './plans.ts'
 import { openPrs } from './prs.ts'
 import { scopeOf, sentFrom } from './project.ts'
 import { PR_WORDS } from './shared.ts'
@@ -39,6 +39,7 @@ export const status = async (folder: string, isJson: boolean) => {
     scope: scope.name,
     repo: scope.repo,
     board,
+    next: nextBuilders(),
     ...(jobs.status === 'fulfilled' ? { jobs: jobs.value } : { jobs: [], jobError: why(jobs.reason) }),
     ...(prs.status === 'fulfilled' ? prs.value : { prs: [], merged: 0, prError: why(prs.reason) }),
   }
@@ -51,7 +52,7 @@ export const status = async (folder: string, isJson: boolean) => {
     `End mark: ${newMark()}\n`,
     list('Workers and chats (idle chats left out)', all.jobs.map(jobLine), all.jobError),
     list('Open PRs', all.prs.map(prLine), all.prError),
-    plans && `Plans: ${plans}\n`,
+    plans && `Plans: ${plans}${all.next ? `\nNext to build: ${all.next.join(', ')}` : ''}\n`,
     unread.length > 0 && `Lines of board.md the panel cannot show, rewrite them as rows: ${unread.join(', ')}\n`,
     `board.md${scope.name && `, only what is about ${scope.name}`}:\n${own}\n`,
     rules && `AGENTS.md, the user's own rules, they win over yours:\n${rules}\n`,

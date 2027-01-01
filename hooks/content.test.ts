@@ -87,6 +87,9 @@ test('only jobs sent elsewhere name their project, including permission prompts 
   expect(names(blocked)).toEqual(['Needs you: Fix login (Claude · Asks for permission in its chat · web)'])
   expect(sections(blocked, now)[0]!.items[0]!.chat).toBe('abc')
   expect(briefly(blocked, [], now)).toBe('Working: Fix login | web | web-fix blocked permission prompt')
+  expect(briefly({ ...base, board: { ...base.board, needs: [] }, next: ['astra', 'claude'] }, [], now)).toBe(
+    'Next to build: astra, claude',
+  )
 })
 
 test('a question is answered to Tower, and is shown once when Tower has put it on the board', () => {
