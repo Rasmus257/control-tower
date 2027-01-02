@@ -121,7 +121,7 @@ Claude Code does not update plugins like this one by itself. To let it, type `/p
 > [!TIP]
 > Claude workers use your own permission mode, and run best in auto. In the default mode they stop at every command that needs an OK.
 >
-> Does a Claude worker still need your OK? Tower shows you what it wants to do, and you answer in the Tower chat or with **Answer** in the panel. Only you can say yes, Tower cannot. GPT jobs you answer in their own chat.
+> Does a Claude worker still need your OK? Tower shows you what it wants to do, and you answer in the Tower chat or with **Answer** in the panel. Only you can say yes, Tower cannot. GPT jobs, and steps too long to show, you answer in their own chat.
 
 > [!NOTE]
 > Every worker is a full session on your Claude or ChatGPT plan. Tower asks before it runs more than four at once.

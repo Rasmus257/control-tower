@@ -11,7 +11,7 @@ import { endOfLog, hasEnded } from './logs.ts'
 import { isAlive, parse, script } from './programs.ts'
 
 type Kept = Ask & { pid: number; at: number }
-type Prompt = { session_id?: string; tool_name?: string; tool_input?: Record<string, unknown> }
+type Prompt = { session_id?: string; agent_id?: string; tool_name?: string; tool_input?: Record<string, unknown> }
 
 const DIR = 'asks'
 const A_DAY = 24 * 60 * 60
@@ -53,8 +53,15 @@ const answers = {
 const LOOKS_PER_LOG = 10
 /** Ends with the user's answer, or with nothing when that was given inside the worker or the worker is gone. */
 export const asked = async (input: string, every = 500): Promise<string> => {
-  const { session_id: session = '', tool_name: tool = '', tool_input = {} } = parse<Prompt>(input) ?? {}
-  if (!isSession(session) || !tool) return ''
+  const {
+    session_id: session = '',
+    agent_id: agent,
+    tool_name: tool = '',
+    tool_input = {},
+  } = parse<Prompt>(input) ?? {}
+  if (!isSession(session) || !isSession(agent ?? '-') || !tool) return ''
+  // An agent that the worker started has a log of its own.
+  const log = agent ? `${session}/subagents/agent-${agent}` : session
   allKept() // Takes away what others left behind.
   const at = Date.now()
   const name = `${session}.${randomUUID()}`
@@ -72,7 +79,7 @@ export const asked = async (input: string, every = 500): Promise<string> => {
       if (said)
         return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: answers[said] } })
       // Claude Code lets this program run on when the user answers inside the worker.
-      if (look % LOOKS_PER_LOG === 0 && hasEnded(endOfLog(session), tool_input, at)) break
+      if (look % LOOKS_PER_LOG === 0 && hasEnded(endOfLog(log), tool_input, at)) break
       await sleep(every)
     }
     return ''

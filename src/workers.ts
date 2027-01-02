@@ -202,6 +202,7 @@ const withNewReport = async <T>(name: string, begin: () => T | Promise<T>): Prom
   const lastReport = `${folderOf(name)}/report.old.md`
   const hadReport = existsSync(report)
   if (hadReport) renameSync(report, lastReport)
+  saveCache(toldOf(name), '')
   try {
     return await begin()
   } catch (error) {
@@ -510,10 +511,16 @@ export const push = async (name: string) => {
   return deliver(gpt, readOwn(name, 'pr.md'), pushed => keepBranch(name, { pushed }))
 }
 
-const UNKNOWN = 'unknown'
-/** The prompt a worker stands still on, empty when there is none. Nobody knows more than that for Astra, or a worker from before. */
-const promptOf = (worker?: Chat) =>
-  worker?.state === 'blocked' && worker.waitingFor === PROMPT ? (askOfWorker(worker)?.answer ?? UNKNOWN) : ''
+const isAsking = (worker?: Chat) => worker?.state === 'blocked' && worker.waitingFor === PROMPT
+/**
+ * The prompt a worker stands still on, empty when there is none. For Astra, or a worker from before, nobody knows more than what it
+ * did last, and that tells two prompts apart.
+ */
+const promptOf = (worker?: Chat) => {
+  if (!worker || !isAsking(worker)) return ''
+  const { gpt } = worker
+  return askOfWorker(worker)?.answer ?? `after ${JSON.stringify(gpt ? [gpt.turn, gpt.did] : stepsOf(worker).at(-1))}`
+}
 const toldOf = (name: string) => `told-${name}.json`
 /** It stands still on a prompt that Tower has not heard of yet. */
 export const hasNewPrompt = (name: string, worker?: Chat) =>
@@ -534,15 +541,16 @@ const waitFor = async (name: string, every = 15_000) => {
       continue
     }
     // Tower heard of that one already, so only what comes after the user's answer is news.
-    if (promptOf(worker) && !hasNewPrompt(name, worker)) continue
+    const prompt = promptOf(worker)
+    if (prompt && !hasNewPrompt(name, worker)) continue
     // What it is about comes a moment after the prompt, and goes a moment before it. So that gets a second look.
-    const isUnknown = promptOf(worker) === UNKNOWN
+    const isUnknown = worker !== undefined && isAsking(worker) && !askOfWorker(worker)
     if (isUnknown && !wasUnknown) {
       wasUnknown = true
       continue
     }
     wasUnknown = isUnknown
-    saveCache(toldOf(name), promptOf(worker))
+    saveCache(toldOf(name), prompt)
     if (worker?.state !== 'working' || hasNew) break
     // Most stop right after their report, so it gets one more look.
     hasNew = writtenAt(name) > before
@@ -644,12 +652,13 @@ const seeThrough = async (name: string, every?: number, announce?: (warning: str
   const pr = worker && (await prIn(`${made ?? ''}\n${report}`, worker.cwd))
   // One that stopped without a report goes there too, or it stays under Working with nobody on it.
   // On a prompt it is still at work: the panel shows that by itself, and nobody has to move the row back.
-  const isAsking = promptOf(worker) !== ''
+  const link = pr?.url ?? made
   const asks = worker && askOfWorker(worker)
+  if (isAsking(worker) && link) changeBoard(board => withRow(board, 'working', name, { link }))
   const onBoard =
-    !isAsking &&
+    !isAsking(worker) &&
     (report !== '' || worker?.state !== 'working') &&
-    changeBoard(board => withRow(board, 'needs', name, { link: pr?.url ?? made }))
+    changeBoard(board => withRow(board, 'needs', name, { link }))
   const state =
     worker?.state === 'working'
       ? 'still working, but it wrote a report. Wait for it again'
@@ -684,7 +693,8 @@ const cut = (text: string, max: number) =>
 export const ask = async (name: string, isJson: boolean) => {
   const worker = await existing(name)
   if (isJson) return JSON.stringify((answeredHere(worker) satisfies Ask | undefined) ?? null)
-  if (!promptOf(worker)) return `${name} waits for no permission now`
+  if (!isAsking(worker)) return `${name} waits for no permission now`
+  if (answeredHere(worker)) return `Run tower ask ${name} alone in its command, then the user is asked in this chat`
   return `${name} waits for a permission that can only be given in its chat. Chat on its row in the panel opens that, or: tower open ${worker.sessionId}`
 }
 

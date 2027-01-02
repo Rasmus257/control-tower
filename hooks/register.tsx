@@ -168,7 +168,8 @@ const show = async ($: EngineInterface) => {
   void refresh($)
 }
 
-const TOWER_ASK = /\/tower(?:\.mjs)?"? +ask +([a-z0-9-]+)/
+// Not in what stands behind <<, that is a brief for a worker.
+const TOWER_ASK = /^(?:(?!<<)[^])*?\/tower(?:\.mjs)?["']?\s+["']?ask\b["']?\s*["']?([a-z0-9-]*)/
 const YES = 'Allow once'
 const NO = 'No'
 /**
@@ -176,7 +177,8 @@ const NO = 'No'
  * how that went, for Tower.
  */
 const askUser = async ($: EngineInterface, job: string): Promise<string> => {
-  const asks = JSON.parse(await tower($, ['ask', job, '--json'])) as Ask | null
+  const look = async () => JSON.parse(await tower($, ['ask', job, '--json'])) as Ask | null
+  const asks = await look()
   // Without that, the answer can only be given inside the worker.
   if (!asks) return tower($, ['ask', job])
   const question = `May ${job} do this? It calls it "${asks.about}".\n\n${asks.text}`
@@ -184,6 +186,8 @@ const askUser = async ($: EngineInterface, job: string): Promise<string> => {
   const said = await $.ui.ask(question, { header: 'Permission', options: [YES, NO] }).catch(() => '')
   if (said !== YES && said !== NO)
     return `${job} still waits. ${said ? `The user picked no answer and wrote: ${said}` : 'The user has not answered'}`
+  // The question can be open for long, and the worker's own chat asks it too.
+  if ((await look())?.answer !== asks.answer) return `That came too late: ${job} does not wait for this any more`
   await $.fs.write(asks.answer, said === YES ? 'allow' : 'deny')
   // Claude Code says for a moment longer that it waits, so the panel does not ask it right away.
   const goesOn = (one: Job) => (one.name === job ? { ...one, state: 'working', waitingFor: '', asks: undefined } : one)

@@ -35,17 +35,17 @@ const children: ChildProcess[] = []
 after(() => children.forEach(child => child.kill('SIGKILL')))
 let launched: string[] | undefined
 /** Does what Claude Code does when a worker needs a yes: it runs the program from the settings that Tower started the worker with. */
-const stopsAt = async (tool_input: object, tool_name = 'Bash', session_id = SESSION) => {
+const stopsAt = async (tool_input: object, tool_name = 'Bash', session_id = SESSION, more = {}) => {
   if (!launched) assert.equal((await pc.tower(['start', pc.project, 'other-job', 'claude', 'easy'], 'x')).code, 0)
   const args = (launched ??= pc.launches().at(-1)!.args)
   const { hooks } = JSON.parse(args[args.indexOf('--settings') + 1]!)
-  const [{ type, command, args: more, timeout }] = hooks.PermissionRequest[0].hooks
+  const [{ type, command, args: words, timeout }] = hooks.PermissionRequest[0].hooks
   assert.deepEqual([type, timeout >= 3600], ['command', true])
-  const child = spawn(command, more, { env: { ...process.env, ...pc.env }, stdio: ['pipe', 'pipe', 'inherit'] })
+  const child = spawn(command, words, { env: { ...process.env, ...pc.env }, stdio: ['pipe', 'pipe', 'inherit'] })
   children.push(child)
   let out = ''
   child.stdout.on('data', part => (out += part))
-  child.stdin.end(JSON.stringify({ session_id, hook_event_name: 'PermissionRequest', tool_name, tool_input }))
+  child.stdin.end(JSON.stringify({ session_id, hook_event_name: 'PermissionRequest', tool_name, tool_input, ...more }))
   const ended = new Promise<string>(done => child.on('close', () => done(out.trim())))
   return { child, ended }
 }
@@ -87,9 +87,10 @@ test('a prompt that is answered inside the worker is over in Tower too', async (
   const logs = join(pc.root, '.claude/projects/some-project')
   mkdirSync(logs, { recursive: true })
   const input = { command: 'npm test', description: 'Test it' }
+  let file = SESSION
   const log = (type: string, part: object, after = 0) =>
     appendFileSync(
-      join(logs, `${SESSION}.jsonl`),
+      join(logs, `${file}.jsonl`),
       `${JSON.stringify({ type, timestamp: new Date(Date.now() + after), message: { content: [part] } })}\n`,
     )
   const wants = (id: string, what: object, after = 0) => log('assistant', { type: 'tool_use', id, input: what }, after)
@@ -106,6 +107,14 @@ test('a prompt that is answered inside the worker is over in Tower too', async (
   assert.equal(prompt.child.exitCode, null, 'it did not wait for the answer')
   ended('new')
   assert.equal(await prompt.ended, '')
+  // An agent that the worker started keeps its steps somewhere else.
+  const inAgent = await stopsAt(input, 'Bash', SESSION, { agent_id: 'a1' })
+  await until(asks, 'nothing was asked')
+  mkdirSync(join(logs, SESSION, 'subagents'), { recursive: true })
+  file = `${SESSION}/subagents/agent-a1`
+  wants('its', input)
+  ended('its')
+  assert.equal(await inAgent.ended, '')
   assert.equal(kept().length, 0)
 })
 
@@ -135,6 +144,36 @@ test('what a stopped program left behind is not asked, and signs that hide somet
 
   const outside = await stopsAt({ command: 'ls' }, 'Bash', '../../elsewhere')
   assert.equal(await outside.ended, '')
+})
+
+test('without the command, two prompts after each other are still two, and the PR comes on the board', async () => {
+  const logs = join(pc.root, '.claude/projects/some-project')
+  mkdirSync(logs, { recursive: true })
+  const log = join(logs, `${SESSION}.jsonl`)
+  const wants = (description: string) =>
+    writeFileSync(
+      log,
+      JSON.stringify({ type: 'assistant', timestamp: new Date(), message: { content: [{ input: { description } }] } }),
+    )
+  pc.board('## Needs you\n\n## Working\n\n- Look | my project | claude | my-job\n\n## Dates\n\n## Done\n')
+  stands()
+  wants('First')
+  assert.match(await follow('my-job', 5), /blocked permission prompt\n[^]+it did: First/)
+  let isOver = false
+  const waiting = follow('my-job', 5).finally(() => (isOver = true))
+  await sleep(500)
+  assert.equal(isOver, false, 'it told the same prompt twice')
+  // Answered and stopped again between two looks.
+  wants('Second')
+  assert.match(await waiting, /it did: Second/)
+  // The same job goes on with something new, so what was told before counts no more.
+  say('done')
+  assert.equal((await pc.tower(['resume', 'my-job'], 'x')).code, 0)
+  stands()
+  const url = 'https://github.com/me/web/pull/7'
+  pc.report('my-job/report.md', `Status: ready to look at\nPR: ${url}`)
+  assert.match(await follow('my-job', 5), /it did: Second|Its report/)
+  assert.equal(row(), 'Working')
 })
 
 test('Tower hears of each prompt once, with the command, and the job stays under Working', async () => {

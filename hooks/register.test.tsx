@@ -176,7 +176,7 @@ test('Chat on a job sent elsewhere opens that worker from Needs you', async ($, 
 })
 
 /** A worker that stands still, and a user who picks one of the answers, or none. */
-const asking = ($on: On, pick: string | null) => {
+const asking = ($on: On, pick: string | null, isLate = false) => {
   const asks = { about: 'Draw the page', text: 'npm run sketch', answer: '/cache/asks/1.answer' }
   const needs = [{ ...overview.board.needs[0], job: 'mod-nuke' }]
   const job = {
@@ -185,7 +185,11 @@ const asking = ($on: On, pick: string | null) => {
   }
   const data = { ...overview, jobs: [job], board: { ...overview.board, needs } }
   const seen = around($on, command =>
-    command === 'status' ? JSON.stringify(data) : command === 'ask' ? JSON.stringify(asks) : '',
+    command === 'status'
+      ? JSON.stringify(data)
+      : command === 'ask'
+        ? JSON.stringify(isLate && asked.length ? null : asks)
+        : '',
   )
   const wrote: [string, unknown][] = []
   const asked: string[] = []
@@ -224,11 +228,25 @@ for (const [pick, kept, said] of [
 
 test('no form of that command shows Tower where the answer goes', async ($, on) => {
   const { asked } = asking(on, null)
-  for (const more of [' --json', ' --json | cat', '; ls']) {
-    const ran = await $.tool.call({ ...askInChat, command: `cd /x && ${askInChat.command}${more}` })
+  on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: 'started', stderr: '', interrupted: false } }))
+  const forms = ['mod-nuke --json', 'mod-nuke --json | cat', '"mod-nuke" --json', "'mod-nuke'; ls", ' mod-nuke']
+  for (const form of forms) {
+    const ran = await $.tool.call({ ...askInChat, command: `cd /x && "/plugins/control-tower/tower" ask ${form}` })
     expect((ran.result as { stdout: string }).stdout).toMatch(/has not answered/)
   }
-  expect(asked.length).toBe(3)
+  expect(asked.length).toBe(forms.length)
+  // A brief with those words in it is still a brief.
+  const brief = { ...askInChat, command: '"/x/tower" start /y fix claude <<E\nUse /tower ask me first\nE' } as const
+  expect(((await $.tool.call(brief)).result as { stdout: string }).stdout).toBe('started')
+  await settle()
+  expect(asked.every(question => question.startsWith('May mod-nuke do this?'))).toBe(true)
+})
+
+test('a yes that comes after the worker went on is not passed on, and Tower hears that', async ($, on) => {
+  const { wrote } = asking(on, 'Allow once', true)
+  const ran = await $.tool.call(askInChat)
+  expect((ran.result as { stdout: string }).stdout).toMatch(/too late/)
+  expect(wrote).toEqual([])
 })
 
 for (const surface of ['vscode', 'terminal'] as const)
