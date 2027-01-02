@@ -15,13 +15,20 @@ import { after } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
+import { script } from '../src/programs.ts'
+
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 const STAND_IN = at('./stand-in.mjs')
 
-export const upFor = (seconds: number) =>
-  `--import data:text/javascript,${encodeURIComponent(
-    `import os from 'node:os'; import { syncBuiltinESMExports } from 'node:module'; os.uptime = () => ${seconds}; syncBuiltinESMExports()`,
-  )}`
+const UP_FOR = new URL('./up-for.mjs', import.meta.url)
+
+/** What makes a program believe the computer started so long ago. */
+export const upFor = (seconds: number) => ({
+  UP_FOR: String(seconds),
+  ...(process.versions.bun
+    ? { BUN_OPTIONS: `"--preload=${fileURLToPath(UP_FOR).replace(/\\/g, '/')}"` }
+    : { NODE_OPTIONS: `--import ${UP_FOR.href}` }),
+})
 
 const NPM_CMD = `@ECHO off
 GOTO start
@@ -95,7 +102,9 @@ export const computer = () => {
     PGPASSWORD: 'secret',
     CLAUDE_CONFIG_DIR: '',
     // Some tests use a service that started an hour ago, even on a freshly booted runner.
-    NODE_OPTIONS: upFor(1e6),
+    ...upFor(1e6),
+    // `bun test` counts in UTC and does not tell the programs it starts.
+    TZ: Intl.DateTimeFormat().resolvedOptions().timeZone,
   }
   const answer = (answers: Record<string, Answer | object>) =>
     writeFileSync(
@@ -138,9 +147,10 @@ export const computer = () => {
     has: (name: string) => existsSync(join(home, 'reports', name)),
     tower: (args: string[], input = '', more: Record<string, string> = {}, cwd = process.cwd()) =>
       new Promise<{ code: number; out: string; err: string }>(done => {
+        const [file, ...before] = script(at('../tower.mjs'))
         const child = execFile(
-          process.execPath,
-          [at('../tower.mjs'), ...args],
+          file,
+          [...before, ...args],
           { cwd, env: { ...env, ...more }, encoding: 'utf8' },
           (error, out, err) => done({ code: error ? Number(error.code ?? 1) : 0, out: out.trim(), err: err.trim() }),
         )

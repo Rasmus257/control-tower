@@ -1,12 +1,11 @@
 // Only a build can use the user's own Codex permissions. Git and reviews always use Tower's.
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 
 import { askOnce, KEY } from './codex.ts'
 import { CACHE, readCache, real, writeCache } from './home.ts'
-import { type Program, Stop } from './programs.ts'
+import { homedir, type Program, Stop } from './programs.ts'
 
 const PROFILE = 'tower'
 

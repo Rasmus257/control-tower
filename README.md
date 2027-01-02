@@ -106,7 +106,7 @@ Want a certain model? Say its name: "use Luna for this", "let Haiku do it". Any 
 
 ## Install
 
-You need [Claude Code](https://code.claude.com/docs) 2.1.358 or newer, [Node.js](https://nodejs.org) 22.6 or newer, and [`gh`](https://cli.github.com) for your PRs. [Codex](https://openai.com/codex) is a nice extra: without it Claude does everything, except make images.
+You need [Claude Code](https://code.claude.com/docs) 2.1.358 or newer, [Bun](https://bun.sh) 1.4.0 or newer, and [`gh`](https://cli.github.com) for your PRs. No Bun? [Node.js](https://nodejs.org) 22.6 or newer works too. [Codex](https://openai.com/codex) is a nice extra: without it Claude does everything, except make images.
 
 In Claude Code, in a terminal:
 
@@ -312,7 +312,8 @@ Each worker is a new chat, so it loads your plugins and `CLAUDE.md` once more. Y
 TypeScript that runs as it is. `src/` is the program, `hooks/` the panel, [`skills/tower/SKILL.md`](skills/tower/SKILL.md) what Tower is told.
 
 ```
-npm test                 # the program, with stand-ins for claude, codex and gh
+bun run test:bun         # the program, with stand-ins for claude, codex and gh
+npm test                 # the same on Node
 claude plugin test .     # the panel
 claude --plugin-dir .    # try it
 ```

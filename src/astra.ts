@@ -1,14 +1,14 @@
 // Astra: a GPT model, run through OpenAI's own program Codex on the user's own plan.
 import { spawnSync } from 'node:child_process'
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join, parse, relative, resolve } from 'node:path'
 
 import { workerFolders } from './chats.ts'
 import { codexEnv, needCodex } from './codex.ts'
 import { HOME, real } from './home.ts'
 import { isForClaude, modelsFor, type Size } from './models.ts'
-import { Stop } from './programs.ts'
+import { homedir, Stop } from './programs.ts'
 import { isInside, originalOf, topOf } from './project.ts'
 import { asFlags, buildRights, readPermissions, rights, userConfig, withoutProject } from './rights.ts'
 

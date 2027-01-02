@@ -2,8 +2,9 @@
 import { execFile, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir as homeAtStart } from 'node:os'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 /** An error in plain words, printed without a stack trace. */
 export class Stop extends Error {}
@@ -18,7 +19,15 @@ const SYSTEM = join(process.env.SystemRoot ?? 'C:/Windows', 'System32')
 export const CMD = join(SYSTEM, 'cmd.exe')
 export const TASKKILL = join(SYSTEM, 'taskkill.exe')
 
-const asProgram = (file: string): Program => (/\.[cm]?js$/i.test(file) ? [process.execPath, file] : [file])
+/** Bun's own homedir() keeps the folder from when it started, so a test that moves HOME would write in the real one. */
+export const homedir = () => process.env[WINDOWS ? 'USERPROFILE' : 'HOME'] || homeAtStart()
+
+const BUN_SETTINGS = fileURLToPath(new URL('../bunfig.toml', import.meta.url))
+/** Runs a script with the Bun or Node that runs Tower. The flags keep Bun from reading the settings and the .env of the project it stands in. */
+export const script = (file: string): Program =>
+  process.versions.bun ? [process.execPath, '--env-file=', `--config=${BUN_SETTINGS}`, file] : [process.execPath, file]
+
+const asProgram = (file: string): Program => (/\.[cm]?js$/i.test(file) ? script(file) : [file])
 
 // On Windows npm puts a .cmd file on the PATH. Node cannot start those safely, so it starts what the file runs: the last
 // path in it, after the node.exe it looks for first.
@@ -103,6 +112,7 @@ export const ALONE = [
 export const findCodex = () => fromSettings('TOWER_CODEX') ?? onPath('codex') ?? codexFromStore()
 export const findGh = () => onPath('gh')
 export const findGit = () => onPath('git')
+export const findNode = () => onPath('node')
 
 /** Runs a program to its end. Never throws, so one that fails cannot take the rest down with it. */
 export const run = (

@@ -3,12 +3,12 @@ import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { homedir, tmpdir, uptime } from 'node:os'
+import os, { tmpdir } from 'node:os'
 import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { CACHE, readCache } from './home.ts'
-import { findCodex, isAlive, parse, Stop, TASKKILL, type Program } from './programs.ts'
+import { findCodex, homedir, isAlive, parse, Stop, TASKKILL, type Program } from './programs.ts'
 
 export type Codex = {
   call: <T>(method: string, params?: object) => Promise<T>
@@ -113,7 +113,8 @@ const connect = (port: number) =>
 const join = async () => {
   const kept = readCache<Service>(SERVICE)
   // After a restart of the computer its number and its port can belong to another program.
-  const service = kept && kept.since > Date.now() - uptime() * 1000 ? kept : null
+  // Through os, because a test can only change it there on a Bun before 1.5.
+  const service = kept && kept.since > Date.now() - os.uptime() * 1000 ? kept : null
   const until = Date.now() + CONNECT_MS
   // On a busy computer one try can fail, and a second service would not know the sessions of the first.
   for (let tries = 0; service && tries < 5 && Date.now() < until && isAlive(service.pid); tries++) {

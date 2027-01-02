@@ -9,6 +9,8 @@ permissions:
 
 jobs:
   test:
+    # The rules for main ask for these names.
+    name: test (${{ matrix.os }}, ${{ matrix.node }})
     # Free for public repos only, so a private copy skips it.
     if: ${{ !github.event.repository.private }}
     strategy:
@@ -16,9 +18,15 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
         node: [22.6.0, 24]
+        # The oldest Bun that Tower takes, and a new one.
+        include:
+          - { node: 22.6.0, bun: 1.4.0 }
+          - { node: 24, bun: 1.5.0 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: '${{ matrix.node }}' }
       - run: npm test
+      - run: npm install --global bun@${{ matrix.bun }}
+      - run: bun run test:bun

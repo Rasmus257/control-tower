@@ -29,12 +29,14 @@ import { type Branch, type Gpt, gptWith, keepBranch, startGpt, stopGpt, tellGpt,
 import { changeBoard, folderOf, HOME, makeHome, readCache, readHome, REPORTS, saveCache, slash } from './home.ts'
 import { endOfLog, lastRead, modelIn, stepsIn } from './logs.ts'
 import { type Choice, inOrder, inWords, isForClaude, modelsFor, type Size, type Wanted } from './models.ts'
-import { CMD, findClaude, findCodex, firstLine, newMark, run, Stop } from './programs.ts'
+import { CMD, findClaude, findCodex, firstLine, newMark, run, script, Stop } from './programs.ts'
 import { changesIn, isInside, isSame, originalOf, projectName, rememberFrom, scopeOf, tipOf, topOf } from './project.ts'
 import { openPrs } from './prs.ts'
 import { PR_WORDS } from './shared.ts'
 
 const TOWER = slash(fileURLToPath(new URL('../tower.mjs', import.meta.url)))
+/** The same for a shell: picks Bun or Node by itself. */
+const TOWER_IN_SHELL = TOWER.replace(/\.mjs$/, '')
 // The first two stop a worker on a question that can only be answered inside it: they ask through the report instead. One that sets
 // itself an alarm looks finished while it waits, and a workflow starts a crowd of agents for one job.
 const NOT_FOR_WORKERS = [
@@ -69,11 +71,11 @@ const AUDIT_ROLE =
 
 const astraHelp = (size: Size, end = newMark()) => `
 Calling Astra (GPT), always from the folder you are working in, with the prompt on stdin and exactly this end mark:
-- Review, read-only: node "${TOWER}" astra . review ${size} <<'${end}' ... ${end}
+- Review, read-only: "${TOWER_IN_SHELL}" astra . review ${size} <<'${end}' ... ${end}
 ${
   isForClaude(size)
     ? 'Astra only reviews here, because security work is for Claude.'
-    : `- Build or edit files: node "${TOWER}" astra . build ${size} <<'${end}' ... ${end}
+    : `- Build or edit files: "${TOWER_IN_SHELL}" astra . build ${size} <<'${end}' ... ${end}
 - Images: a build prompt that says $imagegen and which file to save. Add image paths after ${size} to show Astra pictures.
 - ${size} decides how strong a model Astra gets: easy, clear, normal or hard. Go one up if a step turns out harder than the job looked.`
 }
@@ -686,7 +688,7 @@ export const openChat = async (session: string, readOnly = false) => {
     return
   }
   if (!gpt) return inTerminal([...findClaude(), 'attach', session], false)
-  if (!(await wakeGpt(gpt))) return inTerminal([process.execPath, TOWER, 'open', session, '--read-only'], false)
+  if (!(await wakeGpt(gpt))) return inTerminal([...script(TOWER), 'open', session, '--read-only'], false)
   inTerminal([...needCodex(), 'resume', session, ...joinCodex()], true)
 }
 
