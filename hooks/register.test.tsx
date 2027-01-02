@@ -36,8 +36,15 @@ const around = (
   on: On,
   answer: (command: string, about: string, argv: readonly string[]) => string | Error | Promise<string>,
   store: Record<string, unknown> = {},
+  hasBun = true,
 ) => {
-  const seen = { opened: [] as string[], commands: [] as string[], ran: [] as string[][], kept: [] as string[][] }
+  const seen = {
+    programs: [] as string[][],
+    opened: [] as string[],
+    commands: [] as string[],
+    ran: [] as string[][],
+    kept: [] as string[][],
+  }
   on('command.register', (_, e) => {
     seen.commands.push(e.name)
     return { value: { command: e.name } }
@@ -56,8 +63,12 @@ const around = (
   })
   on('session.cwd', () => ({ value: '/code/mod' }))
   on('process.run', async (_, e) => {
-    seen.ran.push([...e.argv])
-    const said = await answer(e.argv[2]!, e.argv[3] ?? '', e.argv.slice(3))
+    const start = e.argv.findIndex(part => part.endsWith('/tower.mjs'))
+    const args = e.argv.slice(start + 1)
+    seen.programs.push(e.argv.slice(0, start))
+    if (!hasBun && e.argv[0] === 'bun') return { deny: "ENOENT: Command 'bun' not found" }
+    seen.ran.push(args)
+    const said = await answer(args[0]!, args[1] ?? '', args.slice(1))
     if (said instanceof Error) throw said
     return {
       value: {
@@ -94,13 +105,27 @@ test('/tower opens the panel, and it asks about the folder the chat is in', asyn
   await $.command.run(typed('control-tower:tower'))
   await settle()
   expect(seen.opened).toEqual(['tower'])
-  const status = seen.ran.find(argv => argv[2] === 'status')!
-  expect([status[0], status[1]!.endsWith('/tower.mjs'), ...status.slice(3)]).toEqual([
-    'node',
-    true,
-    '/code/mod',
-    '--json',
+  expect(seen.ran.find(argv => argv[0] === 'status')).toEqual(['status', '/code/mod', '--json'])
+  // Without the two flags, Bun would take settings and keys from the folder it stands in.
+  expect(seen.programs[0]!.map(part => part.replace(/=.*\//, '='))).toEqual([
+    'bun',
+    '--env-file=',
+    '--config=bunfig.toml',
   ])
+})
+
+test('without Bun the panel uses Node, and does not look for Bun again', async ($, on) => {
+  const seen = around(on, command => (command === 'status' ? JSON.stringify(overview) : ''), {}, false)
+  on('command.run', () => ({}))
+  await $.session.start(start)
+  await $.command.run(typed('control-tower:tower'))
+  await settle()
+  const tries = seen.programs.filter(program => program[0] === 'bun').length
+  expect(seen.ran.some(argv => argv[0] === 'status')).toBe(true)
+  await $.command.run(typed('control-tower:tower'))
+  await settle()
+  expect(seen.programs.at(-1)).toEqual(['node'])
+  expect(seen.programs.filter(program => program[0] === 'bun').length).toBe(tries)
 })
 
 const PANE = {
@@ -145,7 +170,7 @@ test('Chat on a job sent elsewhere opens that worker from Needs you', async ($, 
   expect((await ui.find({ type: 'Text', text: /^web \/ web-fix$/ }))?.text).toBe('web / web-fix')
   await ui.press({ key: 'chat abc' })
   await settle()
-  expect(seen.ran.filter(argv => argv[2] === 'open').map(argv => argv[3])).toEqual(['abc'])
+  expect(seen.ran.filter(argv => argv[0] === 'open').map(argv => argv[1])).toEqual(['abc'])
   await ui.unmount()
 })
 
@@ -249,7 +274,7 @@ test('in a terminal it is rows of text, with the same buttons', async ($, on) =>
   expect((await texts()).join('\n').includes('No idle workers')).toBe(false)
   await ui.press({ key: 'chat aaa' })
   await settle()
-  expect(seen.ran.filter(argv => argv[2] === 'open').map(argv => argv[3])).toEqual(['aaa'])
+  expect(seen.ran.filter(argv => argv[0] === 'open').map(argv => argv[1])).toEqual(['aaa'])
   // Beside the chat there is less width and more height, so each gets a second line.
   await ui.redraw(pane(50, 'dock').props)
   expect(await texts()).toContain('mod-fix')
@@ -315,7 +340,7 @@ for (const pane of [PANE, terminal]) {
     expect((await ui.find({ type: 'Select', key: 'rights' }))?.props.value).toBe('tower')
     await ui.select({ key: 'rights', value: 'codex' })
     await settle()
-    expect(seen.ran.some(argv => argv.slice(2).join(' ') === 'settings rights codex')).toBe(true)
+    expect(seen.ran.some(argv => argv.join(' ') === 'settings rights codex')).toBe(true)
     // Security has a part of its own, with who looks for holes, who fixes them and who reviews that.
     const names = (await ui.findAll({ type: 'Text' })).map(({ text }) => text)
     expect(names.filter(text => /^(Easy|Audit|Security|Claude .*|Astra .*)$/.test(text))).toEqual([

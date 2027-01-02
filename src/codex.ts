@@ -3,12 +3,12 @@ import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { homedir, tmpdir, uptime } from 'node:os'
+import { tmpdir, uptime } from 'node:os'
 import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { CACHE, readCache } from './home.ts'
-import { findCodex, isAlive, parse, Stop, TASKKILL, type Program } from './programs.ts'
+import { findCodex, homedir, isAlive, parse, Stop, TASKKILL, type Program } from './programs.ts'
 
 export type Codex = {
   call: <T>(method: string, params?: object) => Promise<T>

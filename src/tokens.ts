@@ -1,13 +1,12 @@
 // How many tokens went into a project today, and into each open chat, from the logs both programs keep.
 // Only new tokens: what a model reads again from its cache is over 90% of the raw number and says nothing.
 import { closeSync, openSync, readdirSync, readSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename, join, relative, sep } from 'node:path'
 
 import type { Tokens } from '../types/index.d.ts'
 import { readCache, saveCache } from './home.ts'
 import { CHAT_LOGS } from './logs.ts'
-import { parse } from './programs.ts'
+import { homedir, parse } from './programs.ts'
 import { belongs, repoOf, scopeOf } from './project.ts'
 import { capital, WEEK } from './shared.ts'
 

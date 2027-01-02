@@ -1,0 +1,3 @@
+# Tower starts Bun with this file, so Bun never runs what the bunfig.toml of the project it stands in asks for.
+[install]
+auto = "disable"

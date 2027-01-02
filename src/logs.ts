@@ -1,9 +1,8 @@
 // The log Claude Code keeps of every chat, a line for each step: <project>/<session>.jsonl
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { firstLine, parse } from './programs.ts'
+import { firstLine, homedir, parse } from './programs.ts'
 
 export const CHAT_LOGS = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects')
 // One picture that a chat looked at can be a megabyte.

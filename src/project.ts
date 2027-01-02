@@ -1,11 +1,10 @@
 // Which project a folder belongs to. The folder a chat is opened in decides what its Tower may see.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
 import { isJobName } from './board.ts'
 import { HOME, readCache, real, saveCache, slash } from './home.ts'
-import { findGit, run } from './programs.ts'
+import { findGit, homedir, run } from './programs.ts'
 
 export type Scope = {
   /** The project's folder name, empty for all projects. */

@@ -54,11 +54,18 @@ let lastNews = ''
 let isLongSaid = false
 let saving = Promise.resolve()
 
+let hasBun = true
 const tower = async ($: EngineInterface, args: string[], timeoutMs?: number) => {
-  const { exitCode, stdout, stderr } = await $.process.run(['node', `${$.plugin.root}/tower.mjs`, ...args], {
-    cwd: $.plugin.root,
-    timeoutMs,
-  })
+  const root = $.plugin.root
+  const run = (program: string[]) => $.process.run([...program, `${root}/tower.mjs`, ...args], { cwd: root, timeoutMs })
+  const withNode = (error?: unknown) => {
+    if (error && !/ENOENT/.test(String((error as Error).message ?? error))) throw error
+    hasBun = false
+    return run(['node'])
+  }
+  const { exitCode, stdout, stderr } = await (hasBun
+    ? run(['bun', '--env-file=', `--config=${root}/bunfig.toml`]).catch(withNode)
+    : withNode())
   if (exitCode !== 0)
     throw new Error(
       stderr
@@ -70,7 +77,7 @@ const tower = async ($: EngineInterface, args: string[], timeoutMs?: number) => 
 }
 const why = (error: unknown) => {
   const message = String((error as Error).message ?? error)
-  return /ENOENT/.test(message) ? 'Tower needs Node.js, and it was not found' : message.slice(0, 200)
+  return /ENOENT/.test(message) ? 'Tower needs Bun, and it was not found. Get it at bun.sh' : message.slice(0, 200)
 }
 
 // Plans and tokens are extra: when they fail they are left out, and nothing else changes.
@@ -200,7 +207,7 @@ export const register: Register = on => {
 
   // A Tower chat that was closed and opened again has no /tower to hear, but it still runs these.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    const runsTower = /\/tower\.mjs"? (status|start|resume|row)\b/.test(e.command)
+    const runsTower = /\/tower(\.mjs)?"? (status|start|resume|row)\b/.test(e.command)
     if (runsTower) await update($, isTower, () => true)
     if (runsTower && (await read($, view)) === 'new') await show($)
     const ran = await next(e)

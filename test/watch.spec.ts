@@ -10,6 +10,9 @@ import { computer, git, worker } from './helpers.ts'
 
 const pc = computer()
 Object.assign(process.env, pc.env)
+const { CACHE } = await import('../src/home.ts')
+// A wrong one means the real home folder, with the user's own jobs in it.
+assert.ok(CACHE.startsWith(pc.root))
 const { watch: watchIt } = await import('../src/watch.ts')
 /** All it says has to reach the chat, which only gets what the notice takes out of the file. */
 const watch = async (name: string, every: number) => {

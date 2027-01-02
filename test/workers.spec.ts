@@ -593,7 +593,9 @@ test('the manager chat may not run Astra, or push what wait did not, without ask
   const [line] = readFileSync(new URL('../skills/tower/SKILL.md', import.meta.url), 'utf8').match(
     /^allowed-tools:.*$/m,
   )!
-  const commands = [...line!.matchAll(/tower\.mjs" (\S+?)(?: \*)?\)/g)].map(match => match[1])
+  const commands = [...line!.matchAll(/Bash\("\$\{CLAUDE_PLUGIN_ROOT\}\/tower" (\S+?)(?: \*)?\)/g)].map(
+    match => match[1],
+  )
   assert.deepEqual(commands.sort(), [
     'logs',
     'open',

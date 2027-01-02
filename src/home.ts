@@ -11,10 +11,9 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { Stop } from './programs.ts'
+import { homedir, Stop } from './programs.ts'
 
 const EMPTY_BOARD = '# Board\n\n## Needs you\n\n## Working\n\n## Dates\n\n## Done\n'
 

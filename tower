@@ -1,0 +1,8 @@
+#!/bin/sh
+# Starts Tower with Bun, or with Node where there is no Bun. The two flags keep Bun from reading the settings and the .env of
+# the project it stands in.
+here=${0%/*}
+if command -v bun >/dev/null 2>&1; then exec bun --env-file= "--config=$here/bunfig.toml" "$here/tower.mjs" "$@"; fi
+if command -v node >/dev/null 2>&1; then exec node "$here/tower.mjs" "$@"; fi
+echo 'tower: needs Bun, and it was not found. Get it at https://bun.sh' >&2
+exit 127
