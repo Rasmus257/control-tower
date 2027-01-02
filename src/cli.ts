@@ -15,7 +15,7 @@ import { askTrust, logs, moveRow, openChat, follow, push, resume, review, start,
 const HELP = `Prompts come in on stdin. A size (easy, clear, normal, hard, audit, security, fable) picks the models, normal when left out.
 With a colon behind it you pick the builder's model yourself: easy:luna, easy:haiku, normal:gpt-6.2-astra.
   start <project-dir> <job-name> claude|astra [size[:model]] [what]   start a background worker, and put what it does on the board
-  resume <job-name> [size[:model]]                     give a worker that has stopped an answer, or more to do, and Astra also while it works
+  resume <job-name> [size[:model]] [anyway]            give a worker that has stopped an answer, or more to do, and Astra also while it works
   review <job-name>                                    let Claude look for problems in what Astra built, read-only
   wait <job-name>                                      wait for its new report, let Claude review what Astra built, push that, and print it all
   watch <job-name>                                     watch its PR, and give failed checks and clashes back to its worker
@@ -58,11 +58,15 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
       return start(folder(args[0]), args[1]!, args[2], asWanted(args[3] ?? 'normal'), await readPrompt(), args[4]).then(
         said => (mayWatch(args[1]!), said),
       )
-    case 'resume':
-      usage(args.length === 1 || args.length === 2)
-      return resume(args[0]!, args[1] === undefined ? undefined : asWanted(args[1]), await readPrompt()).then(
-        said => (mayWatch(args[0]!), said),
-      )
+    case 'resume': {
+      const isAnyway = args.length > 1 && args.at(-1) === 'anyway'
+      const [name = '', size, ...more] = isAnyway ? args.slice(0, -1) : args
+      usage(name !== '' && more.length === 0)
+      const prompt = await readPrompt()
+      const said = await resume(name, size === undefined ? undefined : asWanted(size), prompt, prompt, isAnyway)
+      mayWatch(name)
+      return said
+    }
     case 'wait':
       usage(args.length === 1)
       return follow(args[0]!, undefined, console.log)
