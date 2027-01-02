@@ -66,7 +66,7 @@ const around = (
     const start = e.argv.findIndex(part => part.endsWith('/tower.mjs'))
     const args = e.argv.slice(start + 1)
     seen.programs.push(e.argv.slice(0, start))
-    if (!hasBun && e.argv[0] === 'bun') return { deny: "ENOENT: Command 'bun' not found" }
+    if (!hasBun && e.argv[0] === 'bun') return { deny: "failed to start: ENOENT: Command 'bun' not found" }
     seen.ran.push(args)
     const said = await answer(args[0]!, args[1] ?? '', args.slice(1))
     if (said instanceof Error) throw said

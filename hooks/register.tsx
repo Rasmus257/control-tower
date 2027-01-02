@@ -54,12 +54,14 @@ let lastNews = ''
 let isLongSaid = false
 let saving = Promise.resolve()
 
+/** What Claude Code says when the program itself is missing, and not a file that the program looked for. */
+const NOT_THERE = /failed to start: ENOENT/
 let hasBun = true
 const tower = async ($: EngineInterface, args: string[], timeoutMs?: number) => {
   const root = $.plugin.root
   const run = (program: string[]) => $.process.run([...program, `${root}/tower.mjs`, ...args], { cwd: root, timeoutMs })
   const withNode = (error?: unknown) => {
-    if (error && !/ENOENT/.test(String((error as Error).message ?? error))) throw error
+    if (error && !NOT_THERE.test(String((error as Error).message ?? error))) throw error
     hasBun = false
     return run(['node'])
   }
@@ -77,7 +79,7 @@ const tower = async ($: EngineInterface, args: string[], timeoutMs?: number) => 
 }
 const why = (error: unknown) => {
   const message = String((error as Error).message ?? error)
-  return /ENOENT/.test(message) ? 'Tower needs Bun, and it was not found. Get it at bun.sh' : message.slice(0, 200)
+  return NOT_THERE.test(message) ? 'Tower needs Bun, and it was not found. Get it at bun.sh' : message.slice(0, 200)
 }
 
 // Plans and tokens are extra: when they fail they are left out, and nothing else changes.

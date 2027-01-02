@@ -128,6 +128,7 @@ try {
   if (text) console.log(text)
 } catch (error) {
   // A Stop is meant to be read by a person. Anything else is a mistake in Tower, and its trace helps to find it.
-  console.error(error instanceof Stop ? `tower: ${error.message}` : error)
+  // As text, because Bun puts lines of source code above an error that it prints itself.
+  console.error(error instanceof Stop ? `tower: ${error.message}` : ((error as Error).stack ?? error))
   process.exitCode = 1
 }

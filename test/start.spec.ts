@@ -59,3 +59,12 @@ test('the start script keeps what it needs to run on a Mac', { skip: WINDOWS }, 
   assert.ok(!readFileSync(START, 'utf8').includes('\r'))
   assert.equal(statSync(START).mode & 0o111, 0o111)
 })
+
+test('an error nobody expected says what went wrong in its first line, which is all the panel shows', async () => {
+  const pc = computer()
+  const file = join(pc.root, 'a file')
+  writeFileSync(file, '')
+  const { code, err } = await pc.tower(['row', 'needs', 'x'], '', { TOWER_HOME: file })
+  assert.equal(code, 1)
+  assert.match(err, /^Error: E[A-Z]+: /)
+})
