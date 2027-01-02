@@ -3,7 +3,7 @@ import { atom, read, update } from 'claude-code'
 import type { Elements, EngineInterface, Register } from 'claude-code'
 
 import { claudeShare } from '../src/shared'
-import type { Overview, Plan, Seen, Settings, SettingsSeen, Tokens } from '../types'
+import type { Ask, Job, Overview, Plan, Seen, Settings, SettingsSeen, Tokens } from '../types'
 import { cardsPane } from './cards'
 import { big, briefly, planRows, sections, type Shown } from './content'
 import { commandAnswer } from './notice'
@@ -168,6 +168,35 @@ const show = async ($: EngineInterface) => {
   void refresh($)
 }
 
+// Not in what stands behind <<, that is a brief for a worker.
+const TOWER_ASK = /^(?:(?!<<)[^])*?\/tower(?:\.mjs)?["']?\s+["']?ask\b["']?\s*["']?([a-z0-9-]*)/
+const YES = 'Allow once'
+const NO = 'No'
+/**
+ * The user's own answer, passed on to the worker by this program. So no model can give it: Tower only makes the question appear. Says
+ * how that went, for Tower.
+ */
+const askUser = async ($: EngineInterface, job: string): Promise<string> => {
+  const look = async () => JSON.parse(await tower($, ['ask', job, '--json'])) as Ask | null
+  const asks = await look()
+  // Without that, the answer can only be given inside the worker.
+  if (!asks) return tower($, ['ask', job])
+  const question = `May ${job} do this? It calls it "${asks.about}".\n\n${asks.text}`
+  // Closed without an answer, or by Claude Code because nobody was there, is never a yes.
+  const said = await $.ui.ask(question, { header: 'Permission', options: [YES, NO] }).catch(() => '')
+  if (said !== YES && said !== NO)
+    return `${job} still waits. ${said ? `The user picked no answer and wrote: ${said}` : 'The user has not answered'}`
+  // The question can be open for long, and the worker's own chat asks it too.
+  if ((await look())?.answer !== asks.answer) return `That came too late: ${job} does not wait for this any more`
+  await $.fs.write(asks.answer, said === YES ? 'allow' : 'deny')
+  // Claude Code says for a moment longer that it waits, so the panel does not ask it right away.
+  const goesOn = (one: Job) => (one.name === job ? { ...one, state: 'working', waitingFor: '', asks: undefined } : one)
+  await update($, seen, old => ({ ...old, data: old.data && { ...old.data, jobs: old.data.jobs.map(goesOn) } }))
+  return said === YES
+    ? `The user allowed it, and ${job} goes on`
+    : `The user said no. ${job} knows, and goes on without it`
+}
+
 const chatLength = async ($: EngineInterface) => {
   const tokens = (await $.session.usage().catch(() => null))?.context.tokens ?? 0
   const isNew = tokens > LONG_CHAT && !isLongSaid
@@ -215,6 +244,12 @@ export const register: Register = on => {
     const ran = await next(e)
     if (runsTower && (await read($, view)) === 'open') void refresh($)
     return ran
+  })
+
+  // In any form, because what it prints for the panel is not for Tower.
+  on('tool.call', { tool: 'Bash', command: TOWER_ASK }, async ($, e) => {
+    const stdout = await askUser($, TOWER_ASK.exec(e.command)![1]!).catch(problem => `tower: ${why(problem)}`)
+    return { result: { stdout, stderr: '', interrupted: false } }
   })
 
   on('prompt.submit', async ($, e, next) => {
@@ -270,6 +305,10 @@ export const register: Register = on => {
       plans: planRows(await read($, plans), at),
       sections: sections(data, at, sessions).filter(({ items }) => isEmptyShown || items.length > 0),
       ...fold,
+      askFor: job =>
+        void askUser($, job)
+          .then(said => $.ui.toast(said))
+          .catch(problem => $.ui.toast(`Could not ask: ${why(problem)}`)),
       openSettings: async () => {
         await update($, isInSettings, () => true)
         await lookAtSettings($)

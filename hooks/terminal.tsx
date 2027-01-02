@@ -12,7 +12,7 @@ type Room = { columns: number; isInline: boolean }
 
 export const terminalPane = (
   { Box, Text, Link, Button }: Elements['terminal'],
-  { title: heading, stats, problem, plans, sections: all, expanded, toggle, openSettings, openChat }: Shown,
+  { title: heading, stats, problem, plans, sections: all, expanded, toggle, openSettings, openChat, askFor }: Shown,
   { columns, isInline }: Room,
 ) => {
   const isWide = columns >= WIDE
@@ -47,7 +47,7 @@ export const terminalPane = (
   }
 
   const itemRow = (item: Item) => {
-    const { alt, title, now, chat } = item
+    const { alt, title, now, chat, asks } = item
     const [sign, color] = SIGNS[alt]
     const facts = factsOf(item)
     return (
@@ -72,7 +72,12 @@ export const terminalPane = (
             </Text>
           )}
         </Box>
-        {chat && openChat && (
+        {asks && (
+          <Box flexShrink={0}>
+            <Button key={`ask ${asks}`} label="Answer" onPress={() => askFor(asks)} />
+          </Box>
+        )}
+        {!asks && chat && openChat && (
           <Box flexShrink={0}>
             <Button key={`chat ${chat}`} label="Chat" onPress={() => openChat(chat)} />
           </Box>

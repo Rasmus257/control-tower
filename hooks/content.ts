@@ -27,6 +27,8 @@ export type Item = {
   right?: string
   link?: string
   chat?: string
+  /** The worker that waits for a yes that can be given here. */
+  asks?: string
 }
 type Section = {
   name: string
@@ -53,6 +55,8 @@ export type Shown = {
   openSettings: () => void
   /** Left out where a chat cannot be opened. */
   openChat?: (session: string) => void
+  /** Asks the user for the permission that worker waits for. */
+  askFor: (job: string) => void
 }
 
 /** The rows of a section that are shown, and what the button under them says. Without words there is no button. */
@@ -169,6 +173,7 @@ const isOver = (job: Job, { needs, working, done }: Board) =>
   (!job.isOpen || done.some(row => row.job === job.name))
 /** Workers ask through Tower. Only a dialog, or one of your own chats, has to be answered where it is. */
 const waitWords = (job: Job) => {
+  if (job.asks) return 'Needs your OK'
   if (job.waitingFor === 'permission prompt') return 'Asks for permission in its chat'
   return job.waitingFor || job.kind === 'chat' ? 'Waits for your answer in its chat' : 'Waits for your answer'
 }
@@ -179,6 +184,7 @@ export const briefly = ({ jobs, prs, board, next }: Overview, plans: readonly Pl
   const onBoard = new Set([...board.needs, ...board.working].map(row => row.job))
   const about = (job: Job) => [
     [job.name, job.state, job.waitingFor, !job.isOpen && 'closed'].filter(Boolean).join(' '),
+    job.asks && `wants to: ${job.asks}`,
     job.state === 'working' && job.now && `now: ${job.now.slice(0, 120)}`,
   ]
   const line = (title: string, row: Row) => {
@@ -249,6 +255,8 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
       ...needsYou,
       title: row?.what ?? job.name,
       ...about(job, job.worktree, model, waitWords(job)),
+      now: job.asks,
+      asks: job.asks && job.name,
       link: row?.away ? row.link : undefined,
       chat: isWorker ? job.session : '',
     }
@@ -265,7 +273,8 @@ export const sections = ({ scope, jobs, prs, board }: Overview, now: number, ses
       ...needsYou,
       title: row.what,
       ...about(row, job?.worktree, ...facts),
-      now: isRunning ? job.now : '',
+      now: isRunning ? job.now : asking?.asks,
+      asks: asking?.asks && asking.name,
       link: row.link,
       chat: (isRunning || row.away ? job : asking)?.session,
     }

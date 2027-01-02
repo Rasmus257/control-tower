@@ -21,7 +21,7 @@ export const cardIn =
 
 export const cardsPane = (
   { Box, Text, Link, Button, Svg }: Elements['vscode'],
-  { title: heading, repo, stats, problem, plans, sections, expanded, toggle, openSettings, openChat }: Shown,
+  { title: heading, repo, stats, problem, plans, sections, expanded, toggle, openSettings, openChat, askFor }: Shown,
 ) => {
   // The words beside a picture say what it means, so its own text is only what stands there when VS Code cannot draw it. Without any,
   // VS Code writes a whole sentence there.
@@ -65,7 +65,7 @@ export const cardsPane = (
     </Box>
   )
 
-  const itemRow = ({ icon, alt, title, sub, now, where, right, link, chat }: Item, maxLines: number) => (
+  const itemRow = ({ icon, alt, title, sub, now, where, right, link, chat, asks }: Item, maxLines: number) => (
     <Box flexWrap="nowrap" columnGap={1} alignItems="flex-start">
       <Box paddingTop={0.1} flexShrink={0}>
         {picture(icon, SIGNS[alt][0])}
@@ -101,7 +101,12 @@ export const cardsPane = (
           <Link href={link} label={linkName(link)} />
         </Box>
       )}
-      {chat && openChat && (
+      {asks && (
+        <Box flexShrink={0}>
+          <Button key={`ask ${asks}`} label="Answer" onPress={() => askFor(asks)} />
+        </Box>
+      )}
+      {!asks && chat && openChat && (
         <Box flexShrink={0}>
           <Button key={`chat ${chat}`} label="Chat" plain onPress={() => openChat(chat)} />
         </Box>

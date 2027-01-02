@@ -1,6 +1,7 @@
 // The log Claude Code keeps of every chat, a line for each step: <project>/<session>.jsonl
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 import { firstLine, homedir, parse } from './programs.ts'
 
@@ -47,6 +48,18 @@ export const modelIn = (log: string) =>
   answersIn(log)
     .map(({ message }) => message?.model ?? '')
     .findLast(model => model.startsWith('claude-')) ?? ''
+
+type Call = { id?: string; tool_use_id?: string; input?: unknown }
+/** A step with this input has ended or was refused since then. While it waits for the user the log only says that the chat wants it. */
+export const hasEnded = (log: string, input: unknown, since: number) => {
+  const calls = log.split('\n').flatMap(raw => {
+    const line = /"tool_(use|result)"/.test(raw) ? parse<{ timestamp?: string; message?: { content?: Call[] } }>(raw) : null
+    const content = line?.message?.content
+    return Array.isArray(content) ? content.map(call => ({ ...call, at: Date.parse(line?.timestamp ?? '') })) : []
+  })
+  const ids = new Set(calls.flatMap(call => (call.id && isDeepStrictEqual(call.input, input) ? [call.id] : [])))
+  return calls.some(call => call.at >= since && ids.has(call.tool_use_id ?? ''))
+}
 
 /** When a chat did its last step, and how many tokens it read for that. Nothing when its log does not say. */
 export const lastRead = (log: string) =>

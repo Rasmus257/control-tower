@@ -70,6 +70,8 @@ export type GptState = {
   waitingFor: string
   problem: string
   steps: { at: number; text: string }[]
+  /** How many things it did in this turn, its commands too. */
+  did: number
   isOpen: boolean
   turn: string
 }
@@ -143,6 +145,7 @@ const describe = (status: Status, turn?: Turn, isOpen = false): GptState => {
     steps: (turn?.items ?? [])
       .filter(item => item.type === 'agentMessage' && item.text?.trim())
       .map(item => ({ at: item.startedAtMs ?? 0, text: firstLine(item.text!).slice(0, 200) })),
+    did: turn?.items?.length ?? 0,
     isOpen,
   }
 }

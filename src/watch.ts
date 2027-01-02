@@ -3,11 +3,11 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { linkOf } from './board.ts'
-import { countWorking, findWorker, isFollowed } from './chats.ts'
+import { countWorking, findWorker, isFollowed, PROMPT } from './chats.ts'
 import { CACHE, readCache, readHome, saveCache } from './home.ts'
 import { firstLine, newMark, Stop } from './programs.ts'
 import { type Look, logsOf, lookAtPr } from './prs.ts'
-import { checkName, follow, needsUser, resume } from './workers.ts'
+import { checkName, follow, hasNewPrompt, needsUser, resume } from './workers.ts'
 
 const MOST_TRIES = 2
 /** The user is asked before more of them work at once, and nobody can ask here. */
@@ -81,7 +81,7 @@ type Memory = {
   tried?: string
   /** It got its PR back, and nobody has seen yet how that went. */
   isOut?: boolean
-  /** The user knows that it waits for a permission. */
+  /** The user knows that it waits for them. */
   isBlocked?: boolean
   /** What nobody could fix. Nothing is said about that again until there is a newer commit. */
   givenUp?: string
@@ -130,17 +130,16 @@ const seeThrough = async (name: string, url: string, every: number, isMine: () =
     if (look.state !== 'OPEN') return tell(`its PR is ${look.state.toLowerCase()}`)
 
     if (memory.isOut) {
-      if (isFollowed(name) || (memory.isBlocked && worker?.state === 'blocked')) continue
+      if (isFollowed(name) || (memory.isBlocked && worker?.state === 'blocked' && !hasNewPrompt(name, worker))) continue
       said = await follow(name, Math.min(every, 15_000))
       // It can write its report first and commit later. A look that fails counts as busy too, so the next round sees it through.
-      const state = await findWorker(name).then(
-        now => now?.state,
-        () => 'working',
-      )
+      const now = await findWorker(name).catch(() => ({ state: 'working', waitingFor: '' }))
+      const state = now?.state
       if (state === 'working') continue
       if (state === 'blocked') {
         remember({ ...memory, isBlocked: true })
-        return tell('its worker got its PR back to fix it, and waits for a permission')
+        const needs = now?.waitingFor === PROMPT ? 'waits for a permission' : 'needs something'
+        return tell(`its worker got its PR back to fix it, and ${needs}`)
       }
       remember({ ...memory, isOut: false, isBlocked: false })
       if (needsUser(name)) return giveUp(memory.tried!, 'its worker needs something')

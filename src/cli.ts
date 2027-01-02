@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
 
+import { asked } from './asks.ts'
 import { astra } from './astra.ts'
 import { isPlace } from './board.ts'
 import { asWanted, isSize } from './models.ts'
@@ -10,7 +11,7 @@ import { pickModel, settings } from './settings.ts'
 import { status } from './status.ts'
 import { tokens } from './tokens.ts'
 import { mayWatch, unwatch, watch } from './watch.ts'
-import { askTrust, logs, moveRow, openChat, follow, push, resume, review, start, stop } from './workers.ts'
+import { ask, askTrust, logs, moveRow, openChat, follow, push, resume, review, start, stop } from './workers.ts'
 
 const HELP = `Prompts come in on stdin. A size (easy, clear, normal, hard, audit, security, fable) picks the models, normal when left out.
 With a colon behind it you pick the builder's model yourself: easy:luna, easy:haiku, normal:gpt-6.2-astra.
@@ -27,6 +28,7 @@ With a colon behind it you pick the builder's model yourself: easy:luna, easy:ha
   tokens [folder]                                      new tokens today in that project, and per open Claude chat
   settings [size claude|astra model]                   your folder, rules and models, and with words behind it another model for that size
   settings rights tower|codex                          Tower's rights or my own Codex setup for the next GPT build or resume
+  ask <job-name>                                       ask the user for the permission that worker waits for
   open <session-id>                                    open that worker in a terminal window
   trust <project-dir>                                  open a window where Codex asks the user if they trust that project
   logs <job-name>                                      the last things that worker did
@@ -107,6 +109,12 @@ const main = async ([command, ...args]: string[]): Promise<string | void> => {
       const [size = '', builder = '', model = ''] = args
       return JSON.stringify(await (args.length === 0 ? settings() : pickModel(size, builder, model)))
     }
+    case 'ask':
+      usage(args.length === 1 || (args.length === 2 && args[1] === '--json'))
+      return ask(args[0]!, args[1] === '--json')
+    // Claude Code runs this one, inside a worker.
+    case 'asked':
+      return asked(await readPrompt())
     case 'open':
       return openChat(args[0] ?? '', args[1] === '--read-only')
     case 'trust':
