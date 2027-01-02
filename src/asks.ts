@@ -26,13 +26,20 @@ export const askHook = () => {
 /** Without signs that are not seen, because those can make a command look like another one. */
 const visible = (text: string) => text.replace(/\r\n/g, '\n').replace(/(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '�')
 
-const write = (tool: string, { description, ...input }: Record<string, unknown>) => ({
-  about:
-    visible(typeof description === 'string' ? description : '')
-      .replace(/\s+/g, ' ')
-      .slice(0, 200) || `Use ${tool}`,
-  text: visible(typeof input.command === 'string' ? input.command : `${tool} ${JSON.stringify(input, null, 1)}`),
-})
+const inFull = (input: object) => JSON.stringify(input, null, 1)
+/** Everything the step does is in the text, because that is what the user says yes to. */
+const write = (tool: string, input: Record<string, unknown>) => {
+  const { command, description, ...others } = input
+  const isShell = typeof command === 'string' && /^(Bash|PowerShell)$/.test(tool)
+  const more = Object.keys(others).length ? `\n\n${inFull(others)}` : ''
+  return {
+    about:
+      visible(typeof description === 'string' ? description : '')
+        .replace(/\s+/g, ' ')
+        .slice(0, 200) || `Use ${tool}`,
+    text: visible(isShell ? command + more : `${tool} ${inFull(input)}`),
+  }
+}
 
 const answers = {
   allow: { behavior: 'allow' },
@@ -102,6 +109,9 @@ const allKept = () => {
       return []
     })
 }
+
+/** A longer one is not seen whole in the question, and nobody can say yes to what they do not see. */
+export const fitsQuestion = ({ text }: Ask) => text.length <= 4000
 
 /** What a worker that stands still asks for now, or nothing when that is not known. */
 export const askOf = (session: string): Ask | undefined => {

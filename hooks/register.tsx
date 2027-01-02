@@ -168,6 +168,7 @@ const show = async ($: EngineInterface) => {
   void refresh($)
 }
 
+const TOWER_ASK = /\/tower(?:\.mjs)?"? +ask +([a-z0-9-]+)/
 const YES = 'Allow once'
 const NO = 'No'
 /**
@@ -241,8 +242,9 @@ export const register: Register = on => {
     return ran
   })
 
-  on('tool.call', { tool: 'Bash', command: /\/tower(\.mjs)?"? ask [a-z0-9-]+\s*$/ }, async ($, e) => {
-    const stdout = await askUser($, e.command.trim().split(' ').at(-1)!).catch(problem => `tower: ${why(problem)}`)
+  // In any form, because what it prints for the panel is not for Tower.
+  on('tool.call', { tool: 'Bash', command: TOWER_ASK }, async ($, e) => {
+    const stdout = await askUser($, TOWER_ASK.exec(e.command)![1]!).catch(problem => `tower: ${why(problem)}`)
     return { result: { stdout, stderr: '', interrupted: false } }
   })
 

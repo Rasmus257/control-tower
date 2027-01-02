@@ -222,6 +222,15 @@ for (const [pick, kept, said] of [
     await settle()
   })
 
+test('no form of that command shows Tower where the answer goes', async ($, on) => {
+  const { asked } = asking(on, null)
+  for (const more of [' --json', ' --json | cat', '; ls']) {
+    const ran = await $.tool.call({ ...askInChat, command: `cd /x && ${askInChat.command}${more}` })
+    expect((ran.result as { stdout: string }).stdout).toMatch(/has not answered/)
+  }
+  expect(asked.length).toBe(3)
+})
+
 for (const surface of ['vscode', 'terminal'] as const)
   test(`Answer on a row asks the user, in ${surface}`, async ($, on) => {
     const { wrote } = asking(on, 'No')

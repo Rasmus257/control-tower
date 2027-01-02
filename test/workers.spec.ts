@@ -273,6 +273,9 @@ test('an answer goes to the same worker, also when it starts with a dash', async
   })
   assert.equal((await pc.tower(['resume', 'my-job'], '--yes, do that')).code, 0)
   const [stop, launch] = pc.calls().filter(call => call.args[0] !== 'agents')
+  // Earlier than that Claude Code would make a copy, without any of Tower's flags.
+  const order = pc.calls().map(call => call.args[0])
+  assert.deepEqual(order.slice(order.indexOf('stop'), -1), ['stop', 'agents', 'agents', 'agents'])
   assert.deepEqual(
     [stop!.args, launch!.args.slice(0, -1)],
     [
@@ -402,6 +405,7 @@ test('a job that is over closes its worker, without anyone asking', async () => 
   assert.deepEqual(await row('done'), { code: 0, out: '', err: '' })
   assert.deepEqual(closed(), ['id-of-my-job'])
   // A whole row, and one that nobody wants any more, also while it works.
+  has('done', { pid: 1 })
   await row('done', 'Blue button | my project | claude | my-job')
   has('working', { pid: 1 })
   await row('cancelled')
@@ -598,6 +602,7 @@ test('the manager chat may not run Astra, or push what wait did not, without ask
     match => match[1],
   )
   assert.deepEqual(commands.sort(), [
+    'ask',
     'logs',
     'open',
     'plans',

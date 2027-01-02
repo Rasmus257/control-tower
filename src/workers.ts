@@ -25,7 +25,7 @@ import { askHook } from './asks.ts'
 import { mayBuildIn } from './astra.ts'
 import { isJobName, jobOf, type Place, tooOld, withRow } from './board.ts'
 import { changesBetween, deliver } from './branch.ts'
-import { askOfWorker, type Chat, findWorker, isOpen, noteFollowed, PROMPT } from './chats.ts'
+import { answeredHere, askOfWorker, type Chat, findWorker, isOpen, noteFollowed, PROMPT } from './chats.ts'
 import { KEY, needCodex, serviceAt, withCodex } from './codex.ts'
 import { type Branch, type Gpt, gptWith, keepBranch, startGpt, stopGpt, tellGpt, transcript, wakeGpt } from './gpt.ts'
 import { changeBoard, folderOf, HOME, makeHome, readCache, readHome, REPORTS, saveCache, slash } from './home.ts'
@@ -342,8 +342,10 @@ export const resume = async (
     [fitting(name, prompt), size && `From Tower: this is a ${size} job now, so call Astra with ${size} too.`]
       .filter(Boolean)
       .join('\n\n') + askNewReport(name)
-  // Resuming a worker that is still open would start a second copy of it.
-  if (worker.pid) await stop(name)
+  if (worker.pid) {
+    await stop(name)
+    await untilClosed(name)
+  }
   try {
     const said = await withNewReport(name, () =>
       launch(worker.cwd, [...(choice ? flagsFor(name, choice) : []), '--resume', worker.sessionId], text),
@@ -365,6 +367,17 @@ export const stop = async (name: string) => {
   const { ok, out, err } = await run(findClaude(), ['stop', id])
   if (!ok) throw new Stop(`${name} could not be closed: ${err}`)
   return out
+}
+
+/**
+ * Claude Code says that it stopped a worker a moment before that is so. When it is asked to go on in that moment it makes a copy, and
+ * leaves out every flag: the models, the tools it may not use and the settings.
+ */
+const untilClosed = async (name: string) => {
+  for (let looks = 60; (await existing(name)).pid; looks--) {
+    if (looks === 0) throw new Stop(`${name} takes long to close. Run the same resume again in a minute.`)
+    await sleep(250)
+  }
 }
 
 /** Moves a row on the board. A job that is over needs its worker no more, so that one is closed. */
@@ -670,8 +683,7 @@ const cut = (text: string, max: number) =>
 /** What the user is asked in the Tower chat. The panel's program shows it, and gives the answer to the worker. */
 export const ask = async (name: string, isJson: boolean) => {
   const worker = await existing(name)
-  const asks = askOfWorker(worker)
-  if (isJson) return JSON.stringify(asks ? ({ ...asks, text: cut(asks.text, 1500) } satisfies Ask) : null)
+  if (isJson) return JSON.stringify((answeredHere(worker) satisfies Ask | undefined) ?? null)
   if (!promptOf(worker)) return `${name} waits for no permission now`
   return `${name} waits for a permission that can only be given in its chat. Chat on its row in the panel opens that, or: tower open ${worker.sessionId}`
 }

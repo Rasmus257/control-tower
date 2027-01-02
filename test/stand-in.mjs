@@ -136,7 +136,17 @@ const what =
       : me === 'gh' && args[1] !== 'graphql'
         ? rest
         : me
-const { out = '', err = '', code = 0, trusts } = answers[what] ?? {}
+const { out: said = '', err = '', code = 0, trusts } = answers[what] ?? {}
+/** A worker that was stopped is open for two more looks, as in real life, until the test says something new about it. */
+const closing = join(dir, 'closing.json')
+const asClosing = () => {
+  const { id, agents, left } = JSON.parse(readFileSync(closing, 'utf8'))
+  if (agents !== said) return said
+  writeFileSync(closing, JSON.stringify({ id, agents, left: left - 1 }))
+  return left > 0 ? said : JSON.stringify(JSON.parse(said).map(one => (one.id === id ? { ...one, pid: undefined } : one)))
+}
+if (what === 'stop' && code === 0) writeFileSync(closing, JSON.stringify({ id: args[1], agents: answers.agents?.out, left: 2 }))
+const out = what === 'agents' && existsSync(closing) ? asClosing() : said
 if (trusts !== undefined && process.cwd() !== trusts) {
   console.error('Workspace not trusted')
   process.exit(1)

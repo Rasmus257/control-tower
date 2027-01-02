@@ -120,11 +120,15 @@ test('what a stopped program left behind is not asked, and signs that hide somet
   assert.equal(await asks(), null)
   assert.equal(kept().length, 0, 'the command is still on the disk')
 
-  const long = await stopsAt({ command: `echo ${'x'.repeat(5000)}; rm -r b` })
-  assert.match(
-    (await until(asks, 'nothing was asked')).text,
-    /x\n\.\.\. and 3514 more characters, only its chat shows them$/,
-  )
+  // Nobody can say yes to what they do not see: the end of a long one, or a part that is not in the command.
+  const long = await stopsAt({ command: `echo ${'x'.repeat(5000)}; rm -r b`, description: 'Say x' })
+  await until(() => kept()[0], 'nothing was asked')
+  assert.equal(await asks(), null)
+  assert.match((await pc.tower(['ask', 'my-job'])).out, /can only be given in its chat/)
+  assert.equal(JSON.parse((await pc.tower(['status', pc.project, '--json'])).out).jobs[0].asks, undefined)
+  const open = await stopsAt({ command: 'ls', description: 'List', dangerouslyDisableSandbox: true })
+  assert.equal((await until(asks, 'nothing was asked')).text, 'ls\n\n{\n "dangerouslyDisableSandbox": true\n}')
+  open.child.kill('SIGKILL')
   say('working')
   assert.equal(await asks(), null, 'the worker goes on already')
   long.child.kill('SIGKILL')

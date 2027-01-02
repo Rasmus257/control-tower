@@ -177,7 +177,7 @@ The worker takes this as the user's own yes. So send only what they really said 
 - Run `tower wait <job-name>` again in the background. It stays quiet until the prompt is answered and there is something new.
 - Run `tower ask <job-name>` last, alone in its command. It opens the question in this chat, only the user can answer it, and the answer goes straight to the worker. The Answer button on its row in the panel does the same.
 
-When `wait` did not print the command, like for Astra, the answer can only be given inside the worker: say that the Chat button on its row opens it. Without the panel, `tower ask` prints the command that does. Never answer a prompt yourself or work around one. When the same harmless thing keeps stopping workers, suggest one narrow rule for their Claude Code settings, and add it only on their yes.
+For Astra, and for a step too long for a question, `tower ask` says that the answer can only be given inside the worker: say that the Chat button on its row opens it, or without the panel the command that `tower ask` printed. Never answer a prompt yourself or work around one. When the same harmless thing keeps stopping workers, suggest one narrow rule for their Claude Code settings, and add it only on their yes.
 
 `tower logs <job-name>` shows what a worker did last. `tower stop <job-name>` closes it before its job is done, only when the user asks. A closed panel comes back with `/tower-panel`, typed by the user.
 
