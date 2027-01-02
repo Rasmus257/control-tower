@@ -312,6 +312,51 @@ test('with a size it goes on with stronger models, under the same name', async (
   assert.match(promptOf(pc.launches()[1]!), /call Astra with security too\.\n/)
 })
 
+test('a worker with a long chat is not woken after an hour, unless it is asked for', async () => {
+  const pc = computer()
+  pc.answer({ agents: { out: JSON.stringify([worker('my-job', 'done', pc.project, { pid: 1 })]) } })
+  pc.report('my-job/report.md')
+  const logs = join(pc.root, '.claude/projects/some-project')
+  mkdirSync(logs, { recursive: true })
+  const lastStep = (minutesAgo: number, tokens: number) => {
+    const timestamp = new Date(Date.now() - minutesAgo * 60_000).toISOString()
+    const usage = { input_tokens: 2, cache_read_input_tokens: tokens - 1002, cache_creation_input_tokens: 1000 }
+    const steps = [
+      { type: 'assistant', timestamp, message: { model: 'claude-opus-5-6', content: [], usage } },
+      // Claude Code's own words in a chat read nothing, and can come much later.
+      {
+        type: 'assistant',
+        timestamp: new Date().toISOString(),
+        message: { model: '<synthetic>', content: [], usage: { input_tokens: 0 } },
+      },
+    ]
+    writeFileSync(join(logs, 'session-of-my-job.jsonl'), steps.map(step => `${JSON.stringify(step)}\n`).join(''))
+  }
+  lastStep(21 * 60, 216_000)
+  for (const size of [[], ['hard']]) {
+    const { code, err } = await pc.tower(['resume', 'my-job', ...size], 'x')
+    assert.equal(code, 1)
+    assert.match(
+      err,
+      /^tower: my-job last worked 21 h ago, so it would read all 216k tokens of its chat again at full price\. Start a new worker, and name \S.*\/reports\/my-job\/report\.md in its brief$/,
+    )
+  }
+  assert.ok(pc.calls().every(call => call.args[0] === 'agents'))
+  assert.ok(pc.has('my-job/report.md'))
+
+  assert.equal((await pc.tower(['resume', 'my-job', 'anyway'], 'x')).code, 0)
+  assert.equal((await pc.tower(['resume', 'my-job', 'hard', 'anyway'], 'x')).code, 0)
+  assert.equal(flag(pc.launches()[1]!, '--model'), 'opus')
+  for (const [minutes, tokens] of [
+    [50, 216_000],
+    [21 * 60, 90_000],
+  ] as const) {
+    lastStep(minutes, tokens)
+    assert.equal((await pc.tower(['resume', 'my-job'], 'x')).code, 0, `${minutes} minutes, ${tokens} tokens`)
+  }
+  assert.match((await pc.tower(['resume', 'my-job', 'hard', 'x', 'anyway'], 'x')).err, /usage:/)
+})
+
 test('starting a job puts it on the board, and more work brings its row back under Working', async () => {
   const pc = computer()
   const board = () => readFileSync(join(pc.home, 'board.md'), 'utf8')

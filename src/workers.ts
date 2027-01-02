@@ -27,7 +27,7 @@ import { findWorker, isOpen, noteFollowed } from './chats.ts'
 import { KEY, needCodex, serviceAt, withCodex } from './codex.ts'
 import { type Branch, type Gpt, gptWith, keepBranch, startGpt, stopGpt, tellGpt, transcript, wakeGpt } from './gpt.ts'
 import { changeBoard, folderOf, HOME, makeHome, readCache, readHome, REPORTS, saveCache, slash } from './home.ts'
-import { endOfLog, modelIn, stepsIn } from './logs.ts'
+import { endOfLog, lastRead, modelIn, stepsIn } from './logs.ts'
 import { type Choice, inOrder, inWords, isForClaude, modelsFor, type Size, type Wanted } from './models.ts'
 import { CMD, findClaude, findCodex, firstLine, newMark, run, Stop } from './programs.ts'
 import { changesIn, isInside, isSame, originalOf, projectName, rememberFrom, scopeOf, tipOf, topOf } from './project.ts'
@@ -287,11 +287,30 @@ const tellAstra = async (gpt: Gpt, wanted: Wanted | undefined, text: string) => 
   return said
 }
 
+// Claude keeps what a chat has read for an hour, and after that it reads all of it again at twice the normal price.
+const KEPT_MS = 60 * 60_000
+/** With more than this, that costs more than a new worker needs to find its way. Measured on 35 workers. */
+const MUCH_TO_READ = 150_000
+const needWarm = (name: string, log: string) => {
+  const last = lastRead(log)
+  const quiet = Date.now() - (last?.at ?? Date.now())
+  if (!last || quiet < KEPT_MS || last.tokens < MUCH_TO_READ) return
+  throw new Stop(
+    `${name} last worked ${Math.round(quiet / KEPT_MS)} h ago, so it would read all ${Math.round(last.tokens / 1000)}k tokens of its chat again at full price. Start a new worker, and name ${REPORTS}/${name}/report.md in its brief`,
+  )
+}
+
 /**
  * Without a size the same worker goes on with the models it had. With one, Claude Code starts a copy of it. `added` is what the prompt
  * adds to the job, said without words of others that are in it.
  */
-export const resume = async (name: string, wanted: Wanted | undefined, prompt: string, added = prompt) => {
+export const resume = async (
+  name: string,
+  wanted: Wanted | undefined,
+  prompt: string,
+  added = prompt,
+  isAnyway = false,
+) => {
   const size = wanted?.size
   const worker = await existing(name)
   if (worker.state === 'working' && !worker.gpt)
@@ -309,8 +328,10 @@ export const resume = async (name: string, wanted: Wanted | undefined, prompt: s
     await rememberFrom(name, worker.cwd)
     return [message, warning].filter(Boolean).join('\n')
   }
+  const log = endOfLog(worker.sessionId)
+  if (!isAnyway) needWarm(name, log)
   const choice = wanted && claudeFor(wanted)
-  const before = choice && modelIn(endOfLog(worker.sessionId))
+  const before = choice && modelIn(log)
   makeHome()
   const text =
     [fitting(name, prompt), size && `From Tower: this is a ${size} job now, so call Astra with ${size} too.`]

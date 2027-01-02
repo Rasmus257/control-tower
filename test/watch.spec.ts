@@ -232,6 +232,16 @@ test('it stops when the worker changed nothing, needs the user, is gone, or cann
 
   say({ ...pr('ddd', failing), ...agent('done'), launch: { err: 'usage limit', code: 1 } })
   assert.match(await watch('my-job', 5), /and its worker could not go on: my-job did not go on: usage limit/)
+  // After hours its chat is read again at full price, so the Tower chat starts a new one.
+  const logs = join(pc.root, '.claude/projects/some-project')
+  mkdirSync(logs, { recursive: true })
+  const step = { type: 'assistant', timestamp: '2026-12-30T10:00:00Z', message: { usage: { input_tokens: 300_000 } } }
+  writeFileSync(join(logs, 'session-of-my-job.jsonl'), `${JSON.stringify(step)}\n`)
+  const launches = pc.launches().length
+  say({ ...pr('eee', failing), launch: { out: 'started abc123' } })
+  assert.match(await watch('my-job', 5), /could not go on: my-job last worked \d+ h ago, [^]+Start a new worker/)
+  assert.equal(pc.launches().length, launches)
+  rmSync(logs, { recursive: true })
   // The report of before is not lost by that.
   assert.ok(pc.has('my-job/report.md'))
 })

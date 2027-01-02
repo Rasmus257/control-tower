@@ -28,7 +28,8 @@ export const endOfLog = (session: string): string => {
 }
 
 type Part = { text?: string; input?: { description?: string } }
-type Line = { type: string; timestamp?: string; message?: { model?: string; content?: Part[] } }
+type Usage = { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number }
+type Line = { type: string; timestamp?: string; message?: { model?: string; content?: Part[]; usage?: Usage } }
 
 const answersIn = (log: string) =>
   log.split('\n').flatMap(raw => {
@@ -47,6 +48,15 @@ export const modelIn = (log: string) =>
   answersIn(log)
     .map(({ message }) => message?.model ?? '')
     .findLast(model => model.startsWith('claude-')) ?? ''
+
+/** When a chat did its last step, and how many tokens it read for that. Nothing when its log does not say. */
+export const lastRead = (log: string) =>
+  answersIn(log)
+    .map(({ message, timestamp = '' }) => {
+      const { input_tokens = 0, cache_read_input_tokens = 0, cache_creation_input_tokens = 0 } = message?.usage ?? {}
+      return { at: Date.parse(timestamp), tokens: input_tokens + cache_read_input_tokens + cache_creation_input_tokens }
+    })
+    .findLast(({ at, tokens }) => at > 0 && tokens > 0)
 
 /** What it did, in its own words: what it said, and what it called its commands. */
 export const stepsIn = (log: string) =>
