@@ -331,6 +331,14 @@ test('it tells when the worker waits for a permission, once, and sees the rest t
   assert.equal(sent().length, 1)
 })
 
+test('a worker that stopped on a question of its own is not said to wait for a permission', async () => {
+  say(pr('aaa', failing))
+  const watching = watch('my-job', 5)
+  await until(() => sent().length === 1, 'it was not sent back')
+  say(agent('blocked'))
+  assert.match(await watching, /^my-job: its worker got its PR back to fix it, and needs something\./)
+})
+
 test('a worker that writes its report before it is done is waited for until the end', async () => {
   say(pr('aaa', failing))
   const watching = watch('my-job', 5)

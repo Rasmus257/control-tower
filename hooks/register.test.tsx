@@ -54,7 +54,8 @@ const around = (
     return { value: { isPlaced: true } }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('clock.every', () => ({ value: undefined }))
+  // An answer means that the time is over, so this one never comes. Otherwise the panel looks again all the time.
+  on('clock.every', () => new Promise<never>(() => {}))
   on('store.get', (_, e) => ({ value: store[e.key] }))
   on('store.set', (_, e) => {
     store[e.key] = e.value
@@ -173,6 +174,72 @@ test('Chat on a job sent elsewhere opens that worker from Needs you', async ($, 
   expect(seen.ran.filter(argv => argv[0] === 'open').map(argv => argv[1])).toEqual(['abc'])
   await ui.unmount()
 })
+
+/** A worker that stands still, and a user who picks one of the answers, or none. */
+const asking = ($on: On, pick: string | null) => {
+  const asks = { about: 'Draw the page', text: 'npm run sketch', answer: '/cache/asks/1.answer' }
+  const needs = [{ ...overview.board.needs[0], job: 'mod-nuke' }]
+  const job = {
+    ...{ kind: 'worker', name: 'mod-nuke', project: 'mod', session: 'abc', builder: 'claude', state: 'blocked' },
+    ...{ waitingFor: 'permission prompt', asks: asks.about, isOpen: true, worktree: '', now: '', started: Date.now() },
+  }
+  const data = { ...overview, jobs: [job], board: { ...overview.board, needs } }
+  const seen = around($on, command =>
+    command === 'status' ? JSON.stringify(data) : command === 'ask' ? JSON.stringify(asks) : '',
+  )
+  const wrote: [string, unknown][] = []
+  const asked: string[] = []
+  $on('fs.write', (_, e) => {
+    wrote.push([e.path.replace(/^\w:/, '').replaceAll('\\', '/'), e.text])
+    return { value: undefined }
+  })
+  $on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
+    const { question } = e.questions[0]!
+    asked.push(question)
+    if (pick === null) return { deny: 'The user closed it' }
+    // Nothing picked, as when Claude Code closes it because nobody is there.
+    return { result: { questions: e.questions, answers: pick ? { [question]: pick } : {} } } as never
+  })
+  return { seen, wrote, asked }
+}
+const askInChat = { tool: 'Bash', command: '"/plugins/control-tower/tower" ask mod-nuke' } as const
+
+for (const [pick, kept, said] of [
+  ['Allow once', 'allow', /The user allowed it/],
+  ['No', 'deny', /The user said no/],
+  ['yes but only the first part', null, /still waits.+wrote: yes but only the first part/],
+  [null, null, /has not answered/],
+  ['', null, /has not answered/],
+] as const)
+  test(`only the user's own pick is passed on to a worker: ${JSON.stringify(pick)}`, async ($, on) => {
+    const { wrote, asked } = asking(on, pick)
+    const ran = await $.tool.call(askInChat)
+    expect((ran.result as { stdout: string })?.stdout ?? JSON.stringify(ran)).toMatch(said)
+    expect(asked.length).toBe(1)
+    expect(asked[0]).toMatch(/mod-nuke[^]+Draw the page[^]+npm run sketch/)
+    expect(wrote).toEqual(kept ? [['/cache/asks/1.answer', kept]] : [])
+    expect((ran.result as { stdout: string }).stdout).toMatch(said)
+    await settle()
+  })
+
+for (const surface of ['vscode', 'terminal'] as const)
+  test(`Answer on a row asks the user, in ${surface}`, async ($, on) => {
+    const { wrote } = asking(on, 'No')
+    on('ui.toast', () => ({ value: undefined }) as never)
+    await $.session.start(start)
+    await $.command.run(typed('tower-panel'))
+    await settle()
+    const ui = await $.ui.mount({ ...PANE, surface } as typeof PANE)
+    expect((await ui.findAll({ type: 'Text', text: /^Draw the page$/ })).length).toBe(1)
+    expect((await ui.findAll({ type: 'Button', key: 'chat abc' })).length).toBe(0)
+    await ui.press({ key: 'ask mod-nuke' })
+    await settle()
+    expect(wrote).toEqual([['/cache/asks/1.answer', 'deny']])
+    // It is answered, so nothing says that it still waits.
+    expect((await ui.findAll({ type: 'Button', key: 'ask mod-nuke' })).length).toBe(0)
+    expect((await ui.findAll({ type: 'Text', text: /permission|Needs your OK/ })).length).toBe(0)
+    await ui.unmount()
+  })
 
 test('what is left of one plan is shown before the other one has answered', async ($, on) => {
   const plan = (name: string, left: number) => JSON.stringify([{ name, left, resets: '', others: [] }])

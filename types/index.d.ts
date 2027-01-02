@@ -1,8 +1,12 @@
+/** What a worker may only do with the user's yes, and the file that takes `allow` or `deny`. */
+export type Ask = { about: string; text: string; answer: string }
 export type Job = {
   kind: 'worker' | 'chat'
   name: string
   state: string
   waitingFor: string
+  /** What its permission prompt is about, when Tower can pass on the answer. */
+  asks?: string
   project: string
   /** This project sent the job to another folder. */
   away?: boolean

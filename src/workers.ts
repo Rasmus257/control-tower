@@ -20,10 +20,12 @@ import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
+import type { Ask } from '../types/index.d.ts'
+import { askHook } from './asks.ts'
 import { mayBuildIn } from './astra.ts'
 import { isJobName, jobOf, type Place, tooOld, withRow } from './board.ts'
 import { changesBetween, deliver } from './branch.ts'
-import { findWorker, isOpen, noteFollowed } from './chats.ts'
+import { askOfWorker, type Chat, findWorker, isOpen, noteFollowed, PROMPT } from './chats.ts'
 import { KEY, needCodex, serviceAt, withCodex } from './codex.ts'
 import { type Branch, type Gpt, gptWith, keepBranch, startGpt, stopGpt, tellGpt, transcript, wakeGpt } from './gpt.ts'
 import { changeBoard, folderOf, HOME, makeHome, readCache, readHome, REPORTS, saveCache, slash } from './home.ts'
@@ -44,7 +46,8 @@ const NOT_FOR_WORKERS = [
   'AskUserQuestion,EnterWorktree,ScheduleWakeup,CronCreate,Workflow',
   // Slack, Gmail and the like: a worker messages nobody, and would read their lists again at every step.
   '--settings',
-  '{"disableClaudeAiConnectors":true}',
+  // And what only the user may allow is asked in the Tower chat too.
+  JSON.stringify({ disableClaudeAiConnectors: true, hooks: askHook() }),
 ]
 // Windows takes 32,767 letters for a whole command, and a quote can count double.
 const MAX_PROMPT = 12_000
@@ -494,11 +497,20 @@ export const push = async (name: string) => {
   return deliver(gpt, readOwn(name, 'pr.md'), pushed => keepBranch(name, { pushed }))
 }
 
+const UNKNOWN = 'unknown'
+/** The prompt a worker stands still on, empty when there is none. Nobody knows more than that for Astra, or a worker from before. */
+const promptOf = (worker?: Chat) =>
+  worker?.state === 'blocked' && worker.waitingFor === PROMPT ? (askOfWorker(worker)?.answer ?? UNKNOWN) : ''
+const toldOf = (name: string) => `told-${name}.json`
+/** It stands still on a prompt that Tower has not heard of yet. */
+export const hasNewPrompt = (name: string, worker?: Chat) =>
+  ![readCache<string>(toldOf(name)), ''].includes(promptOf(worker))
+
 /** Ends when the worker stops or writes a new report. Not on idle notices: a worker also goes idle while it waits for Astra. */
 const waitFor = async (name: string, every = 15_000) => {
   const before = writtenAt(name)
   let worker: Awaited<ReturnType<typeof findWorker>>
-  for (let misses = 0, hasNew = false; ;) {
+  for (let misses = 0, hasNew = false, wasUnknown = false; ;) {
     await sleep(every)
     try {
       worker = await findWorker(name)
@@ -508,6 +520,16 @@ const waitFor = async (name: string, every = 15_000) => {
       if (++misses === 20) throw new Stop(`cannot see how ${name} is doing: ${(error as Error).message}`)
       continue
     }
+    // Tower heard of that one already, so only what comes after the user's answer is news.
+    if (promptOf(worker) && !hasNewPrompt(name, worker)) continue
+    // What it is about comes a moment after the prompt, and goes a moment before it. So that gets a second look.
+    const isUnknown = promptOf(worker) === UNKNOWN
+    if (isUnknown && !wasUnknown) {
+      wasUnknown = true
+      continue
+    }
+    wasUnknown = isUnknown
+    saveCache(toldOf(name), promptOf(worker))
     if (worker?.state !== 'working' || hasNew) break
     // Most stop right after their report, so it gets one more look.
     hasNew = writtenAt(name) > before
@@ -608,7 +630,11 @@ const seeThrough = async (name: string, every?: number, announce?: (warning: str
   const report = readReport(name)
   const pr = worker && (await prIn(`${made ?? ''}\n${report}`, worker.cwd))
   // One that stopped without a report goes there too, or it stays under Working with nobody on it.
+  // On a prompt it is still at work: the panel shows that by itself, and nobody has to move the row back.
+  const isAsking = promptOf(worker) !== ''
+  const asks = worker && askOfWorker(worker)
   const onBoard =
+    !isAsking &&
     (report !== '' || worker?.state !== 'working') &&
     changeBoard(board => withRow(board, 'needs', name, { link: pr?.url ?? made }))
   const state =
@@ -617,6 +643,7 @@ const seeThrough = async (name: string, every?: number, announce?: (warning: str
       : [worker?.state ?? 'not found', worker?.waitingFor, worker?.gpt?.problem].filter(Boolean).join(' ')
   const lastStep = worker && !report && stepsOf(worker).at(-1)?.text
   const theirs = [
+    asks && `What it wants to do, and calls "${asks.about}":\n${cut(asks.text, 8000)}`,
     reviewed,
     pr && `PR: ${pr.url}, ${PR_WORDS[pr.state]}, ${pr.title}`,
     report && `Its report, written ${Math.round((Date.now() - writtenAt(name)) / 60_000)} min ago:\n${report}`,
@@ -633,6 +660,20 @@ const seeThrough = async (name: string, every?: number, announce?: (warning: str
   ]
     .filter(Boolean)
     .join('\n')
+}
+
+const cut = (text: string, max: number) =>
+  text.length <= max
+    ? text
+    : `${text.slice(0, max)}\n... and ${text.length - max} more characters, only its chat shows them`
+
+/** What the user is asked in the Tower chat. The panel's program shows it, and gives the answer to the worker. */
+export const ask = async (name: string, isJson: boolean) => {
+  const worker = await existing(name)
+  const asks = askOfWorker(worker)
+  if (isJson) return JSON.stringify(asks ? ({ ...asks, text: cut(asks.text, 1500) } satisfies Ask) : null)
+  if (!promptOf(worker)) return `${name} waits for no permission now`
+  return `${name} waits for a permission that can only be given in its chat. Chat on its row in the panel opens that, or: tower open ${worker.sessionId}`
 }
 
 const inShell = (part: string) => `'${part.replaceAll("'", `'\\''`)}'`

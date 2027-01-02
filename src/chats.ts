@@ -3,13 +3,17 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { basename } from 'node:path'
 
 import type { Job } from '../types/index.d.ts'
+import { askOf } from './asks.ts'
 import { type Gpt, gptCalled, type GptState, recentGpt, stateOf } from './gpt.ts'
 import { CACHE, slash } from './home.ts'
 import { endOfLog, ownParts, stepsIn } from './logs.ts'
 import { findClaude, isAlive, parse, run, Stop } from './programs.ts'
 import { belongs, isSame, originalOf, type Scope, sentFrom, topOf, worktreeOf } from './project.ts'
 
-type Chat = {
+/** Claude Code's own words for a worker that stands still until the user allows a step. */
+export const PROMPT = 'permission prompt'
+
+export type Chat = {
   kind: string
   name?: string
   state?: string
@@ -32,6 +36,9 @@ const allChats = async (): Promise<Chat[]> => {
 }
 
 const isWorker = (chat: Chat) => chat.kind === 'background'
+/** What its permission prompt is about. Codex keeps its own prompts, so nothing for a worker of Astra's. */
+export const askOfWorker = ({ waitingFor, gpt, sessionId }: Chat) =>
+  waitingFor === PROMPT && !gpt ? askOf(sessionId) : undefined
 export const isOpen = ({ gpt, pid }: Chat) => gpt?.isOpen ?? pid !== undefined
 
 /** Giving a worker other models makes a copy of it, and the old one stays in Claude's list. */
@@ -134,6 +141,7 @@ export const openJobs = async (scope: Scope, finished: Set<string>): Promise<Job
         name: chat.name ?? 'Chat',
         state: chat.state ?? chat.status ?? '',
         waitingFor: chat.waitingFor ?? '',
+        ...(isWorker(chat) && { asks: askOfWorker(chat)?.about }),
         project,
         ...(away && { away }),
         started: chat.startedAt,
