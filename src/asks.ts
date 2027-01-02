@@ -17,9 +17,14 @@ const DIR = 'asks'
 const A_DAY = 24 * 60 * 60
 const isSession = (session: string) => /^[\w-]+$/.test(session)
 
-/** The setting that makes Claude Code run `asked`. As a program with its arguments, so no shell reads the paths. */
+/**
+ * The setting that makes Claude Code run `asked`. As a program with its arguments, so no shell reads the paths. And without tower.mjs,
+ * because that one stands between the two on an older Node, and then `asked` cannot see that the worker is gone.
+ */
 export const askHook = () => {
-  const [command, ...args] = [...script(fileURLToPath(new URL('../tower.mjs', import.meta.url))), 'asked'] as const
+  const cli = fileURLToPath(new URL('./cli.ts', import.meta.url))
+  const program = process.versions.bun ? script(cli) : ([process.execPath, ...process.execArgv, cli] as const)
+  const [command, ...args] = [...program, 'asked'] as const
   return { PermissionRequest: [{ hooks: [{ type: 'command', command, args, timeout: A_DAY }] }] }
 }
 
